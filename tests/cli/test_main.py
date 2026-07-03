@@ -1951,6 +1951,7 @@ def test_cli_doctor_diff_fail_on_regression_exits_nonzero(tmp_path: Path) -> Non
     )
     regressed_file = {
         **base_file,
+        "parse_ok": False,
         "risk_score": 90.0,
         "risk_band": "critical",
         "readiness_bucket": "not_ready",
@@ -1976,7 +1977,6 @@ def test_cli_doctor_diff_fail_on_regression_exits_nonzero(tmp_path: Path) -> Non
                     "readiness_distribution": [{"bucket": "not_ready", "files": 1}],
                     "migration_readiness_distribution": [{"bucket": "parse_blocked", "files": 1}],
                 },
-                "parse_failures": {"added": ["Controller.java"], "removed": []},
                 "files": [regressed_file],
             }
         )

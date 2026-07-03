@@ -954,6 +954,79 @@ def test_doctor_diff_reports_readiness_risk_clusters_and_regressions() -> None:
     assert "Top regressed files:" in text
 
 
+def test_doctor_diff_counts_all_changed_files_and_ranks_worst_bucket_regressions_first() -> None:
+    before_files = [
+        _minimal_doctor_file_payload(
+            f"Risk{i}.java",
+            risk_score=0.0,
+            migration_bucket="ready_to_translate",
+        )
+        for i in range(12)
+    ]
+    after_files = [
+        _minimal_doctor_file_payload(
+            f"Risk{i}.java",
+            risk_score=float(i + 1),
+            migration_bucket="ready_to_translate",
+        )
+        for i in range(12)
+    ]
+    before_files.extend(
+        [
+            _minimal_doctor_file_payload(
+                "BucketSmall.java",
+                risk_score=0.0,
+                migration_bucket="ready_to_translate",
+            ),
+            _minimal_doctor_file_payload(
+                "BucketLarge.java",
+                risk_score=0.0,
+                migration_bucket="ready_to_translate",
+            ),
+        ]
+    )
+    after_files.extend(
+        [
+            _minimal_doctor_file_payload(
+                "BucketSmall.java",
+                risk_score=20.0,
+                migration_bucket="needs_config",
+            ),
+            _minimal_doctor_file_payload(
+                "BucketLarge.java",
+                risk_score=20.0,
+                migration_bucket="parse_blocked",
+            ),
+        ]
+    )
+    before = DoctorAssessment(
+        {
+            "schema_version": DOCTOR_SCHEMA_VERSION,
+            "source": "before",
+            "summary": {},
+            "files": before_files,
+        }
+    )
+    after = DoctorAssessment(
+        {
+            "schema_version": DOCTOR_SCHEMA_VERSION,
+            "source": "after",
+            "summary": {},
+            "files": after_files,
+        }
+    )
+
+    payload = diff_assessments(before, after).payload
+
+    assert len(payload["regressed_files"]) == 10
+    assert payload["risk_delta"]["regressed_file_count"] == 14
+    assert payload["regression_summary"]["regressed_file_count"] == 14
+    assert [item["path"] for item in payload["regressed_files"][:2]] == [
+        "BucketLarge.java",
+        "BucketSmall.java",
+    ]
+
+
 def test_file_changes_omits_unchanged_files() -> None:
     before = DoctorAssessment(
         {

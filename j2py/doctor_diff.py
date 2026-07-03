@@ -67,8 +67,7 @@ def diff_assessments(before: DoctorAssessment, after: DoctorAssessment) -> Docto
     risk_delta = _risk_delta(
         before_payload.get("summary", {}),
         after_payload.get("summary", {}),
-        improved_files=improved_files,
-        regressed_files=regressed_files,
+        changed_files=file_changes["changed"],
     )
     payload = {
         "schema_version": DOCTOR_SCHEMA_VERSION,
@@ -175,8 +174,7 @@ def _risk_delta(
     before: dict[str, Any],
     after: dict[str, Any],
     *,
-    improved_files: list[dict[str, Any]],
-    regressed_files: list[dict[str, Any]],
+    changed_files: list[dict[str, Any]],
 ) -> dict[str, Any]:
     return {
         "average_risk_score_delta": float(after.get("average_risk_score", 0.0))
@@ -185,8 +183,8 @@ def _risk_delta(
         - float(before.get("max_risk_score", 0.0)),
         "min_risk_score_delta": float(after.get("min_risk_score", 0.0))
         - float(before.get("min_risk_score", 0.0)),
-        "improved_file_count": len(improved_files),
-        "regressed_file_count": len(regressed_files),
+        "improved_file_count": sum(1 for item in changed_files if _has_file_improvement(item)),
+        "regressed_file_count": sum(1 for item in changed_files if _has_file_regression(item)),
     }
 
 
@@ -323,8 +321,7 @@ def _rank_regressed_files(changed: list[dict[str, Any]]) -> list[dict[str, Any]]
         regressed,
         key=lambda item: (
             -item["risk_score_delta"],
-            _bucket_rank(item["migration_bucket_after"], _MIGRATION_BUCKET_RANK)
-            - _bucket_rank(item["migration_bucket_before"], _MIGRATION_BUCKET_RANK),
+            -_migration_bucket_delta(item),
             item["rule_coverage_delta"],
             item["path"],
         ),
@@ -501,6 +498,6 @@ def _regression_summary(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "passed": not reasons,
         "reasons": reasons,
-        "improved_file_count": len(payload["improved_files"]),
-        "regressed_file_count": len(payload["regressed_files"]),
+        "improved_file_count": payload["risk_delta"]["improved_file_count"],
+        "regressed_file_count": payload["risk_delta"]["regressed_file_count"],
     }

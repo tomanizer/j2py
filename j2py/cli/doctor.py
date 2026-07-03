@@ -276,7 +276,7 @@ def diff(
         False,
         "--fail-on-regression",
         help=(
-            "Exit non-zero when the diff contains parse, diagnostic, risk, "
+            "Exit non-zero when the diff contains parse, diagnostic, risk, readiness, "
             "or validation regressions."
         ),
     ),
