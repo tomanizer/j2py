@@ -11,6 +11,7 @@ from j2py.translate.class_model import FieldInfo
 from j2py.translate.comments import is_comment, translate_comment
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr_access import request_type_import
+from j2py.translate.expr_types import infer_expression_py_type
 from j2py.translate.expressions import translate_expression
 from j2py.translate.java_types import java_expression_type, java_type_simple_name
 from j2py.translate.node_utils import first_child_by_type, reindent_helper_lines, unwrap_parens
@@ -221,18 +222,27 @@ _FLOATING_SIMPLE_TYPES = frozenset({"float", "double", "Float", "Double"})
 
 
 def _is_integral_arg(node: JavaNode, ctx: TranslationContext) -> bool:
+    node = unwrap_parens(node)
     java_type = java_expression_type(node, ctx)
-    return java_type_simple_name(java_type) in _INTEGRAL_SIMPLE_TYPES if java_type else False
+    if java_type:
+        return java_type_simple_name(java_type) in _INTEGRAL_SIMPLE_TYPES
+    return infer_expression_py_type(node, ctx) == "int"
 
 
 def _is_floating_arg(node: JavaNode, ctx: TranslationContext) -> bool:
+    node = unwrap_parens(node)
     java_type = java_expression_type(node, ctx)
-    return java_type_simple_name(java_type) in _FLOATING_SIMPLE_TYPES if java_type else False
+    if java_type:
+        return java_type_simple_name(java_type) in _FLOATING_SIMPLE_TYPES
+    return infer_expression_py_type(node, ctx) == "float"
 
 
 def _is_boolean_arg(node: JavaNode, ctx: TranslationContext) -> bool:
+    node = unwrap_parens(node)
     java_type = java_expression_type(node, ctx)
-    return java_type_simple_name(java_type) in {"boolean", "Boolean"} if java_type else False
+    if java_type:
+        return java_type_simple_name(java_type) in {"boolean", "Boolean"}
+    return infer_expression_py_type(node, ctx) == "bool"
 
 
 def _warn_collection_allocation_hints_ignored(
@@ -245,7 +255,12 @@ def _warn_collection_allocation_hints_ignored(
         reason=f"{base_type} allocation-size constructor lowered to empty Python collection",
         category="collection_constructor_allocation_hint",
     )
-    if base_type == "LinkedHashMap" and len(arg_nodes) == 3 and arg_nodes[2].type != "false":
+    access_order_node = unwrap_parens(arg_nodes[2]) if len(arg_nodes) == 3 else None
+    if (
+        base_type == "LinkedHashMap"
+        and access_order_node is not None
+        and access_order_node.type != "false"
+    ):
         ctx.diagnostics.warn(
             arg_nodes[2],
             reason="LinkedHashMap access-order constructor lowered to dict; verify iteration order",

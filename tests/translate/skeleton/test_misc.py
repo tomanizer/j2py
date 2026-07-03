@@ -143,3 +143,63 @@ def test_collection_allocation_hint_constructors_lower_to_empty_collections() ->
         warning.reason for warning in result.diagnostics.warnings
     }
     assert_valid_python(result.source)
+
+
+def test_collection_allocation_hint_expressions_are_not_copy_constructors() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.ArrayList;
+        import java.util.HashMap;
+        import java.util.HashSet;
+        import java.util.LinkedHashMap;
+        import java.util.List;
+        import java.util.Map;
+        import java.util.Set;
+
+        public class AllocationHintExpressions {
+            public List<String> listWithCapacityExpression(int expectedSize) {
+                return new ArrayList<>(expectedSize + 1);
+            }
+
+            public Map<String, String> mapWithParenthesizedCapacityExpression(int tableSize) {
+                return new HashMap<>((tableSize + 1));
+            }
+
+            public Set<String> setWithCapacityExpression(int expectedSize) {
+                return new HashSet<>(expectedSize + 1, 0.75f);
+            }
+
+            public Map<String, String> linkedWithFalseAccessOrder(int tableSize) {
+                return new LinkedHashMap<>(tableSize, 0.75f, (false));
+            }
+
+            public Map<String, String> linkedWithTrueAccessOrder(int tableSize) {
+                return new LinkedHashMap<>(tableSize, 0.75f, true);
+            }
+
+            public List<String> copyList(List<String> source) {
+                return new ArrayList<>(source);
+            }
+        }
+        """,
+    )
+
+    assert result.coverage == 1.0
+    assert not result.diagnostics.unhandled
+    assert "return []" in result.source
+    assert "return {}" in result.source
+    assert "return set()" in result.source
+    assert "return list(expected_size + 1)" not in result.source
+    assert "return dict(table_size + 1)" not in result.source
+    assert "return set(expected_size + 1)" not in result.source
+    assert "return list(source)" in result.source
+    assert "__j2py_todo__" not in result.source
+
+    order_warnings = [
+        warning
+        for warning in result.diagnostics.warnings
+        if warning.category == "collection_constructor_order_hint"
+    ]
+    assert len(order_warnings) == 1
+    assert order_warnings[0].text == "true"
+    assert_valid_python(result.source)
