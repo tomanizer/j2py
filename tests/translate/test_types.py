@@ -14,6 +14,7 @@ from j2py.translate.rules.types import (
     is_map_like_type,
     is_var_type,
     java_element_type_from_java_container,
+    return_type_from_function,
     static_factory_return_type,
     translate_type,
 )
@@ -111,6 +112,23 @@ def test_is_var_type(java_type: str, expected: bool) -> None:
 )
 def test_element_type_from_container(container: str, expected: str | None) -> None:
     assert element_type_from_container(container) == expected
+
+
+@pytest.mark.parametrize(
+    ("function_type", "expected"),
+    [
+        ("Function[str, int]", "int"),
+        ("Callable[[str], int]", "int"),
+        ("Callable[[set[K]], dict[K, V]]", "dict[K, V]"),
+        ("Callable[[], tuple[str, list[int]]]", "tuple[str, list[int]]"),
+        ("dict[str, int]", None),
+    ],
+)
+def test_return_type_from_function_supports_function_and_callable(
+    function_type: str,
+    expected: str | None,
+) -> None:
+    assert return_type_from_function(function_type) == expected
 
 
 def test_java_container_element_type_preserves_java_type_text() -> None:

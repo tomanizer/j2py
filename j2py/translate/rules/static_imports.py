@@ -37,8 +37,14 @@ KNOWN_STATIC_METHOD_IMPORTS: frozenset[str] = frozenset(
         "java.util.Objects.nonNull",
         "java.util.Objects.requireNonNull",
         "com.google.common.base.Preconditions.checkArgument",
+        "com.google.common.base.Preconditions.checkElementIndex",
         "com.google.common.base.Preconditions.checkNotNull",
+        "com.google.common.base.Preconditions.checkPositionIndex",
+        "com.google.common.base.Preconditions.checkPositionIndexes",
         "com.google.common.base.Preconditions.checkState",
+        "com.google.common.collect.CollectPreconditions.checkEntryNotNull",
+        "com.google.common.collect.CollectPreconditions.checkNonnegative",
+        "com.google.common.collect.CollectPreconditions.checkRemove",
     },
 )
 

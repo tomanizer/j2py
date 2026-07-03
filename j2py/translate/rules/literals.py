@@ -35,10 +35,9 @@ def translate_literal(token: str, cfg: TranslationConfig) -> str:
         digits = token[1:].lstrip("_") or "0"
         return f"0o{digits}"
 
-    # Char literal: 'a' → "a"
-    if re.match(r"^'[^']'$", token) or re.match(r"^'\\.'$", token):
-        inner = token[1:-1]
-        return f'"{inner}"'
+    # Char literal: 'a' → "a", '"' → "\""
+    if _is_character_literal(token):
+        return json.dumps(java_character_literal_value(token), ensure_ascii=False)
 
     return token
 
@@ -50,6 +49,27 @@ def translate_string_literal(token: str) -> str:
     return _python_triple_quoted_string(
         _normalize_java_format_value(java_string_literal_value(token))
     )
+
+
+def java_character_literal_value(token: str) -> str:
+    """Return the runtime string value for a Java character literal."""
+    try:
+        value = ast.literal_eval(token)
+    except (SyntaxError, ValueError):
+        return token[1:-1]
+    if not isinstance(value, str):
+        return token[1:-1]
+    return value
+
+
+def _is_character_literal(token: str) -> bool:
+    if len(token) < 3 or not token.startswith("'") or not token.endswith("'"):
+        return False
+    try:
+        value = ast.literal_eval(token)
+    except (SyntaxError, ValueError):
+        return re.match(r"^'[^']'$", token) is not None or re.match(r"^'\\.'$", token) is not None
+    return isinstance(value, str) and len(value) == 1
 
 
 _JAVA_DECIMAL_GROUPING_FORMAT_RE = re.compile(

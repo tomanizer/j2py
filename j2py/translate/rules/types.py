@@ -204,6 +204,7 @@ LIST_RETURNING_METHOD_NAMES: frozenset[str] = frozenset(
 # Java methods whose return value behaves like a map for `.get(key)` lowering.
 MAP_RETURNING_METHOD_NAMES: frozenset[str] = frozenset(
     {
+        "asMap",
         "getAll",
         "getAllPresent",
         "getTypeArguments",
@@ -336,13 +337,39 @@ def is_list_like_type(py_type: str) -> bool:
 
 
 def return_type_from_function(py_type: str) -> str | None:
-    """Return the output type parameter from ``Function[Input, Output]``."""
+    """Return the output type parameter from ``Function``/``Callable`` annotations."""
     bracket = py_type.find("[")
     if bracket == -1 or not py_type.endswith("]"):
         return None
-    if type_simple_name(py_type.split("[", 1)[0]) != "Function":
+    callable_kind = type_simple_name(py_type.split("[", 1)[0])
+    if callable_kind not in {"Callable", "Function"}:
         return None
     inner = py_type[bracket + 1 : -1]
+    if callable_kind == "Callable":
+        return _callable_return_type(inner)
+    depth = 0
+    for index in range(len(inner) - 1, -1, -1):
+        char = inner[index]
+        if char in {">", "]"}:
+            depth += 1
+        elif char in {"<", "["}:
+            depth -= 1
+        elif char == "," and depth == 0:
+            return inner[index + 1 :].strip() or None
+    return None
+
+
+def _callable_return_type(inner: str) -> str | None:
+    if inner.startswith("["):
+        depth = 0
+        for index, char in enumerate(inner):
+            if char in {"[", "<"}:
+                depth += 1
+            elif char in {"]", ">"}:
+                depth -= 1
+            elif char == "," and depth == 0:
+                return inner[index + 1 :].strip() or None
+        return None
     depth = 0
     for index in range(len(inner) - 1, -1, -1):
         char = inner[index]
