@@ -763,11 +763,32 @@ def _translate_optional_static_call(
 def _translate_preconditions_call(method_name: str, args: list[str]) -> str | None:
     if method_name == "checkNotNull" and args:
         return args[0]
+    if method_name in {"checkElementIndex", "checkPositionIndex"} and len(args) >= 2:
+        return args[0]
+    if method_name == "checkPositionIndexes" and len(args) >= 3:
+        return f"assert 0 <= {args[0]} <= {args[1]} <= {args[2]}"
     if method_name in {"checkState", "checkArgument"} and args:
         if len(args) == 1:
             return f"assert {args[0]}"
         message = translate_string_format(args[1:])
         return f"assert {args[0]}, {message}"
+    return None
+
+
+def _translate_collect_preconditions_static_call(
+    node: JavaNode,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    del node, arg_nodes, ctx
+    if method_name == "checkNonnegative" and args:
+        return args[0]
+    if method_name == "checkEntryNotNull" and len(args) >= 2:
+        return f"assert {args[0]} is not None and {args[1]} is not None"
+    if method_name == "checkRemove" and args:
+        return f"assert {args[0]}"
     return None
 
 
@@ -855,6 +876,7 @@ def _is_locale_argument(node: JavaNode) -> bool:
 _STATIC_CALL_TRANSLATORS: dict[str, StaticCallTranslator] = {
     "Arrays": _translate_arrays_static_call,
     "Character": _translate_character_static_call,
+    "CollectPreconditions": _translate_collect_preconditions_static_call,
     "Collections": _translate_collections_static_call,
     "Double": _translate_double_static_call,
     "EnumSet": _translate_enum_set_static_call,

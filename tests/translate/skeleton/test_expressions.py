@@ -921,6 +921,31 @@ def test_static_field_alias_currently_precedes_local_shadowing() -> None:
             "assert size >= 0",
         ),
         (
+            "import static com.google.common.base.Preconditions.checkElementIndex;",
+            "return checkElementIndex(size, values.length);",
+            "return size",
+        ),
+        (
+            "import static com.google.common.base.Preconditions.checkPositionIndex;",
+            "return checkPositionIndex(size, values.length);",
+            "return size",
+        ),
+        (
+            "import static com.google.common.base.Preconditions.checkPositionIndexes;",
+            "checkPositionIndexes(0, size, values.length);",
+            "assert 0 <= 0 <= size <= len(values)",
+        ),
+        (
+            "import static com.google.common.collect.CollectPreconditions.checkNonnegative;",
+            'return checkNonnegative(size, "size");',
+            "return size",
+        ),
+        (
+            "import static com.google.common.collect.CollectPreconditions.checkEntryNotNull;",
+            "checkEntryNotNull(value, values);",
+            "assert value is not None and values is not None",
+        ),
+        (
             "import static com.google.common.base.Preconditions.checkState;",
             'checkState(index >= 0, "index %s out of range", index);',
             'assert index >= 0, "index %s out of range" % index',
@@ -939,7 +964,7 @@ def test_known_static_import_allowlist_cases(
         public class StaticImportAllowlist {{
             private Object value;
 
-            public Object apply(Object value, boolean can_remove, int size) {{
+            public Object apply(Object value, Object[] values, boolean can_remove, int size) {{
                 {body}
             }}
         }}
@@ -970,6 +995,26 @@ def test_character_static_import_lowers_is_letter() -> None:
     assert not result.diagnostics.unhandled
     assert "return (len(ch) == 1 and ch.isalpha())" in result.source
     assert "# TODO(j2py): static import" not in result.source
+    assert_valid_python(result.source)
+
+
+def test_double_quote_character_literal_is_escaped_python_string() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        public class QuoteLiterals {
+            private static final char DOUBLE_QUOTE = '"';
+
+            public char quote() {
+                return '"';
+            }
+        }
+        """,
+    )
+
+    assert result.coverage == 1.0
+    assert 'DOUBLE_QUOTE: str = "\\""' in result.source
+    assert 'return "\\""' in result.source
+    assert '""""' not in result.source
     assert_valid_python(result.source)
 
 
@@ -3433,6 +3478,25 @@ def test_ambiguous_division_drops_coverage() -> None:
     assert result.coverage < 1.0
     assert "return __j2py_todo__('left / right')" in result.source
     assert result.diagnostics.unhandled[-1].reason == "division requires numeric type certainty"
+    assert_valid_python(result.source)
+
+
+def test_corpus_style_integral_density_division_uses_numeric_certainty() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        public class TableDensity {
+            public boolean dense(Object[] cellList, Object[] rowSpace, Object[] columnSpace) {
+                return cellList.length > ((long) rowSpace.length * columnSpace.length) / 2;
+            }
+        }
+        """,
+    )
+
+    assert result.coverage == 1.0
+    assert "return len(cell_list) > int(len(row_space)) * len(column_space) // 2" in result.source
+    assert "division requires numeric type certainty" not in [
+        item.reason for item in result.diagnostics.unhandled
+    ]
     assert_valid_python(result.source)
 
 

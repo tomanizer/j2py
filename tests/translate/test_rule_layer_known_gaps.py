@@ -325,6 +325,33 @@ def test_StaticFactoryGetChain_fixture_translates_without_unhandled_diagnostics(
     assert "__j2py_todo__" not in result.source
 
 
+def test_map_returning_receiver_chain_get_stays_mapping_access() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.Map;
+
+        public class CacheViewGetProbe {
+            private Cache cache;
+
+            public Object value(String key) {
+                return cache.asMap().get(key);
+            }
+
+            interface Cache {
+                Map<String, Object> asMap();
+            }
+        }
+        """,
+    )
+
+    ast.parse(result.source)
+    assert result.coverage == 1.0
+    assert not result.diagnostics.unhandled
+    assert "return self.cache.as_map().get(key)" in result.source
+    assert "self.cache.as_map()[key]" not in result.source
+    assert "ambiguous get invocation requires receiver collection type" not in result.source
+
+
 # ---------------------------------------------------------------------------
 # Bug 5: for-loop with <= bound falls back to while-loop where continue skips increment
 # ---------------------------------------------------------------------------
