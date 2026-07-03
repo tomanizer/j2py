@@ -3,6 +3,7 @@
 from tests.translate.skeleton.helpers import (
     assert_valid_python,
     translate_source,
+    translate_source_with_diagnostics,
 )
 
 
@@ -93,3 +94,52 @@ def test_non_empty_collection_constructor_translates_to_copy() -> None:
     assert "return set(source)" in python_source
     assert "__j2py_todo__" not in python_source
     assert_valid_python(python_source)
+
+
+def test_collection_allocation_hint_constructors_lower_to_empty_collections() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.ArrayList;
+        import java.util.HashMap;
+        import java.util.HashSet;
+        import java.util.LinkedHashMap;
+        import java.util.List;
+        import java.util.Map;
+        import java.util.Set;
+
+        public class AllocationHints {
+            private boolean accessOrder;
+
+            public List<String> listWithCapacity(int expectedSize) {
+                return new ArrayList<>(expectedSize);
+            }
+
+            public Map<String, String> mapWithCapacity(int expectedSize) {
+                return new HashMap<>(expectedSize);
+            }
+
+            public Set<String> setWithCapacity(int expectedSize) {
+                return new HashSet<>(expectedSize, 0.75f);
+            }
+
+            public Map<String, String> linkedWithAccessOrder(int tableSize) {
+                return new LinkedHashMap<>(tableSize, 1.0f, accessOrder);
+            }
+        }
+        """,
+    )
+
+    assert result.coverage == 1.0
+    assert not result.diagnostics.unhandled
+    assert "return []" in result.source
+    assert "return {}" in result.source
+    assert "return set()" in result.source
+    assert "__j2py_todo__" not in result.source
+    assert {warning.category for warning in result.diagnostics.warnings} >= {
+        "collection_constructor_allocation_hint",
+        "collection_constructor_order_hint",
+    }
+    assert "LinkedHashMap access-order constructor lowered to dict; verify iteration order" in {
+        warning.reason for warning in result.diagnostics.warnings
+    }
+    assert_valid_python(result.source)
