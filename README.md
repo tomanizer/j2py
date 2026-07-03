@@ -17,9 +17,11 @@ Java source
   → Python output
 ```
 
-The **rule layer** handles common language constructs deterministically (~70% of typical
-code). Where rules stop, an optional configured LLM provider fills gaps using disk-cached
-prompts.
+The **rule layer** handles common language constructs deterministically. The original
+design target was roughly 70% node coverage on typical code; current pinned dense corpus
+samples are much higher, but node coverage is a breadth signal, not proof of runtime
+equivalence. Where rules stop, an optional configured LLM provider fills gaps using
+disk-cached prompts.
 Every file gets a **confidence** score based on rule-layer coverage, validation status,
 and semantic warnings, plus structured diagnostics for anything left unhandled.
 An optional LLM review pass can run after translation as a non-mutating second opinion:
@@ -298,10 +300,13 @@ tests for the deterministic rule layer — not product scope or target runtime.
 Corpus-derived fast fixtures that should not affect committed baselines live under
 `tests/fixtures/java/targets/` instead.
 
-Corpus scores are breadth and regression signals, not enterprise-readiness claims. In
-particular, `spring-dense` measures Java constructs in Spring Framework sources; it does
-not mean Spring Boot, Hibernate, or Jakarta application semantics are ported. See
-[docs/POSITIONING.md](docs/POSITIONING.md) and
+Corpus scores are breadth and regression signals, not semantic-correctness or
+enterprise-readiness claims. A rule can move a dense preset to full node coverage and
+still produce runtime-wrong Python for an untested construct shape, so corpus evidence
+needs a reduced fixture, equivalence test, or behavior test before a translation PR is
+treated as ready. In particular, `spring-dense` measures Java constructs in Spring
+Framework sources; it does not mean Spring Boot, Hibernate, or Jakarta application
+semantics are ported. See [docs/POSITIONING.md](docs/POSITIONING.md) and
 [docs/CORPUS_SCOREBOARD.md](docs/CORPUS_SCOREBOARD.md) for how to read these metrics.
 
 ```bash
@@ -360,7 +365,9 @@ version is:
 3. Graduate the behavior into normal tests once it passes.
 4. Run `make check` and relevant corpus checks, such as `make corpus-guava-dense-check`
    for generics/collections or `make corpus-spring-dense-check` when construct-mix
-   behavior may shift.
+   behavior may shift. Before moving a draft rule-layer PR to ready, include at least
+   one focused semantic proof: a reduced fixture, equivalence test, behavior test, or
+   generated-output audit for the corpus exemplar that motivated the change.
 5. Update a corpus baseline only when comparison shows no regressions.
 
 Material translation policy changes should get an ADR under `docs/decisions/`.

@@ -56,6 +56,23 @@ blast radius.
 
 In worktrees, set `J2PY_CORPUS_ROOT` to the main checkout if corpus clones live there.
 
+Corpus gates show breadth and regression status. They do not prove that a newly lowered
+construct is semantically correct.
+
+## Draft Rule-Layer PR Promotion
+
+Before marking a draft translation-rule PR ready for review, record:
+
+- `make check` result.
+- A focused semantic test or reduced fixture for the changed construct.
+- The most relevant local corpus check, when corpus breadth is part of the evidence.
+- A generated-output audit for at least one corpus exemplar when corpus movement is the
+  main success signal.
+- Any skipped heavy, live, optional, or environment-dependent gates.
+
+Core CI can run while a PR is draft. The heavier behavior and corpus workflows are allowed
+to wait for ready-for-review state, so local promotion evidence matters.
+
 ## Live Or Network Gates
 
 Run only when explicitly requested or necessary:
@@ -73,7 +90,8 @@ If not run, say so.
 
 - Focused tests prove only their covered behavior.
 - `make check` does not prove live LLM, JDK behavior, VSIX packaging, or corpus health.
-- Corpus checks prove baseline regression status, not enterprise runtime support.
+- Corpus checks prove baseline regression status, not semantic correctness or enterprise
+  runtime support.
 - Release-doc tests prove inventory/link consistency, not current release readiness.
 - Missing optional tools, credentials, JDK, network, or sandbox access are validation
   limits; report them.

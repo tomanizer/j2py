@@ -11,8 +11,9 @@ from j2py.translate.class_model import FieldInfo
 from j2py.translate.comments import is_comment, translate_comment
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr_access import request_type_import
+from j2py.translate.expr_types import infer_expression_py_type
 from j2py.translate.expressions import translate_expression
-from j2py.translate.java_types import java_expression_type
+from j2py.translate.java_types import java_expression_type, java_type_simple_name
 from j2py.translate.node_utils import first_child_by_type, reindent_helper_lines, unwrap_parens
 from j2py.translate.rules.naming import translate_class_name, translate_method_name
 from j2py.translate.rules.types import java_default_value
@@ -145,13 +146,17 @@ def _translate_object_creation(node: JavaNode, ctx: TranslationContext) -> str:
         "TreeSet": "set",
     }
     if base_type in collection_literals:
-        if not args:
-            return collection_literals[base_type]
         arg_nodes = (
             [child for child in args_node.named_children if not is_comment(child)]
             if args_node is not None
             else []
         )
+        literal = collection_literals[base_type]
+        if not arg_nodes:
+            return literal
+        if _is_collection_allocation_hint_constructor(base_type, arg_nodes, ctx):
+            _warn_collection_allocation_hints_ignored(base_type, arg_nodes, ctx)
+            return literal
         if len(arg_nodes) == 1:
             copied = translate_expression(arg_nodes[0], ctx)
             return f"{collection_copy_constructors[base_type]}({copied})"
@@ -163,6 +168,104 @@ def _translate_object_creation(node: JavaNode, ctx: TranslationContext) -> str:
         return f"__j2py_todo__({node.text!r})"
 
     return f"{py_base_type}({args})"
+
+
+def _is_collection_allocation_hint_constructor(
+    base_type: str,
+    arg_nodes: list[JavaNode],
+    ctx: TranslationContext,
+) -> bool:
+    """Return True for Java collection constructors whose args are allocation hints."""
+    arity = len(arg_nodes)
+    if arity == 1:
+        return base_type in _CAPACITY_HINT_COLLECTIONS and _is_integral_arg(arg_nodes[0], ctx)
+    if arity == 2:
+        return (
+            base_type in _CAPACITY_LOAD_FACTOR_COLLECTIONS
+            and _is_integral_arg(arg_nodes[0], ctx)
+            and _is_floating_arg(arg_nodes[1], ctx)
+        )
+    if arity == 3:
+        return (
+            base_type == "LinkedHashMap"
+            and _is_integral_arg(arg_nodes[0], ctx)
+            and _is_floating_arg(arg_nodes[1], ctx)
+            and _is_boolean_arg(arg_nodes[2], ctx)
+        )
+    return False
+
+
+_CAPACITY_HINT_COLLECTIONS = frozenset(
+    {
+        "ArrayList",
+        "HashMap",
+        "HashSet",
+        "Hashtable",
+        "LinkedHashMap",
+        "LinkedHashSet",
+    },
+)
+_CAPACITY_LOAD_FACTOR_COLLECTIONS = frozenset(
+    {
+        "HashMap",
+        "HashSet",
+        "Hashtable",
+        "LinkedHashMap",
+        "LinkedHashSet",
+        "Vector",
+    },
+)
+_INTEGRAL_SIMPLE_TYPES = frozenset(
+    {"byte", "short", "int", "long", "Byte", "Short", "Integer", "Long"}
+)
+_FLOATING_SIMPLE_TYPES = frozenset({"float", "double", "Float", "Double"})
+
+
+def _is_integral_arg(node: JavaNode, ctx: TranslationContext) -> bool:
+    node = unwrap_parens(node)
+    java_type = java_expression_type(node, ctx)
+    if java_type:
+        return java_type_simple_name(java_type) in _INTEGRAL_SIMPLE_TYPES
+    return infer_expression_py_type(node, ctx) == "int"
+
+
+def _is_floating_arg(node: JavaNode, ctx: TranslationContext) -> bool:
+    node = unwrap_parens(node)
+    java_type = java_expression_type(node, ctx)
+    if java_type:
+        return java_type_simple_name(java_type) in _FLOATING_SIMPLE_TYPES
+    return infer_expression_py_type(node, ctx) == "float"
+
+
+def _is_boolean_arg(node: JavaNode, ctx: TranslationContext) -> bool:
+    node = unwrap_parens(node)
+    java_type = java_expression_type(node, ctx)
+    if java_type:
+        return java_type_simple_name(java_type) in {"boolean", "Boolean"}
+    return infer_expression_py_type(node, ctx) == "bool"
+
+
+def _warn_collection_allocation_hints_ignored(
+    base_type: str,
+    arg_nodes: list[JavaNode],
+    ctx: TranslationContext,
+) -> None:
+    ctx.diagnostics.warn(
+        arg_nodes[0],
+        reason=f"{base_type} allocation-size constructor lowered to empty Python collection",
+        category="collection_constructor_allocation_hint",
+    )
+    access_order_node = unwrap_parens(arg_nodes[2]) if len(arg_nodes) == 3 else None
+    if (
+        base_type == "LinkedHashMap"
+        and access_order_node is not None
+        and access_order_node.type != "false"
+    ):
+        ctx.diagnostics.warn(
+            arg_nodes[2],
+            reason="LinkedHashMap access-order constructor lowered to dict; verify iteration order",
+            category="collection_constructor_order_hint",
+        )
 
 
 def _is_char_array_expression(node: JavaNode, ctx: TranslationContext) -> bool:

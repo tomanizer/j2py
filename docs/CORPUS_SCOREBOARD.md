@@ -13,6 +13,12 @@ is semantically correct or broadly general. A corpus-driven rule change should f
 reduced into a focused fixture/target/equivalence contract, then checked against the
 originating corpus preset to confirm the broad signal improved.
 
+High corpus coverage can hide runtime bugs when the generated Python is syntactically
+valid but semantically wrong. Dense checks answer "did the rule layer handle more syntax
+without baseline regressions?" They do not answer "does this lowered construct behave like
+Java?" Use equivalence, behavior, strict target, fixture, or generated-output review
+evidence for that claim.
+
 ## Multi-library presets
 
 | Preset | Library | Modules (summary) | Committed baseline | Construct mix |
@@ -231,19 +237,24 @@ real class body and would otherwise displace meaningful sources in dense presets
 For translation-rule PRs:
 
 1. Run `make check` (required — no corpus clone needed).
-2. After `make corpus-clone-all`, run the most relevant local dense checks before
+2. Add or update at least one focused semantic proof for the changed construct: a
+   Java/Python fixture pair, equivalence case, behavior case, or strict target.
+3. After `make corpus-clone-all`, run the most relevant local dense checks before
    pushing:
    - `make corpus-spring-dense-check` when constructs or broad rule-layer behavior may
      shift, and
    - one additional library preset relevant to the change (e.g.
      `make corpus-guava-dense-check` for generics/collections,
      `make corpus-commons-lang-dense-check` for utility-class patterns).
-3. CI enforces every committed dense baseline (`spring-dense`, `spring-app-dense`,
+4. If corpus movement is the main success signal, inspect at least one generated Python
+   file from the originating corpus for the semantic shape under review and report that
+   exemplar in the PR.
+5. CI enforces every committed dense baseline (`spring-dense`, `spring-app-dense`,
    `petclinic`, `guava-dense`, `commons-lang-dense`, `jackson-dense`, and
    `caffeine-dense`) before merge.
-4. Use `make corpus-hotspots` when triaging gaps across libraries or after baseline
+6. Use `make corpus-hotspots` when triaging gaps across libraries or after baseline
    updates.
-5. Update a baseline with `make corpus-<name>-update-baseline` only after confirming no
+7. Update a baseline with `make corpus-<name>-update-baseline` only after confirming no
    regressions in comparison mode.
 
 ## CI and `make check`
@@ -264,6 +275,10 @@ The dense matrix intentionally pays extra clone time on translation-related PRs 
 regressions across committed library baselines are visible before merge. Historical
 `spring-lexical`, exploratory `spring-broad`, and exploratory `openjdk-java-base` remain
 local/manual unless a PR intentionally promotes one of those baselines.
+
+Draft PRs intentionally skip the heavier behavior and corpus workflows until they are
+ready for review. Before promotion, include the local corpus and semantic evidence
+described in the contributor workflow, and list any skipped gates plainly.
 
 ## Known parser exclusions
 
