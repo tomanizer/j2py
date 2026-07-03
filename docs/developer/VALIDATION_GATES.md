@@ -60,6 +60,31 @@ hotspot reports. They are useful when a change can affect many real Java files.
 In worktrees, set `J2PY_CORPUS_ROOT` to the main checkout if corpus clones live there.
 Do not update baselines unless the diff has been reviewed as intentional.
 
+Corpus coverage is not a semantic proof. A dense preset can show higher average coverage,
+more full-coverage files, and no baseline regressions while a specific lowered expression
+or call shape is still runtime-wrong. Treat corpus output as breadth/regression evidence
+and pair it with a focused semantic check before marking translation behavior ready.
+
+## Draft Rule-Layer PR Promotion
+
+Draft PRs are allowed to collect early CI signal. Core CI still runs on draft PRs, while
+the heavier behavior and corpus workflows intentionally wait until the PR is ready for
+review. Before moving a draft PR that changes deterministic translation behavior to
+ready, the author should record this evidence in the PR body or a promotion comment:
+
+1. `make check` passed locally.
+2. At least one focused test captures the construct semantics, using a Java/Python
+   fixture, equivalence fixture, behavior test, or strict target as appropriate.
+3. The most relevant corpus preset was run locally, such as
+   `make corpus-guava-dense-check` for collection/generic changes or
+   `make corpus-spring-dense-check` for construct-mix changes.
+4. If corpus movement is the main success signal, at least one generated Python exemplar
+   from the originating corpus was inspected for the semantic shape under review.
+5. Any skipped heavy, optional, live, or environment-dependent gates are listed plainly.
+
+Do not require every draft to run every heavy gate before early review. Do require this
+promotion evidence before treating a rule-layer PR as ready to merge.
+
 ## Coverage Floors
 
 The Python 3.11 CI leg and `make test-cov` both collect line and branch coverage and run
@@ -107,4 +132,6 @@ extension works; record it as not run.
 - The chosen gate matches the changed subsystem.
 - Broad changes run `make check` or a stronger PR gate.
 - Corpus baselines are not updated casually.
+- Corpus improvements are paired with a fixture, equivalence, behavior, target, or
+  generated-output semantic check before a rule-layer PR is promoted from draft.
 - Live LLM and VS Code package gates are reported honestly when not run.
