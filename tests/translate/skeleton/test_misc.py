@@ -161,6 +161,10 @@ def test_collection_allocation_hint_expressions_are_not_copy_constructors() -> N
                 return new ArrayList<>(expectedSize + 1);
             }
 
+            public List<String> listWithMultipliedCapacityExpression(int expectedSize) {
+                return new ArrayList<>(expectedSize * 2);
+            }
+
             public Map<String, String> mapWithParenthesizedCapacityExpression(int tableSize) {
                 return new HashMap<>((tableSize + 1));
             }
@@ -190,6 +194,7 @@ def test_collection_allocation_hint_expressions_are_not_copy_constructors() -> N
     assert "return {}" in result.source
     assert "return set()" in result.source
     assert "return list(expected_size + 1)" not in result.source
+    assert "return list(expected_size * 2)" not in result.source
     assert "return dict(table_size + 1)" not in result.source
     assert "return set(expected_size + 1)" not in result.source
     assert "return list(source)" in result.source
