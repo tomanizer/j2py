@@ -71,6 +71,7 @@ def test_cli_translate_auto_discovery_ignores_python_config(
         llm_review: bool,
         llm_review_scope: str,
         validate: bool,
+        **kwargs: object,
     ) -> pipeline.TranslationResult:
         observed_target_python.append(cfg.target_python)
         return pipeline.TranslationResult(
@@ -129,6 +130,7 @@ def test_cli_translate_forwards_llm_provider_and_model(
         llm_review: bool,
         llm_review_scope: str,
         validate: bool,
+        **kwargs: object,
     ) -> pipeline.TranslationResult:
         observed.update(
             {
@@ -173,6 +175,53 @@ def test_cli_translate_forwards_llm_provider_and_model(
     }
 
 
+def test_cli_translate_forwards_validation_tier_and_daemon_config(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    source = tmp_path / "Sample.java"
+    source.write_text("public class Sample {}")
+    (tmp_path / "j2py.toml").write_text("validation_use_mypy_daemon = true\n")
+    observed: dict[str, object] = {}
+
+    def fake_translate_file(
+        path: Path,
+        *,
+        cfg,
+        use_llm: bool,
+        model: str | None,
+        llm_provider: str,
+        llm_review: bool,
+        llm_review_scope: str,
+        validate: bool,
+        **kwargs: object,
+    ) -> pipeline.TranslationResult:
+        observed.update(kwargs)
+        return pipeline.TranslationResult(
+            source_path=path,
+            python_source="class Sample:\n    pass\n",
+        )
+
+    monkeypatch.setattr(pipeline, "translate_file", fake_translate_file)
+    runner = CliRunner()
+
+    result = runner.invoke(
+        app,
+        [
+            "translate",
+            str(source),
+            "--no-llm",
+            "--validation-tier",
+            "syntax",
+            "--dry-run",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert observed["validation_tier"] == "syntax"
+    assert observed["validation_use_mypy_daemon"] is True
+
+
 def test_cli_translate_forwards_openai_provider_and_base_url(
     tmp_path: Path,
     monkeypatch,
@@ -191,6 +240,7 @@ def test_cli_translate_forwards_openai_provider_and_base_url(
         llm_review: bool,
         llm_review_scope: str,
         validate: bool,
+        **kwargs: object,
     ) -> pipeline.TranslationResult:
         observed.update(
             {
@@ -249,6 +299,7 @@ def test_cli_translate_forwards_llm_review_options_and_emits_json(
         llm_review: bool,
         llm_review_scope: str,
         validate: bool,
+        **kwargs: object,
     ) -> pipeline.TranslationResult:
         observed.update(
             {
@@ -319,6 +370,7 @@ def test_cli_translate_writes_review_report(
         llm_review: bool,
         llm_review_scope: str,
         validate: bool,
+        **kwargs: object,
     ) -> pipeline.TranslationResult:
         return pipeline.TranslationResult(
             source_path=path,
@@ -382,6 +434,7 @@ model = "gemini-3.5-flash"
         llm_review: bool,
         llm_review_scope: str,
         validate: bool,
+        **kwargs: object,
     ) -> pipeline.TranslationResult:
         observed.update({"model": model, "llm_provider": llm_provider})
         return pipeline.TranslationResult(
@@ -429,6 +482,7 @@ model = "provider-model-id"
         llm_review: bool,
         llm_review_scope: str,
         validate: bool,
+        **kwargs: object,
     ) -> pipeline.TranslationResult:
         observed.update(
             {
@@ -482,6 +536,7 @@ model = "gemini-3.5-flash"
         llm_review: bool,
         llm_review_scope: str,
         validate: bool,
+        **kwargs: object,
     ) -> pipeline.TranslationResult:
         observed.update({"model": model, "llm_provider": llm_provider})
         return pipeline.TranslationResult(
@@ -781,6 +836,7 @@ model = "gemini-3.5-flash"
         workers: int | None = None,
         llm_concurrency: int | None = None,
         incremental: bool = False,
+        **kwargs: object,
     ) -> pipeline.DirectoryTranslationResult:
         observed.update({"model": model, "llm_provider": llm_provider})
         result = pipeline.TranslationResult(
@@ -826,7 +882,9 @@ def test_cli_translate_exits_nonzero_on_validation_failure(
     source.write_text("public class Sample {}")
     output = tmp_path / "Sample.py"
 
-    def fake_validate(source_text: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(
+        source_text: str, path: Path | None = None, **kwargs: object
+    ) -> ValidationResult:
         return ValidationResult(
             path=path or Path("<string>"),
             syntax_ok=True,
@@ -865,6 +923,7 @@ def test_cli_translate_exits_nonzero_on_structural_failure(
         llm_review: bool,
         llm_review_scope: str,
         validate: bool,
+        **kwargs: object,
     ) -> pipeline.TranslationResult:
         return pipeline.TranslationResult(
             source_path=path,
@@ -908,6 +967,7 @@ def test_cli_translate_directory_exits_nonzero_on_structural_failure(
         workers: int | None = None,
         llm_concurrency: int | None = None,
         incremental: bool = False,
+        **kwargs: object,
     ) -> pipeline.DirectoryTranslationResult:
         result = pipeline.TranslationResult(
             source_path=source_root / "Sample.java",
@@ -1180,7 +1240,9 @@ def test_cli_translate_json_clamps_confidence_for_validation_failure(
     source = tmp_path / "Broken.java"
     source.write_text("public class Broken {}")
 
-    def fake_validate_source(source_text: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate_source(
+        source_text: str, path: Path | None = None, **kwargs: object
+    ) -> ValidationResult:
         return ValidationResult(
             path=path or Path("<string>"),
             syntax_ok=True,
@@ -2187,6 +2249,7 @@ def test_cli_compare_auto_discovery_ignores_python_config(
         model: str | None,
         llm_provider: str,
         validate: bool,
+        **kwargs: object,
     ) -> pipeline.TranslationResult:
         observed_target_python.append(cfg.target_python)
         return pipeline.TranslationResult(
@@ -2376,6 +2439,7 @@ def test_cli_watch_auto_discovery_ignores_python_config(
         model: str | None,
         llm_provider: str,
         validate: bool,
+        validation_tier: str,
     ) -> None:
         observed_target_python.append(cfg.target_python)
 
@@ -2447,6 +2511,7 @@ model = "gemini-3.5-flash"
         model: str | None,
         llm_provider: str,
         validate: bool,
+        validation_tier: str,
     ) -> None:
         observed.append((model, llm_provider))
 
@@ -2472,6 +2537,51 @@ model = "gemini-3.5-flash"
 
     assert result.exit_code == 0
     assert observed == [("gemini-3.5-flash", "gemini")]
+
+
+def test_cli_watch_defaults_to_lint_validation_tier(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    source = tmp_path / "Sample.java"
+    output = tmp_path / "Sample.py"
+    source.write_text("public class Sample {}")
+    observed: list[str] = []
+
+    def fake_run_watch_translation(
+        source: Path,
+        output: Path,
+        cfg,
+        llm: bool,
+        model: str | None,
+        llm_provider: str,
+        validate: bool,
+        validation_tier: str,
+    ) -> None:
+        observed.append(validation_tier)
+
+    def stop_after_first_poll(interval: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("j2py.cli.watch.run_watch_translation", fake_run_watch_translation)
+    monkeypatch.setattr("j2py.cli.watch.time.sleep", stop_after_first_poll)
+    runner = CliRunner()
+
+    result = runner.invoke(
+        app,
+        [
+            "watch",
+            str(source),
+            "--output",
+            str(output),
+            "--no-llm",
+            "--poll-interval",
+            "0.1",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert observed == ["lint"]
 
 
 def test_cli_compare_uses_config_when_translating_missing_python(
@@ -2503,6 +2613,7 @@ def test_cli_compare_uses_config_when_translating_missing_python(
         model: str | None,
         llm_provider: str,
         validate: bool,
+        **kwargs: object,
     ) -> pipeline.TranslationResult:
         observed_string_types.append(cfg.type_map["String"])
         observed_validate.append(validate)
@@ -2586,6 +2697,7 @@ def test_cli_compare_emits_vendored_dispatch_runtime_for_generated_python(
         model: str | None,
         llm_provider: str,
         validate: bool,
+        **kwargs: object,
     ) -> pipeline.TranslationResult:
         return pipeline.TranslationResult(
             source_path=path,

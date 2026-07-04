@@ -1,5 +1,6 @@
 """Tests for translated Python validation checks."""
 
+import subprocess
 from pathlib import Path
 
 import j2py.validate.checks as checks
@@ -8,7 +9,11 @@ from j2py.validate.checks import validate_directory, validate_file, validate_sou
 
 def test_validate_source_reports_syntax_error_without_tool_checks(monkeypatch) -> None:
     monkeypatch.setattr(checks, "_run_ruff", lambda path: (_ for _ in ()).throw(AssertionError))
-    monkeypatch.setattr(checks, "_run_mypy", lambda path: (_ for _ in ()).throw(AssertionError))
+    monkeypatch.setattr(
+        checks,
+        "_run_mypy",
+        lambda path, **kwargs: (_ for _ in ()).throw(AssertionError),
+    )
 
     result = validate_source("def broken(:\n")
 
@@ -23,7 +28,11 @@ def test_validate_source_skips_missing_tools_without_failing(monkeypatch) -> Non
     # ruff/mypy are optional runtime deps; when absent the checks are skipped, not failed.
     monkeypatch.setattr(checks, "_tool_available", lambda module: False)
     monkeypatch.setattr(checks, "_run_ruff", lambda path: (_ for _ in ()).throw(AssertionError))
-    monkeypatch.setattr(checks, "_run_mypy", lambda path: (_ for _ in ()).throw(AssertionError))
+    monkeypatch.setattr(
+        checks,
+        "_run_mypy",
+        lambda path, **kwargs: (_ for _ in ()).throw(AssertionError),
+    )
 
     result = validate_source("value: int = 1\n")
 
@@ -38,7 +47,11 @@ def test_validate_source_skips_missing_tools_without_failing(monkeypatch) -> Non
 def test_validate_directory_skips_missing_tools_without_failing(monkeypatch) -> None:
     monkeypatch.setattr(checks, "_tool_available", lambda module: False)
     monkeypatch.setattr(checks, "_run_ruff", lambda path: (_ for _ in ()).throw(AssertionError))
-    monkeypatch.setattr(checks, "_run_mypy", lambda path: (_ for _ in ()).throw(AssertionError))
+    monkeypatch.setattr(
+        checks,
+        "_run_mypy",
+        lambda path, **kwargs: (_ for _ in ()).throw(AssertionError),
+    )
 
     results = validate_directory({Path("a.py"): "value: int = 1\n"})
     result = results[Path("a.py")]
@@ -49,7 +62,7 @@ def test_validate_directory_skips_missing_tools_without_failing(monkeypatch) -> 
 
 def test_validate_source_runs_ruff_and_mypy_for_valid_python(monkeypatch) -> None:
     monkeypatch.setattr(checks, "_run_ruff", lambda path: (True, []))
-    monkeypatch.setattr(checks, "_run_mypy", lambda path: (True, []))
+    monkeypatch.setattr(checks, "_run_mypy", lambda path, **kwargs: (True, []))
 
     result = validate_source("value: int = 1\n")
 
@@ -66,7 +79,7 @@ def test_validate_file_reads_source(tmp_path: Path, monkeypatch) -> None:
     path = tmp_path / "sample.py"
     path.write_text("value = 1\n")
     monkeypatch.setattr(checks, "_run_ruff", lambda checked: (checked.exists(), []))
-    monkeypatch.setattr(checks, "_run_mypy", lambda checked: (checked.exists(), []))
+    monkeypatch.setattr(checks, "_run_mypy", lambda checked, **kwargs: (checked.exists(), []))
 
     result = validate_file(path)
 
@@ -90,7 +103,7 @@ def test_validate_directory_runs_tools_once_and_maps_errors(
             f"{path / 'com' / 'example' / 'ruff_bad.py'}:1:1: F821 Undefined name `x`",
         ]
 
-    def fake_mypy(path: Path) -> tuple[bool, list[str]]:
+    def fake_mypy(path: Path, **kwargs: object) -> tuple[bool, list[str]]:
         calls.append(path)
         return False, [
             f"{path / 'org' / 'example' / 'mypy_bad.py'}:1: error: bad type",
@@ -128,7 +141,7 @@ def test_validate_directory_never_writes_to_original_absolute_paths(
     original = tmp_path / "original" / "absolute.py"
 
     monkeypatch.setattr(checks, "_run_ruff", lambda path: (True, []))
-    monkeypatch.setattr(checks, "_run_mypy", lambda path: (True, []))
+    monkeypatch.setattr(checks, "_run_mypy", lambda path, **kwargs: (True, []))
 
     results = validate_directory(
         {
@@ -165,7 +178,7 @@ def test_validate_source_replaces_temp_paths_in_tool_errors(monkeypatch) -> None
     def fake_ruff(path: Path) -> tuple[bool, list[str]]:
         return False, [f"{path}:1:1: F821 Undefined name `x`"]
 
-    def fake_mypy(path: Path) -> tuple[bool, list[str]]:
+    def fake_mypy(path: Path, **kwargs: object) -> tuple[bool, list[str]]:
         return False, [f"{path}:1: error: bad type"]
 
     monkeypatch.setattr(checks, "_run_ruff", fake_ruff)
@@ -179,10 +192,112 @@ def test_validate_source_replaces_temp_paths_in_tool_errors(monkeypatch) -> None
 
 def test_validate_directory_does_not_run_tools_for_syntax_errors(monkeypatch) -> None:
     monkeypatch.setattr(checks, "_run_ruff", lambda path: (_ for _ in ()).throw(AssertionError))
-    monkeypatch.setattr(checks, "_run_mypy", lambda path: (_ for _ in ()).throw(AssertionError))
+    monkeypatch.setattr(
+        checks,
+        "_run_mypy",
+        lambda path, **kwargs: (_ for _ in ()).throw(AssertionError),
+    )
 
     result = validate_directory({Path("broken.py"): "def broken(:\n"})[Path("broken.py")]
 
     assert not result.ok
     assert not result.syntax_ok
     assert result.syntax_errors
+
+
+def test_validate_source_syntax_tier_skips_tool_checks(monkeypatch) -> None:
+    monkeypatch.setattr(checks, "_run_ruff", lambda path: (_ for _ in ()).throw(AssertionError))
+    monkeypatch.setattr(
+        checks,
+        "_run_mypy",
+        lambda path, **kwargs: (_ for _ in ()).throw(AssertionError),
+    )
+
+    result = validate_source("value: int = 1\n", tier="syntax")
+
+    assert result.ok
+    assert result.syntax_ok
+    assert not result.ruff_ok
+    assert not result.mypy_ok
+    assert result.skipped_by_tier == ["ruff", "mypy"]
+
+
+def test_validate_source_lint_tier_runs_ruff_and_skips_mypy(monkeypatch) -> None:
+    calls: list[Path] = []
+    monkeypatch.setattr(checks, "_run_ruff", lambda path: (calls.append(path) is None, []))
+    monkeypatch.setattr(
+        checks,
+        "_run_mypy",
+        lambda path, **kwargs: (_ for _ in ()).throw(AssertionError),
+    )
+
+    result = validate_source("value: int = 1\n", tier="lint")
+
+    assert result.ok
+    assert result.ruff_ok
+    assert not result.mypy_ok
+    assert result.skipped_by_tier == ["mypy"]
+    assert len(calls) == 1
+
+
+def test_validate_directory_syntax_tier_marks_each_file_skipped_by_tier(monkeypatch) -> None:
+    monkeypatch.setattr(checks, "_run_ruff", lambda path: (_ for _ in ()).throw(AssertionError))
+    monkeypatch.setattr(
+        checks,
+        "_run_mypy",
+        lambda path, **kwargs: (_ for _ in ()).throw(AssertionError),
+    )
+
+    results = validate_directory({Path("a.py"): "value: int = 1\n"}, tier="syntax")
+    result = results[Path("a.py")]
+
+    assert result.ok
+    assert result.skipped_by_tier == ["ruff", "mypy"]
+
+
+def test_run_mypy_uses_dmypy_when_opted_in(monkeypatch) -> None:
+    monkeypatch.setattr(checks, "_dmypy_available", lambda: True)
+    monkeypatch.setattr(
+        checks, "_run_plain_mypy", lambda path: (_ for _ in ()).throw(AssertionError)
+    )
+    monkeypatch.setattr(checks, "_run_dmypy", lambda path: (False, [f"{path}:1: error: bad"]))
+
+    ok, errors = checks._run_mypy(Path("sample.py"), use_daemon=True)
+
+    assert not ok
+    assert errors == ["sample.py:1: error: bad"]
+
+
+def test_run_mypy_falls_back_when_dmypy_has_no_normal_diagnostics(monkeypatch) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(checks, "_dmypy_available", lambda: True)
+    monkeypatch.setattr(checks, "_run_dmypy", lambda path: (False, []))
+
+    def fake_plain(path: Path) -> tuple[bool, list[str]]:
+        calls.append(str(path))
+        return True, []
+
+    monkeypatch.setattr(checks, "_run_plain_mypy", fake_plain)
+
+    ok, errors = checks._run_mypy(Path("sample.py"), use_daemon=True)
+
+    assert ok
+    assert errors == []
+    assert calls == ["sample.py"]
+
+
+def test_run_dmypy_filters_daemon_errors(monkeypatch) -> None:
+    def fake_run(*_args, **_kwargs) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            args=["dmypy"],
+            returncode=2,
+            stdout="",
+            stderr="dmypy: error: failed to connect to daemon\n",
+        )
+
+    monkeypatch.setattr(checks.subprocess, "run", fake_run)
+
+    ok, errors = checks._run_dmypy(Path("sample.py"))
+
+    assert not ok
+    assert errors == []

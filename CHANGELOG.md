@@ -7,6 +7,47 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ## Unreleased
 
+### Added
+- `j2py doctor` now reports richer migration-triage data: diagnostic clusters,
+  readiness payloads, project-structure detection, method-level assessment signals,
+  deterministic gate profiles, before/after risk and readiness deltas, and a
+  `doctor diff --fail-on-regression` mode for CI-style comparisons (#764, #765, #767,
+  #768, #770, #772, #773).
+- The Guava `Strings` case study is now checked in as a focused external case study,
+  extending the rule-layer evidence set beyond the 0.8.1 release tag (#724).
+- Changelog discipline is now enforced in CI for `feat:` and `fix:` PRs that touch
+  `j2py/**`, with a documented `skip-changelog` label for internal-only changes (#805).
+- Output validation now supports explicit `syntax`, `lint`, and `full` tiers plus opt-in
+  `dmypy` usage through `validation_use_mypy_daemon` or `J2PY_VALIDATE_DAEMON=1` (#802).
+
+### Changed
+- Doctor internals now live under the `j2py.doctor` package with the public facade kept
+  at `j2py.doctor`, reducing root-package sprawl without changing the CLI surface (#810).
+- Corpus validation docs now distinguish fast local checks, dense corpus checks, and
+  committed baseline policy more explicitly for contributors (#785).
+- `j2py-wire` subcommands now share one exit-code contract: `0` for clean runs, `1` for
+  warnings only, and `2` for errors. `list`, `ingest`, `generate`, and `validate` all
+  report loader, ingest, and validation diagnostics through that scheme (#797).
+
+### Fixed
+- Defaultless Java switch expressions now lower deterministically instead of leaving a
+  rule-layer gap (#746).
+- Postfix subscript and varargs overload cases from the roadmap now run as graduated
+  deterministic fixtures instead of expected failures (#747).
+- Binary-expression translation now ignores Java comments when deciding expression shape
+  (#763).
+- Numeric and map-heavy corpus patterns now retain better type evidence: array element
+  division, map receiver `.get(...)` calls, numeric overload helper bodies, `asMap()`
+  receivers, and callable map-returning receivers now avoid avoidable ambiguous lowering
+  or diagnostics (#769, #771, #776, #790).
+- Java update expressions in `for` initializers now translate through the deterministic
+  rule layer (#774).
+- Java collection allocation-hint constructors now lower to the appropriate empty Python
+  collection literal, while copy constructors and review warnings for ignored allocation
+  or access-order semantics remain explicit (#778).
+- Java character literals containing quote characters now emit safe Python strings, and
+  selected Guava precondition static-import calls lower deterministically (#790).
+
 ## 0.8.1 - 2026-06-29
 
 0.8.1 is a patch beta release after 0.8.0. It ships correctness fixes and

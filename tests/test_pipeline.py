@@ -2,6 +2,7 @@
 
 import ast
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import j2py.llm.client as llm_client
@@ -15,7 +16,7 @@ from j2py.pipeline import (
     translate_directory,
     translate_file,
 )
-from j2py.state import entry_from_result, save_state, source_key
+from j2py.state import entry_from_result, load_state, save_state, source_key
 from j2py.translate.diagnostics import TranslationDiagnostic, TranslationDiagnostics
 from j2py.translate.skeleton import SkeletonTranslation
 from j2py.validate.checks import ValidationResult
@@ -49,6 +50,21 @@ def test_translate_file_no_llm_preserves_full_confidence_fixture() -> None:
     assert result.validation.ok
     assert result.python_source == (FIXTURES / "python" / "HelloWorld.py").read_text()
     ast.parse(result.python_source)
+
+
+def test_translate_file_syntax_validation_tier_caps_confidence() -> None:
+    result = translate_file(
+        FIXTURES / "java" / "HelloWorld.java",
+        cfg=CFG,
+        use_llm=False,
+        validation_tier="syntax",
+    )
+
+    assert result.validation is not None
+    assert result.validation.ok
+    assert result.validation.skipped_by_tier == ["ruff", "mypy"]
+    assert result.validation.mypy_ok is False
+    assert result.confidence == pipeline.REVIEW_REQUIRED_CONFIDENCE_CAP
 
 
 def test_translate_file_llm_review_runs_for_full_confidence_fixture(monkeypatch) -> None:
@@ -318,7 +334,9 @@ def test_translate_file_clamps_confidence_for_validation_failure(
             diagnostics=diagnostics,
         )
 
-    def fake_validate(source_text: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(
+        source_text: str, path: Path | None = None, **kwargs: object
+    ) -> ValidationResult:
         return ValidationResult(
             path=path or Path("<string>"),
             syntax_ok=False,
@@ -471,7 +489,9 @@ def test_translate_file_uses_full_prevalidation_for_invalid_full_coverage_skelet
             diagnostics=TranslationDiagnostics(),
         )
 
-    def fake_validate(source_text: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(
+        source_text: str, path: Path | None = None, **kwargs: object
+    ) -> ValidationResult:
         validation_calls.append(source_text)
         if source_text.startswith("def broken"):
             return ValidationResult(
@@ -541,7 +561,7 @@ def test_translate_directory_reports_parse_error_warnings(tmp_path: Path) -> Non
 
 
 def test_translate_file_can_validate_generated_source(monkeypatch) -> None:
-    def fake_validate(source: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(source: str, path: Path | None = None, **kwargs: object) -> ValidationResult:
         assert "class HelloWorld" in source
         return ValidationResult(
             path=path or Path("<string>"),
@@ -668,7 +688,7 @@ def test_translate_file_retries_llm_once_with_validation_feedback(monkeypatch) -
             return "def broken(:\n"
         return PARTIAL_LLM_OUTPUT
 
-    def fake_validate(source: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(source: str, path: Path | None = None, **kwargs: object) -> ValidationResult:
         if source.startswith("def broken"):
             return ValidationResult(
                 path=path or Path("<string>"),
@@ -740,7 +760,7 @@ def test_translate_file_does_not_retry_when_llm_output_validates_and_verifies(mo
         calls.append(kwargs["validation_feedback"])
         return PARTIAL_LLM_OUTPUT
 
-    def fake_validate(source: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(source: str, path: Path | None = None, **kwargs: object) -> ValidationResult:
         return ValidationResult(
             path=path or Path("<string>"),
             syntax_ok=True,
@@ -796,7 +816,9 @@ class DroppedMethod:
         return []
 """
 
-    def fake_validate(source_text: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(
+        source_text: str, path: Path | None = None, **kwargs: object
+    ) -> ValidationResult:
         return ValidationResult(
             path=path or Path("<string>"),
             syntax_ok=True,
@@ -847,7 +869,9 @@ class DroppedMethod:
         calls.append(kwargs["validation_feedback"])
         return dropped_second
 
-    def fake_validate(source_text: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(
+        source_text: str, path: Path | None = None, **kwargs: object
+    ) -> ValidationResult:
         return ValidationResult(
             path=path or Path("<string>"),
             syntax_ok=True,
@@ -879,7 +903,7 @@ def test_translate_file_stops_after_bounded_llm_retries(monkeypatch) -> None:
         calls.append(kwargs["validation_feedback"])
         return "def still_broken(:\n"
 
-    def fake_validate(source: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(source: str, path: Path | None = None, **kwargs: object) -> ValidationResult:
         return ValidationResult(
             path=path or Path("<string>"),
             syntax_ok=False,
@@ -974,7 +998,9 @@ def test_translate_directory_validates_each_result(tmp_path: Path, monkeypatch) 
     (source / "A.java").write_text("package com.example; public class A {}")
     calls: list[dict[Path, str]] = []
 
-    def fake_validate_directory(files: dict[Path, str]) -> dict[Path, ValidationResult]:
+    def fake_validate_directory(
+        files: dict[Path, str], **kwargs: object
+    ) -> dict[Path, ValidationResult]:
         calls.append(files)
         return {
             path: ValidationResult(
@@ -1005,7 +1031,9 @@ def test_translate_directory_clamps_confidence_after_batched_validation_failure(
     source.mkdir()
     (source / "A.java").write_text("package com.example; public class A {}")
 
-    def fake_validate_directory(files: dict[Path, str]) -> dict[Path, ValidationResult]:
+    def fake_validate_directory(
+        files: dict[Path, str], **kwargs: object
+    ) -> dict[Path, ValidationResult]:
         return {
             path: ValidationResult(
                 path=path,
@@ -1038,7 +1066,9 @@ def test_translate_directory_clamps_confidence_to_zero_on_syntax_error(
     source.mkdir()
     (source / "A.java").write_text("package com.example; public class A {}")
 
-    def fake_validate_directory(files: dict[Path, str]) -> dict[Path, ValidationResult]:
+    def fake_validate_directory(
+        files: dict[Path, str], **kwargs: object
+    ) -> dict[Path, ValidationResult]:
         return {
             path: ValidationResult(
                 path=path,
@@ -1072,11 +1102,15 @@ def test_translate_directory_batches_full_coverage_llm_prevalidation(
     validate_source_calls: list[str] = []
     validate_directory_calls: list[dict[Path, str]] = []
 
-    def fake_validate_source(source_text: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate_source(
+        source_text: str, path: Path | None = None, **kwargs: object
+    ) -> ValidationResult:
         validate_source_calls.append(source_text)
         raise AssertionError("directory translation should use batched validation")
 
-    def fake_validate_directory(files: dict[Path, str]) -> dict[Path, ValidationResult]:
+    def fake_validate_directory(
+        files: dict[Path, str], **kwargs: object
+    ) -> dict[Path, ValidationResult]:
         validate_directory_calls.append(files)
         return {
             path: ValidationResult(
@@ -1297,6 +1331,114 @@ def test_translate_directory_incremental_skips_unchanged_outputs(tmp_path: Path)
     assert third.skipped_count == 0
     assert third.translated_count == 2
     assert not any(result.skipped for result in third.files)
+
+
+def test_translate_directory_incremental_retranslates_missing_state_entry(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "src"
+    output = tmp_path / "out"
+    source.mkdir()
+    (source / "A.java").write_text("package com.example; public class A {}", encoding="utf-8")
+    (source / "B.java").write_text("package com.example; public class B {}", encoding="utf-8")
+
+    first = translate_directory(source, output, cfg=CFG, use_llm=False, validate=False)
+    for result in first.files:
+        assert result.output_path is not None
+        result.output_path.parent.mkdir(parents=True, exist_ok=True)
+        result.output_path.write_text(result.python_source, encoding="utf-8")
+    entries = {
+        source_key(result.source_path, source): entry_from_result(
+            result,
+            source_root=source,
+            output_root=output,
+        )
+        for result in first.files
+    }
+    entries.pop("B.java")
+    entries["A.java"] = replace(entries["A.java"], confidence=0.42, used_llm=True)
+    save_state(output, entries)
+
+    second = translate_directory(
+        source,
+        output,
+        cfg=CFG,
+        use_llm=False,
+        validate=False,
+        incremental=True,
+    )
+
+    by_name = {result.source_path.name: result for result in second.files}
+    assert second.skipped_count == 1
+    assert second.translated_count == 1
+    assert by_name["A.java"].skipped
+    assert by_name["A.java"].confidence == 0.42
+    assert by_name["A.java"].used_llm is True
+    assert not by_name["B.java"].skipped
+    assert by_name["B.java"].confidence == 1.0
+
+
+def test_incremental_state_round_trips_skipped_confidence_and_llm(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "src"
+    output = tmp_path / "out"
+    source.mkdir()
+    (source / "Known.java").write_text(
+        "package com.example; public class Known {}",
+        encoding="utf-8",
+    )
+
+    first = translate_directory(source, output, cfg=CFG, use_llm=False, validate=False)
+    only = first.files[0]
+    assert only.output_path is not None
+    only.output_path.parent.mkdir(parents=True, exist_ok=True)
+    only.output_path.write_text(only.python_source, encoding="utf-8")
+    entry = replace(
+        entry_from_result(only, source_root=source, output_root=output),
+        confidence=0.37,
+        used_llm=True,
+    )
+    save_state(output, {source_key(only.source_path, source): entry})
+
+    second = translate_directory(
+        source,
+        output,
+        cfg=CFG,
+        use_llm=False,
+        validate=False,
+        incremental=True,
+    )
+    assert second.files[0].skipped
+    assert second.files[0].confidence == 0.37
+    assert second.files[0].used_llm is True
+
+    save_state(
+        output,
+        {
+            source_key(result.source_path, source): entry_from_result(
+                result,
+                source_root=source,
+                output_root=output,
+            )
+            for result in second.files
+        },
+    )
+    loaded = load_state(output)
+    assert loaded["Known.java"].confidence == 0.37
+    assert loaded["Known.java"].used_llm is True
+
+    third = translate_directory(
+        source,
+        output,
+        cfg=CFG,
+        use_llm=False,
+        validate=False,
+        incremental=True,
+    )
+    assert third.files[0].skipped
+    assert third.files[0].confidence == 0.37
+    assert third.files[0].used_llm is True
 
 
 def test_translate_directory_workers_one_matches_parallel_output(tmp_path: Path) -> None:

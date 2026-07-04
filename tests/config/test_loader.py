@@ -69,6 +69,21 @@ model = "provider-model-id"
     assert cfg.model == "provider-model-id"
 
 
+def test_config_loader_loads_validation_tier_and_daemon_flag(tmp_path: Path) -> None:
+    config_file = tmp_path / "j2py.toml"
+    config_file.write_text(
+        """
+validation_tier = "lint"
+validation_use_mypy_daemon = true
+""",
+    )
+
+    cfg = ConfigLoader().add_defaults().add_file(config_file).build()
+
+    assert cfg.validation_tier == "lint"
+    assert cfg.validation_use_mypy_daemon is True
+
+
 def test_config_loader_loads_pyproject_tool_section(tmp_path: Path) -> None:
     config_file = tmp_path / "pyproject.toml"
     config_file.write_text(
