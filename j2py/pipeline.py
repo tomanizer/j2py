@@ -11,7 +11,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, TypeVar
+from typing import Literal, TypeVar, cast
 
 import networkx as nx
 
@@ -29,7 +29,12 @@ from j2py.validate.checks import (
     validate_source,
 )
 from j2py.verify.structure import StructuralVerificationResult, verify_structure
-from j2py.wiring_contract import WIRING_METADATA_SCHEMA_VERSION
+from j2py.wiring_contract import (
+    WIRING_METADATA_SCHEMA_VERSION,
+    WiringElement,
+    WiringElementKind,
+    WiringSidecar,
+)
 
 PARSE_ERROR_LLM_SKIP_MSG = "Java parse errors detected; skipping LLM completion"
 LLM_REPAIR_RETRY_LIMIT = 2
@@ -79,17 +84,17 @@ def wiring_metadata_payload(result: TranslationResult) -> dict[str, object] | No
     records = result.diagnostics.framework_metadata
     if not records:
         return None
-    return {
-        "schema_version": WIRING_METADATA_SCHEMA_VERSION,
-        "source": str(result.source_path),
-        "output": str(result.output_path),
-        "elements": [
-            {
-                "plugin": record.plugin,
-                "kind": record.kind,
-                "java_name": record.java_name,
-                "python_name": record.python_name,
-                "annotations": [
+    sidecar = WiringSidecar(
+        schema_version=WIRING_METADATA_SCHEMA_VERSION,
+        source=str(result.source_path),
+        output=str(result.output_path),
+        elements=[
+            WiringElement(
+                plugin=record.plugin,
+                kind=cast(WiringElementKind, record.kind),
+                java_name=record.java_name,
+                python_name=record.python_name,
+                annotations=[
                     {
                         "name": annotation.name,
                         "simple_name": annotation.simple_name,
@@ -97,11 +102,12 @@ def wiring_metadata_payload(result: TranslationResult) -> dict[str, object] | No
                     }
                     for annotation in record.annotations
                 ],
-                "metadata": dict(record.metadata),
-            }
+                metadata=dict(record.metadata),
+            )
             for record in records
         ],
-    }
+    )
+    return sidecar.model_dump(mode="json")
 
 
 def write_wiring_metadata_sidecar(result: TranslationResult) -> Path | None:
@@ -596,8 +602,8 @@ def translate_directory(
         from j2py.state import load_state
 
         previous_state = load_state(output_root)
-    skip_paths = (
-        _incremental_skip_paths(
+    skip_entries = (
+        _incremental_skip_entries(
             java_files,
             source_root=source_root,
             output_root=output_root,
@@ -606,7 +612,7 @@ def translate_directory(
             previous=previous_state,
         )
         if incremental
-        else set()
+        else {}
     )
 
     results: list[TranslationResult] = []
@@ -620,7 +626,7 @@ def translate_directory(
 
         translated = _translate_ready_paths(
             ready,
-            skip_paths=skip_paths,
+            skip_entries=skip_entries,
             source_root=source_root,
             output_root=output_root,
             symbols_by_path=symbols_by_path,
@@ -636,7 +642,6 @@ def translate_directory(
             sibling_signatures=sibling_signatures,
             workers=effective_workers,
             llm_semaphore=llm_semaphore,
-            previous_state=previous_state,
         )
         for result in translated:
             results.append(result)
@@ -702,7 +707,7 @@ def _effective_validation_daemon(
 def _translate_ready_paths(
     paths: list[Path],
     *,
-    skip_paths: set[Path],
+    skip_entries: dict[Path, StateEntry],
     source_root: Path,
     output_root: Path,
     symbols_by_path: dict[Path, FileSymbols],
@@ -718,22 +723,19 @@ def _translate_ready_paths(
     sibling_signatures: dict[str, dict[str, str]],
     workers: int,
     llm_semaphore: threading.Semaphore,
-    previous_state: dict[str, StateEntry],
 ) -> list[TranslationResult]:
-    from j2py.state import source_key
-
     ordered_results: dict[Path, TranslationResult] = {}
     to_translate: list[Path] = []
     for path in paths:
         symbols = symbols_by_path[path]
         output_path = output_root / _output_relative_path(path, symbols.package, source_root)
-        if path in skip_paths:
-            entry = previous_state.get(source_key(path, source_root))
+        entry = skip_entries.get(path)
+        if entry is not None:
             ordered_results[path] = TranslationResult(
                 source_path=path,
                 python_source=output_path.read_text(),
-                used_llm=entry.used_llm if entry is not None else False,
-                confidence=entry.confidence if entry is not None else 1.0,
+                used_llm=entry.used_llm,
+                confidence=entry.confidence,
                 output_path=output_path,
                 skipped=True,
             )
@@ -783,7 +785,7 @@ def _dependencies_for(path: Path, graph: nx.DiGraph) -> set[Path]:
     return {Path(item) for item in graph.successors(str(path))}
 
 
-def _incremental_skip_paths(
+def _incremental_skip_entries(
     java_files: list[Path],
     *,
     source_root: Path,
@@ -791,10 +793,10 @@ def _incremental_skip_paths(
     symbols_by_path: dict[Path, FileSymbols],
     graph: nx.DiGraph,
     previous: dict[str, StateEntry],
-) -> set[Path]:
+) -> dict[Path, StateEntry]:
     from j2py.state import sha256_file, source_key
 
-    unchanged: set[Path] = set()
+    unchanged: dict[Path, StateEntry] = {}
     for path in java_files:
         symbols = symbols_by_path[path]
         output_path = output_root / _output_relative_path(path, symbols.package, source_root)
@@ -802,13 +804,13 @@ def _incremental_skip_paths(
         if entry is None or not output_path.exists():
             continue
         if entry.sha256 == sha256_file(path):
-            unchanged.add(path)
-    changed = set(java_files) - unchanged
+            unchanged[path] = entry
+    changed = set(java_files) - set(unchanged)
     invalidated = set(changed)
     for path in changed:
         if str(path) in graph:
             invalidated.update(Path(item) for item in nx.ancestors(graph, str(path)))
-    return set(java_files) - invalidated
+    return {path: entry for path, entry in unchanged.items() if path not in invalidated}
 
 
 def _output_relative_path(path: Path, package: str, source_root: Path) -> Path:
