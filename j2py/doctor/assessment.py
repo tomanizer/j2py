@@ -156,7 +156,7 @@ def _assess_file(
     cfg: TranslationConfig,
     symbols: FileSymbols,
     parsed: Any,
-    import_owner: dict[str, str],
+    import_owner: set[str],
     include_validation: bool,
     project_structure: dict[str, Any],
 ) -> dict[str, Any]:
@@ -760,26 +760,25 @@ def _annotation_name(annotation: JavaNode) -> str | None:
     return None
 
 
-def _import_owner_index(symbols: Any) -> dict[str, str]:
-    owners: dict[str, str] = {}
+def _import_owner_index(symbols: Any) -> set[str]:
+    owners: set[str] = set()
     for file_symbols in symbols:
         for cls in file_symbols.classes:
             qualified = f"{file_symbols.package}.{cls.name}" if file_symbols.package else cls.name
-            owners[qualified] = str(file_symbols.path)
-            owners[cls.name] = str(file_symbols.path)
+            owners.add(qualified)
     return owners
 
 
 def _unresolved_import_candidates(
     symbols: FileSymbols,
     cfg: TranslationConfig,
-    import_owner: dict[str, str],
+    import_owner: set[str],
 ) -> list[dict[str, str]]:
     candidates: list[dict[str, str]] = []
     for item in symbols.imports:
         if item in cfg.drop_imports or item in cfg.import_map:
             continue
-        if item in import_owner or item.rsplit(".", 1)[-1] in import_owner:
+        if item in import_owner:
             continue
         candidates.append(
             {
