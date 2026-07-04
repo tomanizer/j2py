@@ -7,6 +7,11 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ## Unreleased
 
+### Changed
+- The default Anthropic LLM model is now `claude-sonnet-5`; Gemini remains
+  `gemini-3.5-flash`, and OpenAI-compatible providers continue to require an explicit
+  endpoint model ID. The default-model review policy is recorded in ADR 0026 (#798).
+
 ## 0.8.1 - 2026-06-29
 
 0.8.1 is a patch beta release after 0.8.0. It ships correctness fixes and

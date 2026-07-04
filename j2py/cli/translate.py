@@ -71,7 +71,10 @@ def translate(
         None,
         "--model",
         "-m",
-        help="LLM model ID to use. Defaults depend on --llm-provider.",
+        help=(
+            "LLM model ID. Defaults: anthropic=claude-sonnet-5, "
+            "gemini=gemini-3.5-flash; openai requires an explicit model."
+        ),
     ),
     validate: bool = typer.Option(
         True, "--validate/--no-validate", help="Run mypy + ruff on output."

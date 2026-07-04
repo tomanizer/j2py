@@ -121,6 +121,14 @@ sets `llm_provider: gemini` or `llm_provider: openai` without the matching extra
 j2py raises an actionable error that points at the install command. `openai-compatible`
 is accepted as an alias for `openai`.
 
+Built-in LLM model defaults are intentionally provider-specific:
+
+| Provider | Default model policy |
+|----------|----------------------|
+| `anthropic` | Defaults to `claude-sonnet-5` for quality/cost-balanced translation. |
+| `gemini` | Defaults to `gemini-3.5-flash`. |
+| `openai` | No built-in default; pass `model` or `--model` because endpoint model IDs are deployment-specific. |
+
 ## Configuration, plugins, and wiring
 
 Declarative config maps one visible source fact to one target policy. When the source
@@ -426,7 +434,9 @@ API keys are runtime secrets and should stay in environment variables such as
 `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `OPENAI_API_KEY`, not config files. Gemini and
 OpenAI-compatible providers also require installing their matching extras; Anthropic
 remains the default provider and core dependency. OpenAI-compatible providers require an
-explicit `model` because endpoint model IDs are deployment-specific.
+explicit `model` because endpoint model IDs are deployment-specific. Changing any resolved
+model ID creates a separate LLM cache key, so provider default bumps do not reuse cached
+completions produced by earlier defaults.
 
 LLM review is a runtime operation rather than a project config default. Use
 `j2py translate --llm-review` / `--llm-review-scope`, or the Python API

@@ -65,7 +65,7 @@ _openai_clients: dict[str | None, OpenAIClient] = {}
 
 LLMProvider = Literal["anthropic", "gemini", "openai"]
 DEFAULT_MODELS: dict[Literal["anthropic", "gemini"], str] = {
-    "anthropic": "claude-sonnet-4-6",
+    "anthropic": "claude-sonnet-5",
     "gemini": "gemini-3.5-flash",
 }
 
@@ -198,7 +198,11 @@ def resolve_model(provider: LLMProvider, model: str | None) -> str:
         return model
     if provider in ("anthropic", "gemini"):
         return DEFAULT_MODELS[provider]
-    raise ValueError("OpenAI-compatible LLM provider requires an explicit --model value")
+    raise ValueError(
+        "OpenAI-compatible LLM provider requires an explicit --model value because "
+        "endpoint model IDs are deployment-specific; set model in config or pass "
+        "--model provider-model-id"
+    )
 
 
 def cache_endpoint_identity(provider: LLMProvider, base_url: str | None = None) -> str | None:

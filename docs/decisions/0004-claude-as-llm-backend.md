@@ -1,7 +1,7 @@
 # ADR 0004 — Use Claude (Anthropic SDK) as LLM backend
 
 **Date:** 2026-06-10
-**Status:** Accepted, extended by [ADR 0017](0017-multi-provider-llm-backend.md)
+**Status:** Accepted, extended by [ADR 0017](0017-multi-provider-llm-backend.md) and [ADR 0026](0026-llm-default-model-review-policy.md)
 
 ## Context
 
@@ -23,8 +23,9 @@ Candidate approaches:
 
 Use the `anthropic` SDK directly. No abstraction layer.
 
-Default model: `claude-sonnet-4-6` (configurable via `--model` CLI flag and
-`TranslationConfig`). This allows upgrading the model without a code change.
+The built-in Anthropic default model is governed by the release-reviewed default policy in
+[ADR 0026](0026-llm-default-model-review-policy.md). Users can still override it with the
+`--model` CLI flag and `TranslationConfig`.
 
 **Caching:** disk-cache at `~/.cache/j2py/llm/` keyed on SHA256 of
 `(model, system_prompt, messages)`. Unchanged files are never re-translated.
@@ -35,8 +36,8 @@ Default model: `claude-sonnet-4-6` (configurable via `--model` CLI flag and
 
 + Direct SDK access — no abstraction overhead; full access to system prompt, message
   structure, token counting, and model parameters
-+ Model is a runtime parameter — upgrading from `claude-sonnet-4-6` to a future model
-  requires no code change, just a config or CLI flag
++ Model is a runtime parameter, and the built-in default can be reviewed independently of
+  user-supplied config or CLI overrides.
 + Disk cache makes large-project translation incremental (only changed files re-hit API)
 − Requires `ANTHROPIC_API_KEY` in environment; `j2py --no-llm` skips the LLM layer
   entirely for offline/CI use
