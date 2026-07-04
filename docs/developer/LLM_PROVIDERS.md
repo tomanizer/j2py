@@ -33,6 +33,18 @@ The supported provider literal currently lives in `j2py/llm/client.py` as `LLMPr
 Changing it usually also means updating CLI choices, config docs, API reference, install
 extras, and tests.
 
+Current built-in defaults live in `j2py.llm.client.DEFAULT_MODELS`:
+
+| Provider | Default policy |
+|----------|----------------|
+| `anthropic` | `claude-sonnet-5` |
+| `gemini` | `gemini-3.5-flash` |
+| `openai` | No default; endpoint model IDs are deployment-specific and must be explicit. |
+
+Review provider defaults during each release prep. Because cache keys include the resolved
+model and provider endpoint identity, a default-model bump naturally partitions new LLM
+responses from older cached completions.
+
 ## Prompt Changes
 
 Prompt changes can alter generated output across many fixtures. When changing prompts:

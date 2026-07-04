@@ -66,6 +66,34 @@ The Python file is the translated source. The sidecar is structured metadata abo
 translated elements. For Spring, route metadata, injection metadata, component roles, and
 JDBC bean facts live under `elements[].metadata.spring`.
 
+## Schema versioning
+
+The sidecar schema is defined by `WiringSidecar` and `WiringElement` in
+`j2py.wiring_contract`. Both the translator and `j2py-wire` use those models, so producer
+and consumer changes fail fast against one shared element shape instead of drifting as
+separate dict contracts.
+
+`WIRING_METADATA_SCHEMA_VERSION` in `j2py.wiring_contract` is the sidecar envelope
+version. Bump it when a change makes existing sidecars ambiguous or incompatible, such as
+renaming a top-level field, changing the meaning of an existing field, or requiring a new
+field that older sidecars cannot provide. Do not bump it for additive metadata under an
+existing framework profile when old consumers can ignore the field.
+
+Compatibility policy:
+
+- The translator writes the current schema version.
+- `j2py-wire` should read the current version and the previous version whenever the
+  previous shape can be interpreted without guessing.
+- A version bump must include loader tests for accepted versions and the diagnostic for
+  unsupported versions.
+- Unknown versions currently load with a warning so reviewers can inspect the sidecar
+  instead of losing all metadata. Treat that warning as a compatibility review item before
+  trusting generated wiring.
+
+The schema owner is the sidecar contract, not an individual target. A change that affects
+all sidecar consumers belongs in `j2py.wiring_contract`; target-specific metadata remains
+under `elements[].metadata.<profile>`.
+
 Output:
 
 ```text
@@ -219,17 +247,17 @@ j2py-wire validate translated_py \
   --format json
 ```
 
-## How to read validation
+## Exit codes and validation
 
-`j2py-wire validate` checks generated wiring against sidecars and translated modules.
-
-Exit codes:
+All `j2py-wire` subcommands use the same CI-friendly exit-code contract:
 
 | Code | Meaning |
 |---|---|
-| `0` | No findings. |
-| `1` | Warnings only. |
-| `2` | Errors. |
+| `0` | Clean run: no warnings or errors. |
+| `1` | Warnings only: output may be usable, but review is required. |
+| `2` | Errors: the command could not complete safely or validation found blocking issues. |
+
+`j2py-wire validate` checks generated wiring against sidecars and translated modules.
 
 Common findings:
 
