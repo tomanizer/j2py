@@ -24,6 +24,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `dmypy` usage through `validation_use_mypy_daemon` or `J2PY_VALIDATE_DAEMON=1` (#802).
 
 ### Changed
+- Directory translation now uses dependency-counting scheduling and parallel
+  parse/symbol extraction, letting independent subtrees progress without waiting for a
+  slow dependency wave to finish (#800).
 - `j2py-wire` validation now uses AST-based function and assignment checks for generated
   wiring modules, shares consumed marker strings with target generators, and reports a
   single clear syntax error for unparseable generated modules (#795).
