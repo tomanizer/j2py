@@ -13,9 +13,12 @@ from j2py.cli.output import console
 from j2py.cli.translate import (
     emit_runtime_module,
     refresh_directory_state,
+    resolve_validation_tier,
     write_directory_translation_results,
     write_translation_result,
 )
+from j2py.llm.client import MODEL_HELP
+from j2py.validate.checks import ValidationTier
 
 if TYPE_CHECKING:
     from j2py.config.loader import TranslationConfig
@@ -46,10 +49,15 @@ def watch(
         None,
         "--model",
         "-m",
-        help="LLM model ID to use. Defaults depend on --llm-provider.",
+        help=MODEL_HELP,
     ),
     validate: bool = typer.Option(
         True, "--validate/--no-validate", help="Run mypy + ruff on output."
+    ),
+    validation_tier: str | None = typer.Option(
+        None,
+        "--validation-tier",
+        help="Validation tier when --validate is enabled: syntax, lint, or full.",
     ),
     poll_interval: float = typer.Option(
         0.5,
@@ -67,9 +75,19 @@ def watch(
     if llm_base_url is not None:
         cfg = cfg.model_copy(update={"llm_base_url": llm_base_url})
     provider, effective_model = resolve_llm_options(cfg, llm_provider, model)
+    effective_validation_tier = resolve_validation_tier(validation_tier, cfg, default="lint")
     console.print(f"[bold]Watching[/bold] {source} → {output}")
     seen = _java_hashes(source)
-    run_watch_translation(source, output, cfg, llm, effective_model, provider, validate)
+    run_watch_translation(
+        source,
+        output,
+        cfg,
+        llm,
+        effective_model,
+        provider,
+        validate,
+        effective_validation_tier,
+    )
     try:
         while True:
             time.sleep(poll_interval)
@@ -82,7 +100,16 @@ def watch(
                     console.print(f"[{timestamp}] Changed {path.name}")
                 for path in removed:
                     console.print(f"[{timestamp}] Removed {path.name}")
-                run_watch_translation(source, output, cfg, llm, effective_model, provider, validate)
+                run_watch_translation(
+                    source,
+                    output,
+                    cfg,
+                    llm,
+                    effective_model,
+                    provider,
+                    validate,
+                    effective_validation_tier,
+                )
                 seen = current
     except KeyboardInterrupt:
         console.print("[yellow]Stopped.[/yellow]")
@@ -103,6 +130,7 @@ def run_watch_translation(
     model: str | None,
     llm_provider: LLMProvider,
     validate: bool,
+    validation_tier: ValidationTier,
 ) -> None:
     from j2py.pipeline import translate_directory, translate_file
 
@@ -115,6 +143,8 @@ def run_watch_translation(
             model=model,
             llm_provider=llm_provider,
             validate=validate,
+            validation_tier=validation_tier,
+            validation_use_mypy_daemon=True if cfg.validation_use_mypy_daemon else None,
             incremental=True,
             workers=cfg.workers,
             llm_concurrency=cfg.llm_concurrency,
@@ -137,6 +167,8 @@ def run_watch_translation(
         model=model,
         llm_provider=llm_provider,
         validate=validate,
+        validation_tier=validation_tier,
+        validation_use_mypy_daemon=True if cfg.validation_use_mypy_daemon else None,
     )
     write_translation_result(result, output, cfg)
     emit_runtime_module(output.parent, [result.python_source])

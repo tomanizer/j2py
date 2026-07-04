@@ -1,4 +1,4 @@
-.PHONY: check lint format typecheck test test-equivalence equivalence-report equivalence-surface-floor-check test-behavior test-targets test-spring-smoke test-llm-e2e test-llm-gemini-e2e harvest-equivalence harvest-run harvest-gemini harvest-triage harvest-suggest-targets harvest-prune harvest-pipeline harvest-llm test-cov test-ci-py311 test-ci-py312 \
+.PHONY: check lint format typecheck test test-equivalence equivalence-report equivalence-surface-floor-check test-behavior test-targets test-spring-smoke test-llm-e2e test-llm-gemini-e2e harvest-equivalence harvest-run harvest-gemini harvest-triage harvest-suggest-targets harvest-prune harvest-pipeline harvest-llm perf-baseline test-cov test-ci-py311 test-ci-py312 \
 	corpus-list-presets corpus-clone-all corpus-hotspots \
 	corpus-spring corpus-spring-smoke corpus-spring-update-baseline \
 	corpus-petclinic corpus-petclinic-clone corpus-petclinic-check corpus-petclinic-dense-check corpus-petclinic-update-baseline \
@@ -24,11 +24,11 @@ SPRING_DENSE_ARGS := --preset spring-dense
 check: lint typecheck test  ## Run the normal local gate: lint + typecheck + test
 
 lint:  ## Lint with ruff (includes format check)
-	uv run --extra validate ruff check j2py/ tests/ scripts/equivalence/
-	uv run --extra validate ruff format --check j2py/ tests/ scripts/equivalence/ --exclude tests/fixtures/python
+	uv run --extra validate ruff check j2py/ tests/ scripts/equivalence/ scripts/perf/
+	uv run --extra validate ruff format --check j2py/ tests/ scripts/equivalence/ scripts/perf/ --exclude tests/fixtures/python
 
 format:  ## Format with ruff
-	uv run --extra validate ruff format j2py/ tests/ scripts/equivalence/ --exclude tests/fixtures/python
+	uv run --extra validate ruff format j2py/ tests/ scripts/equivalence/ scripts/perf/ --exclude tests/fixtures/python
 
 typecheck:  ## Type-check with mypy (strict)
 	uv run --extra validate mypy j2py/
@@ -159,6 +159,11 @@ harvest-pipeline:  ## Run harvest preset, triage report, and FUTURE_TARGETS draf
 	$(MAKE) harvest-triage
 	$(MAKE) harvest-suggest-targets
 	$(MAKE) harvest-prune
+
+perf-baseline:  ## Generate reproducible local performance baseline JSON and Markdown
+	uv run --extra validate python scripts/perf/run_baseline.py \
+		--json-out corpus-reports/perf/baseline.json \
+		--markdown-out corpus-reports/perf/PERFORMANCE_BASELINE.md
 
 test-cov:  ## Run tests with coverage report
 	uv run --extra test pytest --cov=j2py --cov-branch --cov-report=term-missing --cov-report=xml --cov-fail-under=0

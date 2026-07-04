@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 
+import pytest
+
 import j2py.pipeline as pipeline
+import j2py.wire.validation as validation_module
 from j2py.framework_plugins.spring import SpringWiringPlugin
 from j2py.pipeline import translate_file
 from j2py.wire.loader import load_wiring_sidecars
@@ -14,6 +18,7 @@ from j2py.wire.validation import (
     MissingProviderCheck,
     MissingSessionFactoryCheck,
     OrphanControllerCheck,
+    ProviderFunctionCheck,
     RouteHandlerCheck,
     RouteParameterCheck,
     SpringBeanDefinitionCheck,
@@ -198,6 +203,87 @@ def test_missing_provider_check_reports_injected_dependency_without_provider(
     assert findings[0].severity == "error"
 
 
+def test_missing_provider_check_ignores_comment_only_provider_name(
+    tmp_path: Path,
+) -> None:
+    context = _generated_context(tmp_path)
+    router = context.wiring_dir / "owner_controller_wiring.py"
+    router.write_text(
+        router.read_text(encoding="utf-8").replace(
+            "\n\ndef get_owner_repository(session: Session = Depends(get_session)) "
+            "-> OwnerRepository:\n    return OwnerRepository(session)\n\n",
+            "\n\n# def get_owner_repository(session: Session = Depends(get_session)) "
+            "-> OwnerRepository:\n#     return OwnerRepository(session)\n\n",
+        ),
+        encoding="utf-8",
+    )
+
+    findings = MissingProviderCheck().run(context)
+
+    assert findings
+    assert findings[0].code == "missing-provider"
+    assert "owner_repository" in findings[0].message
+
+
+def test_missing_provider_check_finds_decorated_multiline_provider(
+    tmp_path: Path,
+) -> None:
+    context = _generated_context(tmp_path)
+    router = context.wiring_dir / "owner_controller_wiring.py"
+    router.write_text(
+        router.read_text(encoding="utf-8").replace(
+            "\n\ndef get_owner_repository(session: Session = Depends(get_session)) "
+            "-> OwnerRepository:\n    return OwnerRepository(session)\n\n",
+            "\n\n@provider_decorator\n"
+            "def get_owner_repository(\n"
+            "    session: Session = Depends(get_session),\n"
+            ") -> OwnerRepository:\n"
+            "    return OwnerRepository(session)\n\n",
+        ),
+        encoding="utf-8",
+    )
+
+    findings = MissingProviderCheck().run(context)
+
+    assert findings == []
+
+
+def test_validate_fastapi_wiring_reports_single_syntax_error(
+    tmp_path: Path,
+) -> None:
+    context = _generated_context(tmp_path)
+    router = context.wiring_dir / "owner_controller_wiring.py"
+    router.write_text("def broken(:\n", encoding="utf-8")
+
+    findings = validate_fastapi_wiring(context)
+
+    assert len(findings) == 1
+    assert findings[0].code == "python-syntax"
+    assert findings[0].severity == "error"
+    assert "not valid Python" in findings[0].message
+
+
+def test_validation_context_parses_wiring_file_once_per_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    context = _generated_context(tmp_path)
+    router = context.wiring_dir / "owner_controller_wiring.py"
+    router_source = router.read_text(encoding="utf-8")
+    real_parse = validation_module.ast.parse
+    parsed_sources: list[str] = []
+
+    def counting_parse(source: str, *args: object, **kwargs: object) -> ast.AST:
+        parsed_sources.append(source)
+        return real_parse(source, *args, **kwargs)
+
+    monkeypatch.setattr(validation_module.ast, "parse", counting_parse)
+
+    validate_fastapi_wiring(context)
+
+    assert parsed_sources.count(router_source) == 1
+
+
 def test_unresolved_import_check_reports_missing_translated_module(tmp_path: Path) -> None:
     context = _generated_context(tmp_path)
     (context.translated_root / "owner_controller.py").unlink()
@@ -253,6 +339,21 @@ def test_route_handler_check_reports_missing_controller_method(tmp_path: Path) -
     assert findings[0].severity == "warning"
 
 
+def test_route_handler_check_accepts_async_controller_method(tmp_path: Path) -> None:
+    context = _generated_context(tmp_path)
+    module = context.translated_root / "owner_controller.py"
+    module.write_text(
+        module.read_text(encoding="utf-8").replace(
+            "    def find_owner", "    async def find_owner"
+        ),
+        encoding="utf-8",
+    )
+
+    findings = RouteHandlerCheck().run(context)
+
+    assert findings == []
+
+
 def test_route_parameter_check_reports_signature_mismatch(tmp_path: Path) -> None:
     context = _generated_context(tmp_path)
     router = context.wiring_dir / "owner_controller_wiring.py"
@@ -263,6 +364,32 @@ def test_route_parameter_check_reports_signature_mismatch(tmp_path: Path) -> Non
     assert findings
     assert findings[0].code == "route-parameter"
     assert "owner_id" in findings[0].message
+
+
+def test_route_parameter_check_accepts_async_route_handler(tmp_path: Path) -> None:
+    context = _generated_context(tmp_path)
+    router = context.wiring_dir / "owner_controller_wiring.py"
+    router.write_text(
+        router.read_text(encoding="utf-8").replace("def find_owner(", "async def find_owner("),
+        encoding="utf-8",
+    )
+
+    findings = RouteParameterCheck().run(context)
+
+    assert findings == []
+
+
+def test_provider_function_check_skips_missing_providers_file_without_parsing(
+    tmp_path: Path,
+) -> None:
+    context = _generated_context(tmp_path)
+    providers_file = context.wiring_dir / validation_module.PROVIDERS_FILENAME
+    assert not providers_file.exists()
+
+    findings = ProviderFunctionCheck().run(context)
+
+    assert findings == []
+    assert providers_file not in context._python_trees
 
 
 def test_missing_session_factory_check_reports_stub(tmp_path: Path) -> None:

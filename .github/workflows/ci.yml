@@ -25,6 +25,18 @@ jobs:
       - run: make lint
       - run: make typecheck
 
+  changelog:
+    name: Changelog
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Check changelog discipline
+        run: |
+          python scripts/packaging/check_changelog_entry.py \
+            --base origin/${{ github.base_ref || 'main' }}
+
   test:
     name: Test (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
@@ -59,13 +71,16 @@ jobs:
   ci-required:
     name: CI required (aggregator)
     runs-on: ubuntu-latest
-    needs: [quality-control, test]
+    needs: [quality-control, changelog, test]
     if: always()
     steps:
       - name: Check all required jobs passed
         run: |
           if [[ "${{ needs.quality-control.result }}" != "success" ]]; then
             echo "quality-control failed"; exit 1
+          fi
+          if [[ "${{ needs.changelog.result }}" != "success" ]]; then
+            echo "changelog failed"; exit 1
           fi
           if [[ "${{ needs.test.result }}" != "success" ]]; then
             echo "test failed"; exit 1
