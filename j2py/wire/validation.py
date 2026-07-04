@@ -129,7 +129,7 @@ class PythonSyntaxCheck:
         for path in _wiring_files(context.wiring_dir):
             _python_tree(context, path)
         findings: list[ValidationFinding] = []
-        for path, exc in sorted(context._python_parse_errors.items()):
+        for path, exc in sorted(context._python_parse_errors.items(), key=lambda item: item[0]):
             if path.parent != context.wiring_dir:
                 continue
             findings.append(
@@ -423,9 +423,9 @@ class ProviderFunctionCheck:
 
     def run(self, context: ValidationContext) -> list[ValidationFinding]:
         providers_file = context.wiring_dir / PROVIDERS_FILENAME
-        function_names = _top_level_function_names(context, providers_file)
         if not providers_file.exists():
             return []
+        function_names = _top_level_function_names(context, providers_file)
         findings: list[ValidationFinding] = []
         provider_names = expected_provider_names(context.sidecars, context.translated_root)
         for provider_name in sorted(provider_names):
@@ -1039,7 +1039,11 @@ def _class_methods(context: ValidationContext, path: Path, class_name: str) -> s
         return set()
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == class_name:
-            return {item.name for item in node.body if isinstance(item, ast.FunctionDef)}
+            return {
+                item.name
+                for item in node.body
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+            }
     return set()
 
 
@@ -1049,7 +1053,7 @@ def _function_signatures(context: ValidationContext, path: Path) -> dict[str, _S
         return {}
     signatures: dict[str, _Signature] = {}
     for node in tree.body:
-        if not isinstance(node, ast.FunctionDef):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         args = [arg.arg for arg in node.args.args]
         defaults = len(node.args.defaults)
