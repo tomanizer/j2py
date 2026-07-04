@@ -29,6 +29,7 @@ Use configuration for decisions that are stable project policy:
 | Annotation should become a Python decorator, base, comment, parameter marker, or dropped annotation | `annotation_map`, `annotation_map_preset` |
 | Known static members need explicit Python binding facts | `member_map` |
 | Normal translation should default to a provider/model/concurrency setting | `llm_provider`, `llm_base_url`, `model`, `llm_concurrency` |
+| Validation should trade speed for depth in this project | `validation_tier`, `validation_use_mypy_daemon` |
 | A trusted framework plugin should extract framework metadata | `framework_plugins` in `j2py_config.py` |
 | Plugin metadata should be written for `j2py-wire` | `emit_wiring_metadata` |
 
@@ -128,6 +129,37 @@ Built-in LLM model defaults are intentionally provider-specific:
 | `anthropic` | Defaults to `claude-sonnet-5` for quality/cost-balanced translation. |
 | `gemini` | Defaults to `gemini-3.5-flash`. |
 | `openai` | No built-in default; pass `model` or `--model` because endpoint model IDs are deployment-specific. |
+
+## Validation config
+
+By default, `j2py translate` uses full validation when `--validate` is enabled: Python
+syntax, ruff, then mypy. Projects can choose a faster default:
+
+```toml
+validation_tier = "lint"  # syntax, lint, or full
+```
+
+The tiers are:
+
+| Tier | Checks |
+|---|---|
+| `syntax` | `ast.parse` only |
+| `lint` | syntax + ruff |
+| `full` | syntax + ruff + mypy |
+
+Skipped checks are recorded as skipped, not passed. Lower tiers therefore do not raise the
+surfaced confidence above what full validation could prove. Watch mode defaults to `lint`
+unless config or `--validation-tier` says otherwise.
+
+Full-tier mypy can opt into the mypy daemon:
+
+```toml
+validation_use_mypy_daemon = true
+```
+
+The environment variable `J2PY_VALIDATE_DAEMON=1` enables the same behavior without a
+config file. If `dmypy` is unavailable or fails without normal mypy diagnostics, j2py
+falls back to plain mypy.
 
 ## Configuration, plugins, and wiring
 
