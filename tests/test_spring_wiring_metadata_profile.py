@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from j2py.wiring_contract import WiringSidecar
+
 FIXTURE = Path("tests/fixtures/framework/spring_wiring_profile_v1.json")
 
 SIDE_CAR_TOP_LEVEL_KEYS = {"schema_version", "source", "output", "elements"}
@@ -158,9 +160,20 @@ def test_spring_profile_keeps_route_composition_in_j2py_wire() -> None:
     assert route["path"] != "/owners/{owner_id}"
 
 
-def test_spring_profile_module_identity_is_derived_from_output_path() -> None:
+def test_spring_profile_module_identity_is_derived_from_output_path(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
     payload = _fixture()
 
     assert _derive_python_module(payload["output"], "translated") == (
         "com.example.owner_controller"
     )
+
+    translated_root = tmp_path / "translated"
+    output = translated_root / "com" / "example" / "owner_controller.py"
+    sidecar = WiringSidecar.model_validate({**payload, "output": str(output)})
+
+    monkeypatch.chdir(tmp_path)
+
+    assert sidecar.python_module(Path("translated")) == "com.example.owner_controller"

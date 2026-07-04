@@ -66,7 +66,8 @@ class WiringSidecar(BaseModel):
 
     def python_module(self, translated_root: Path) -> str:
         """Derive the Python module for this sidecar from output path and translated root."""
-        output = Path(self.output)
+        output = Path(self.output).resolve()
+        translated_root = translated_root.resolve()
         relative = output.relative_to(translated_root).with_suffix("")
         module = ".".join(relative.parts)
         return module.removesuffix(".__init__")
