@@ -9,6 +9,7 @@ import j2py.pipeline as pipeline
 from j2py.config.loader import ConfigLoader
 from j2py.framework_plugins.spring import SpringWiringPlugin
 from j2py.pipeline import translate_file
+from j2py.wire.loader import load_wiring_sidecars
 from tests.translate.skeleton.helpers import (
     CFG,
     FIXTURES,
@@ -467,6 +468,24 @@ def test_spring_wiring_plugin_writes_real_sidecar_payload(tmp_path: Path) -> Non
     assert route_elements["createOwner"]["request_body"]["python_type"] == "OwnerForm"
     assert route_elements["updateOwner"]["request_body"]["name"] == "form"
     assert route_elements["deleteOwner"]["http_method"] == "DELETE"
+
+
+def test_spring_wiring_sidecar_round_trips_through_wire_loader(tmp_path: Path) -> None:
+    fixture = FIXTURES / "java" / "SpringWiringController.java"
+    output = tmp_path / "spring_wiring_controller.py"
+    result = translate_file(fixture, cfg=_spring_cfg(), use_llm=False, validate=False)
+    result.output_path = output
+
+    sidecar = pipeline.write_wiring_metadata_sidecar(result)
+
+    assert sidecar is not None
+    payload = json.loads(sidecar.read_text(encoding="utf-8"))
+    loaded = load_wiring_sidecars(tmp_path)
+
+    assert loaded.diagnostics == []
+    assert len(loaded.sidecars) == 1
+    assert loaded.sidecars[0].model_dump(mode="json") == payload
+    assert loaded.sidecars[0].elements[0].spring["role"] == "controller"
 
 
 def test_spring_jdbc_configuration_writes_real_sidecar_payload(tmp_path: Path) -> None:

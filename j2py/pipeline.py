@@ -11,7 +11,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, TypeVar
+from typing import Literal, TypeVar, cast
 
 import networkx as nx
 
@@ -24,7 +24,12 @@ from j2py.state import StateEntry
 from j2py.translate.diagnostics import TranslationDiagnostics
 from j2py.validate.checks import ValidationResult, validate_directory, validate_source
 from j2py.verify.structure import StructuralVerificationResult, verify_structure
-from j2py.wiring_contract import WIRING_METADATA_SCHEMA_VERSION
+from j2py.wiring_contract import (
+    WIRING_METADATA_SCHEMA_VERSION,
+    WiringElement,
+    WiringElementKind,
+    WiringSidecar,
+)
 
 PARSE_ERROR_LLM_SKIP_MSG = "Java parse errors detected; skipping LLM completion"
 LLM_REPAIR_RETRY_LIMIT = 2
@@ -75,17 +80,17 @@ def wiring_metadata_payload(result: TranslationResult) -> dict[str, object] | No
     records = result.diagnostics.framework_metadata
     if not records:
         return None
-    return {
-        "schema_version": WIRING_METADATA_SCHEMA_VERSION,
-        "source": str(result.source_path),
-        "output": str(result.output_path),
-        "elements": [
-            {
-                "plugin": record.plugin,
-                "kind": record.kind,
-                "java_name": record.java_name,
-                "python_name": record.python_name,
-                "annotations": [
+    sidecar = WiringSidecar(
+        schema_version=WIRING_METADATA_SCHEMA_VERSION,
+        source=str(result.source_path),
+        output=str(result.output_path),
+        elements=[
+            WiringElement(
+                plugin=record.plugin,
+                kind=cast(WiringElementKind, record.kind),
+                java_name=record.java_name,
+                python_name=record.python_name,
+                annotations=[
                     {
                         "name": annotation.name,
                         "simple_name": annotation.simple_name,
@@ -93,11 +98,12 @@ def wiring_metadata_payload(result: TranslationResult) -> dict[str, object] | No
                     }
                     for annotation in record.annotations
                 ],
-                "metadata": dict(record.metadata),
-            }
+                metadata=dict(record.metadata),
+            )
             for record in records
         ],
-    }
+    )
+    return sidecar.model_dump(mode="json")
 
 
 def write_wiring_metadata_sidecar(result: TranslationResult) -> Path | None:
