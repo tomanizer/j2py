@@ -51,6 +51,83 @@ class _MergedDefault:
     is_literal: bool
 
 
+@dataclass(frozen=True)
+class _ConstructorMergeContext:
+    cfg: TranslationConfig
+    diagnostics: TranslationDiagnostics
+    containing_class_name: str
+    class_fields: set[str]
+    class_field_types: dict[str, str]
+    class_field_java_types: dict[str, str]
+    declared_type_fields: dict[str, dict[str, str]]
+    declared_type_java_fields: dict[str, dict[str, str]]
+    class_methods: set[str]
+    class_static_methods: set[str]
+    enclosing_static_dispatch: dict[str, str]
+    class_method_return_types: dict[str, str]
+    static_field_aliases: dict[str, str]
+    static_method_imports: dict[str, str]
+    static_member_bindings: dict[str, JavaMemberBinding] | None
+    name_resolver: NameResolver
+    pre_body_lines: list[str]
+    extra_params: list[ParameterInfo]
+    class_state: ClassTranslationState | None
+    docstring_lines: list[str] | None
+    inner_class_names_requiring_outer: set[str] | None
+    nested_class_names: set[str] | None
+
+
+@dataclass(frozen=True)
+class _ResolvedConstructorDefaults:
+    impl: _OverloadForward
+    defaults_by_position: dict[int, _MergedDefault]
+    diagnostics: TranslationDiagnostics
+
+
+@dataclass(frozen=True)
+class _MethodMergeContext:
+    cfg: TranslationConfig
+    diagnostics: TranslationDiagnostics
+    containing_class_name: str
+    class_fields: set[str]
+    class_field_types: dict[str, str]
+    class_field_java_types: dict[str, str]
+    declared_type_fields: dict[str, dict[str, str]]
+    declared_type_java_fields: dict[str, dict[str, str]]
+    class_methods: set[str]
+    class_static_methods: set[str]
+    enclosing_static_dispatch: dict[str, str]
+    class_method_return_types: dict[str, str]
+    class_method_params: dict[str, tuple[tuple[ParameterInfo, ...], ...]]
+    static_field_aliases: dict[str, str]
+    static_method_imports: dict[str, str]
+    static_member_bindings: dict[str, JavaMemberBinding] | None
+    name_resolver: NameResolver
+    class_state: ClassTranslationState | None
+    docstring_lines: list[str] | None
+    inner_class_names_requiring_outer: set[str] | None
+    nested_class_names: set[str] | None
+    python_name_override: str | None
+    module_static_instance_static_aliases: dict[str, dict[str, str]] | None
+
+
+@dataclass(frozen=True)
+class _ResolvedForwardingMethod:
+    impl: _OverloadForward
+    defaults_by_position: dict[int, _MergedDefault]
+    diagnostics: TranslationDiagnostics
+    pass_through_forwarding: bool
+
+
+@dataclass(frozen=True)
+class _EquivalentMethodPlan:
+    impl_member: JavaNode
+    merged_params: list[ParameterInfo]
+    return_type: str
+    name: str
+    is_static: bool
+
+
 def _bind_param_annotations(
     params: list[ParameterInfo],
     ctx: TranslationContext,
@@ -101,8 +178,7 @@ def _merged_constructor_overload(
     inner_class_names_requiring_outer: set[str] | None = None,
     nested_class_names: set[str] | None = None,
 ) -> list[str] | None:
-    super_delegating = _merged_super_constructor_overload(
-        members,
+    context = _ConstructorMergeContext(
         cfg=cfg,
         diagnostics=diagnostics,
         containing_class_name=containing_class_name,
@@ -115,143 +191,184 @@ def _merged_constructor_overload(
         class_static_methods=class_static_methods,
         enclosing_static_dispatch=enclosing_static_dispatch,
         class_method_return_types=class_method_return_types,
-        static_field_aliases=static_field_aliases,
-        static_method_imports=static_method_imports,
-        name_resolver=name_resolver,
-        pre_body_lines=pre_body_lines,
-        extra_params=extra_params,
-        class_state=class_state,
-        docstring_lines=docstring_lines,
-        inner_class_names_requiring_outer=inner_class_names_requiring_outer,
-        nested_class_names=nested_class_names,
-    )
-    if super_delegating is not None:
-        return super_delegating
-
-    equivalent = _merged_equivalent_constructor_overload(
-        members,
-        cfg=cfg,
-        diagnostics=diagnostics,
-        containing_class_name=containing_class_name,
-        class_fields=class_fields,
-        class_field_types=class_field_types,
-        class_field_java_types=class_field_java_types,
-        declared_type_fields=declared_type_fields,
-        declared_type_java_fields=declared_type_java_fields,
-        class_methods=class_methods,
-        class_static_methods=class_static_methods,
-        enclosing_static_dispatch=enclosing_static_dispatch,
-        class_method_return_types=class_method_return_types,
-        static_field_aliases=static_field_aliases,
-        static_method_imports=static_method_imports,
-        name_resolver=name_resolver,
-        pre_body_lines=pre_body_lines,
-        extra_params=extra_params,
-        class_state=class_state,
-        docstring_lines=docstring_lines,
-        inner_class_names_requiring_outer=inner_class_names_requiring_outer,
-        nested_class_names=nested_class_names,
-    )
-    if equivalent is not None:
-        return equivalent
-
-    forwards = [
-        _OverloadForward(member, parameter_infos(member, cfg), _constructor_forward_args(member))
-        for member in members
-    ]
-    merged = _resolve_overload_defaults(
-        forwards,
-        cfg,
         static_field_aliases=static_field_aliases,
         static_method_imports=static_method_imports,
         static_member_bindings=static_member_bindings,
         name_resolver=name_resolver,
+        pre_body_lines=pre_body_lines,
+        extra_params=extra_params,
+        class_state=class_state,
+        docstring_lines=docstring_lines,
+        inner_class_names_requiring_outer=inner_class_names_requiring_outer,
+        nested_class_names=nested_class_names,
+    )
+    merged_shape = _try_shape_merged_constructor(members, context)
+    if merged_shape is not None:
+        return merged_shape
+
+    resolved = _resolve_defaulted_constructor(members, context)
+    if resolved is None:
+        return None
+    return _emit_defaulted_constructor(members, resolved, context)
+
+
+def _try_shape_merged_constructor(
+    members: list[JavaNode],
+    context: _ConstructorMergeContext,
+) -> list[str] | None:
+    for merger in (
+        _merged_super_constructor_overload,
+        _merged_equivalent_constructor_overload,
+    ):
+        merged = merger(
+            members,
+            cfg=context.cfg,
+            diagnostics=context.diagnostics,
+            containing_class_name=context.containing_class_name,
+            class_fields=context.class_fields,
+            class_field_types=context.class_field_types,
+            class_field_java_types=context.class_field_java_types,
+            declared_type_fields=context.declared_type_fields,
+            declared_type_java_fields=context.declared_type_java_fields,
+            class_methods=context.class_methods,
+            class_static_methods=context.class_static_methods,
+            enclosing_static_dispatch=context.enclosing_static_dispatch,
+            class_method_return_types=context.class_method_return_types,
+            static_field_aliases=context.static_field_aliases,
+            static_method_imports=context.static_method_imports,
+            name_resolver=context.name_resolver,
+            pre_body_lines=context.pre_body_lines,
+            extra_params=context.extra_params,
+            class_state=context.class_state,
+            docstring_lines=context.docstring_lines,
+            inner_class_names_requiring_outer=context.inner_class_names_requiring_outer,
+            nested_class_names=context.nested_class_names,
+        )
+        if merged is not None:
+            return merged
+    return None
+
+
+def _resolve_defaulted_constructor(
+    members: list[JavaNode],
+    context: _ConstructorMergeContext,
+) -> _ResolvedConstructorDefaults | None:
+    forwards = [
+        _OverloadForward(
+            member,
+            parameter_infos(member, context.cfg),
+            _constructor_forward_args(member),
+        )
+        for member in members
+    ]
+    merged = _resolve_overload_defaults(
+        forwards,
+        context.cfg,
+        static_field_aliases=context.static_field_aliases,
+        static_method_imports=context.static_method_imports,
+        static_member_bindings=context.static_member_bindings,
+        name_resolver=context.name_resolver,
     )
     if merged is None:
         return None
     impl, defaults_by_position, throwaway_diagnostics = merged
-    diagnostics.handled.extend(throwaway_diagnostics.handled)
-    diagnostics.unhandled.extend(throwaway_diagnostics.unhandled)
-    diagnostics.warnings.extend(throwaway_diagnostics.warnings)
+    context.diagnostics.handled.extend(throwaway_diagnostics.handled)
+    context.diagnostics.unhandled.extend(throwaway_diagnostics.unhandled)
+    context.diagnostics.warnings.extend(throwaway_diagnostics.warnings)
 
-    diagnostics.record(
+    context.diagnostics.record(
         impl.member,
         supported=True,
         reason="translated overloaded constructor implementation",
     )
     for forward in forwards:
         if forward is not impl:
-            diagnostics.record(
+            context.diagnostics.record(
                 forward.member,
                 supported=True,
                 reason="translated constructor delegation",
             )
+    return _ResolvedConstructorDefaults(impl, defaults_by_position, throwaway_diagnostics)
 
+
+def _constructor_translation_context(
+    context: _ConstructorMergeContext,
+    params: list[ParameterInfo],
+) -> TranslationContext:
     ctx = TranslationContext(
-        cfg=cfg,
-        diagnostics=diagnostics,
-        class_fields=class_fields,
-        class_methods=class_methods,
-        class_static_methods=class_static_methods,
-        enclosing_static_dispatch=enclosing_static_dispatch,
-        static_field_aliases=dict(static_field_aliases),
-        static_method_imports=dict(static_method_imports),
-        static_member_bindings=dict(static_member_bindings or {}),
-        name_resolver=name_resolver,
+        cfg=context.cfg,
+        diagnostics=context.diagnostics,
+        class_fields=context.class_fields,
+        class_methods=context.class_methods,
+        class_static_methods=context.class_static_methods,
+        enclosing_static_dispatch=context.enclosing_static_dispatch,
+        static_field_aliases=dict(context.static_field_aliases),
+        static_method_imports=dict(context.static_method_imports),
+        static_member_bindings=dict(context.static_member_bindings or {}),
+        name_resolver=context.name_resolver,
         allow_local_helpers=True,
-        class_state=class_state,
-        inner_class_names_requiring_outer=inner_class_names_requiring_outer or set(),
-        containing_class_name=containing_class_name,
-        nested_class_names=nested_class_names or set(),
+        class_state=context.class_state,
+        inner_class_names_requiring_outer=context.inner_class_names_requiring_outer or set(),
+        containing_class_name=context.containing_class_name,
+        nested_class_names=context.nested_class_names or set(),
     )
-    ctx.class_field_types = dict(class_field_types)
-    ctx.class_field_java_types = dict(class_field_java_types)
-    ctx.declared_type_fields = dict(declared_type_fields)
-    ctx.declared_type_java_fields = dict(declared_type_java_fields)
-    ctx.class_method_return_types = dict(class_method_return_types)
+    ctx.class_field_types = dict(context.class_field_types)
+    ctx.class_field_java_types = dict(context.class_field_java_types)
+    ctx.declared_type_fields = dict(context.declared_type_fields)
+    ctx.declared_type_java_fields = dict(context.declared_type_java_fields)
+    ctx.class_method_return_types = dict(context.class_method_return_types)
     ctx.in_instance_method = True
     ctx.in_method = True
-    for param in extra_params:
+    for param in context.extra_params:
         register_param(ctx, param)
-    for param in impl.params:
+    for param in params:
         register_param(ctx, param)
+    return ctx
+
+
+def _emit_defaulted_constructor(
+    members: list[JavaNode],
+    resolved: _ResolvedConstructorDefaults,
+    context: _ConstructorMergeContext,
+) -> list[str]:
+    ctx = _constructor_translation_context(context, resolved.impl.params)
 
     signature_params, defaults, sentinel_lines = _defaulted_parameters(
-        impl.params,
-        defaults_by_position,
+        resolved.impl.params,
+        resolved.defaults_by_position,
     )
     if any("_j2py_null_varargs" in line for line in sentinel_lines):
-        diagnostics.imports.need_line("from j2py_runtime import _j2py_null_varargs")
+        context.diagnostics.imports.need_line("from j2py_runtime import _j2py_null_varargs")
     signature_params = [
         param
-        for param in extra_params
-        if param.raw_name not in {item.raw_name for item in impl.params}
+        for param in context.extra_params
+        if param.raw_name not in {item.raw_name for item in resolved.impl.params}
     ] + signature_params
-    if cfg.emit_type_hints:
-        for param in extra_params:
-            diagnostics.imports.need_type_annotation(param.py_type)
+    if context.cfg.emit_type_hints:
+        for param in context.extra_params:
+            context.diagnostics.imports.need_type_annotation(param.py_type)
 
-    diagnostics.imports.update(throwaway_diagnostics.imports)
+    context.diagnostics.imports.update(resolved.diagnostics.imports)
 
     signature_params = _bind_param_annotations(signature_params, ctx)
-    lines = _overload_stubs(members, cfg, diagnostics, ctx=ctx)
+    lines = _overload_stubs(members, context.cfg, context.diagnostics, ctx=ctx)
     signature = render_method_signature(
         "__init__",
         signature_params,
         return_type="None",
         include_self=True,
         defaults=defaults,
-        emit_type_hints=cfg.emit_type_hints,
+        emit_type_hints=context.cfg.emit_type_hints,
     )
     lines.append(f"    {signature}:")
-    body = method_body(impl.member)
+    body = method_body(resolved.impl.member)
     body_lines = translate_body(body, ctx, indent="        ") if body else ["        pass"]
-    if docstring_lines:
-        lines.extend(docstring_lines)
-        if sentinel_lines or pre_body_lines or body_lines != ["        pass"]:
+    if context.docstring_lines:
+        lines.extend(context.docstring_lines)
+        if sentinel_lines or context.pre_body_lines or body_lines != ["        pass"]:
             lines.append("")
     lines.extend(sentinel_lines)
-    lines.extend(pre_body_lines)
+    lines.extend(context.pre_body_lines)
 
     # Flush block-lambda helpers for the merged constructor implementation
     # (same pattern as the normal method path).
@@ -564,106 +681,178 @@ def _merged_forwarding_method_overload(
     module_static_instance_static_aliases: dict[str, dict[str, str]] | None = None,
 ) -> list[str] | None:
     """Merge builder-style overloads where shorter ones forward to the longest one."""
+    context = _MethodMergeContext(
+        cfg=cfg,
+        diagnostics=diagnostics,
+        containing_class_name=containing_class_name,
+        class_fields=class_fields,
+        class_field_types=class_field_types,
+        class_field_java_types=class_field_java_types,
+        declared_type_fields=declared_type_fields,
+        declared_type_java_fields=declared_type_java_fields,
+        class_methods=class_methods,
+        class_static_methods=class_static_methods,
+        enclosing_static_dispatch=enclosing_static_dispatch,
+        class_method_return_types=class_method_return_types,
+        class_method_params=class_method_params,
+        static_field_aliases=static_field_aliases,
+        static_method_imports=static_method_imports,
+        static_member_bindings=static_member_bindings,
+        name_resolver=name_resolver,
+        class_state=None,
+        docstring_lines=docstring_lines,
+        inner_class_names_requiring_outer=inner_class_names_requiring_outer,
+        nested_class_names=nested_class_names,
+        python_name_override=python_name_override,
+        module_static_instance_static_aliases=module_static_instance_static_aliases,
+    )
+    is_static = _method_group_static_kind(members)
+    if is_static is None:
+        return None
+    resolved = _resolve_forwarding_method(members, context)
+    if resolved is None or method_body(resolved.impl.member) is None:
+        return None
+    _record_forwarding_method_diagnostics(members, resolved, context)
+    return _emit_forwarding_method(members, resolved, context, is_static=is_static)
+
+
+def _method_group_static_kind(members: list[JavaNode]) -> bool | None:
     if any(member.type != "method_declaration" for member in members):
         return None
     is_static = "static" in _modifiers(members[0])
     if any(("static" in _modifiers(member)) != is_static for member in members):
         return None
+    return is_static
 
+
+def _resolve_forwarding_method(
+    members: list[JavaNode],
+    context: _MethodMergeContext,
+) -> _ResolvedForwardingMethod | None:
     forwards = [
-        _OverloadForward(member, parameter_infos(member, cfg), _method_forward_args(member))
+        _OverloadForward(
+            member,
+            parameter_infos(member, context.cfg),
+            _method_forward_args(member),
+        )
         for member in members
     ]
     merged = _resolve_overload_defaults(
         forwards,
-        cfg,
-        static_field_aliases=static_field_aliases,
-        static_method_imports=static_method_imports,
-        static_member_bindings=static_member_bindings,
-        name_resolver=name_resolver,
+        context.cfg,
+        static_field_aliases=context.static_field_aliases,
+        static_method_imports=context.static_method_imports,
+        static_member_bindings=context.static_member_bindings,
+        name_resolver=context.name_resolver,
     )
-    pass_through_forwarding = False
-    if merged is None:
-        impl = _resolve_pass_through_forwarding(forwards)
-        if impl is None:
-            return None
-        defaults_by_position: dict[int, _MergedDefault] = {}
-        throwaway_diagnostics = TranslationDiagnostics()
-        pass_through_forwarding = True
-    else:
+    if merged is not None:
         impl, defaults_by_position, throwaway_diagnostics = merged
-    if method_body(impl.member) is None:
+        return _ResolvedForwardingMethod(
+            impl,
+            defaults_by_position,
+            throwaway_diagnostics,
+            False,
+        )
+    pass_through_impl = _resolve_pass_through_forwarding(forwards)
+    if pass_through_impl is None:
         return None
-    diagnostics.handled.extend(throwaway_diagnostics.handled)
-    diagnostics.unhandled.extend(throwaway_diagnostics.unhandled)
-    diagnostics.warnings.extend(throwaway_diagnostics.warnings)
+    return _ResolvedForwardingMethod(pass_through_impl, {}, TranslationDiagnostics(), True)
 
-    diagnostics.record(
-        impl.member,
+
+def _record_forwarding_method_diagnostics(
+    members: list[JavaNode],
+    resolved: _ResolvedForwardingMethod,
+    context: _MethodMergeContext,
+) -> None:
+    context.diagnostics.handled.extend(resolved.diagnostics.handled)
+    context.diagnostics.unhandled.extend(resolved.diagnostics.unhandled)
+    context.diagnostics.warnings.extend(resolved.diagnostics.warnings)
+    context.diagnostics.record(
+        resolved.impl.member,
         supported=True,
         reason="translated overloaded method implementation",
     )
-    for forward in forwards:
-        if forward is not impl:
-            diagnostics.record(
-                forward.member,
+    for member in members:
+        if member is not resolved.impl.member:
+            context.diagnostics.record(
+                member,
                 supported=True,
                 reason=(
                     "translated pass-through forwarding method overload"
-                    if pass_through_forwarding
+                    if resolved.pass_through_forwarding
                     else "translated forwarding method overload"
                 ),
             )
 
+
+def _method_translation_context(
+    context: _MethodMergeContext,
+    *,
+    is_static: bool,
+    params: list[ParameterInfo],
+) -> TranslationContext:
     ctx = TranslationContext(
-        cfg=cfg,
-        diagnostics=diagnostics,
-        class_fields=class_fields,
-        class_methods=class_methods,
-        class_static_methods=class_static_methods,
-        enclosing_static_dispatch=enclosing_static_dispatch,
-        static_field_aliases=dict(static_field_aliases),
-        static_method_imports=dict(static_method_imports),
-        static_member_bindings=dict(static_member_bindings or {}),
-        name_resolver=name_resolver,
+        cfg=context.cfg,
+        diagnostics=context.diagnostics,
+        class_fields=context.class_fields,
+        class_methods=context.class_methods,
+        class_static_methods=context.class_static_methods,
+        enclosing_static_dispatch=context.enclosing_static_dispatch,
+        static_field_aliases=dict(context.static_field_aliases),
+        static_method_imports=dict(context.static_method_imports),
+        static_member_bindings=dict(context.static_member_bindings or {}),
+        name_resolver=context.name_resolver,
         allow_local_helpers=True,
-        inner_class_names_requiring_outer=inner_class_names_requiring_outer or set(),
-        containing_class_name=containing_class_name,
-        nested_class_names=nested_class_names or set(),
-        module_static_instance_static_aliases=dict(module_static_instance_static_aliases or {}),
+        class_state=context.class_state,
+        inner_class_names_requiring_outer=context.inner_class_names_requiring_outer or set(),
+        containing_class_name=context.containing_class_name,
+        nested_class_names=context.nested_class_names or set(),
+        module_static_instance_static_aliases=dict(
+            context.module_static_instance_static_aliases or {},
+        ),
     )
-    ctx.class_field_types = dict(class_field_types)
-    ctx.class_field_java_types = dict(class_field_java_types)
-    ctx.declared_type_fields = dict(declared_type_fields)
-    ctx.declared_type_java_fields = dict(declared_type_java_fields)
-    ctx.class_method_return_types = dict(class_method_return_types)
-    ctx.class_method_params = dict(class_method_params)
+    ctx.class_field_types = dict(context.class_field_types)
+    ctx.class_field_java_types = dict(context.class_field_java_types)
+    ctx.declared_type_fields = dict(context.declared_type_fields)
+    ctx.declared_type_java_fields = dict(context.declared_type_java_fields)
+    ctx.class_method_return_types = dict(context.class_method_return_types)
+    ctx.class_method_params = dict(context.class_method_params)
     ctx.in_instance_method = not is_static
     ctx.in_method = True
-    for param in impl.params:
+    for param in params:
         register_param(ctx, param)
+    return ctx
 
+
+def _emit_forwarding_method(
+    members: list[JavaNode],
+    resolved: _ResolvedForwardingMethod,
+    context: _MethodMergeContext,
+    *,
+    is_static: bool,
+) -> list[str]:
+    ctx = _method_translation_context(context, is_static=is_static, params=resolved.impl.params)
     signature_params, defaults, sentinel_lines = _defaulted_parameters(
-        impl.params,
-        defaults_by_position,
+        resolved.impl.params,
+        resolved.defaults_by_position,
     )
     if any("_j2py_null_varargs" in line for line in sentinel_lines):
-        diagnostics.imports.need_line("from j2py_runtime import _j2py_null_varargs")
+        context.diagnostics.imports.need_line("from j2py_runtime import _j2py_null_varargs")
     signature_params = _bind_param_annotations(signature_params, ctx)
     return_type = bind_annotation_type_names(
-        _union_types(method_return_type(member, cfg) for member in members),
+        _union_types(method_return_type(member, context.cfg) for member in members),
         ctx,
     )
 
-    diagnostics.imports.update(throwaway_diagnostics.imports)
+    context.diagnostics.imports.update(resolved.diagnostics.imports)
 
     lines = _overload_stubs(
         members,
-        cfg,
-        diagnostics,
+        context.cfg,
+        context.diagnostics,
         python_name_for_member=(
-            _constant_python_name(python_name_override)
-            if python_name_override is not None
+            _constant_python_name(context.python_name_override)
+            if context.python_name_override is not None
             else None
         ),
         ctx=ctx,
@@ -671,18 +860,18 @@ def _merged_forwarding_method_overload(
     if is_static:
         lines.append("    @staticmethod")
     signature = render_method_signature(
-        python_name_override or member_python_name(impl.member),
+        context.python_name_override or member_python_name(resolved.impl.member),
         signature_params,
         return_type=return_type,
         include_self=not is_static,
         defaults=defaults,
-        emit_type_hints=cfg.emit_type_hints,
+        emit_type_hints=context.cfg.emit_type_hints,
     )
     lines.append(f"    {signature}:")
-    body = method_body(impl.member)
+    body = method_body(resolved.impl.member)
     body_lines = translate_body(body, ctx, indent="        ") if body else ["        pass"]
-    if docstring_lines:
-        lines.extend(docstring_lines)
+    if context.docstring_lines:
+        lines.extend(context.docstring_lines)
         if sentinel_lines or body_lines != ["        pass"]:
             lines.append("")
     lines.extend(sentinel_lines)
@@ -987,31 +1176,76 @@ def _merged_method_overload(
     python_name_override: str | None = None,
     module_static_instance_static_aliases: dict[str, dict[str, str]] | None = None,
 ) -> list[str] | None:
-    if any(member.type != "method_declaration" for member in members):
+    context = _MethodMergeContext(
+        cfg=cfg,
+        diagnostics=diagnostics,
+        containing_class_name=containing_class_name,
+        class_fields=class_fields,
+        class_field_types=class_field_types,
+        class_field_java_types=class_field_java_types,
+        declared_type_fields=declared_type_fields,
+        declared_type_java_fields=declared_type_java_fields,
+        class_methods=class_methods,
+        class_static_methods=class_static_methods,
+        enclosing_static_dispatch=enclosing_static_dispatch,
+        class_method_return_types=class_method_return_types,
+        class_method_params=class_method_params,
+        static_field_aliases=static_field_aliases,
+        static_method_imports=static_method_imports,
+        static_member_bindings=static_member_bindings,
+        name_resolver=name_resolver,
+        class_state=class_state,
+        docstring_lines=docstring_lines,
+        inner_class_names_requiring_outer=inner_class_names_requiring_outer,
+        nested_class_names=nested_class_names,
+        python_name_override=python_name_override,
+        module_static_instance_static_aliases=module_static_instance_static_aliases,
+    )
+    plan = _equivalent_method_plan(members, context)
+    if plan is None:
         return None
-    body_keys = {_member_body_equivalence_key(member, cfg) for member in members}
+    for member in members:
+        diagnostics.record(member, supported=True, reason="translated overloaded method")
+    return _emit_equivalent_method(members, plan, context)
+
+
+def _equivalent_method_plan(
+    members: list[JavaNode],
+    context: _MethodMergeContext,
+) -> _EquivalentMethodPlan | None:
+    is_static = _method_group_static_kind(members)
+    if is_static is None:
+        return None
+    body_keys = {_member_body_equivalence_key(member, context.cfg) for member in members}
     if len(body_keys) != 1:
         return None
-    if all(_comparison_body_form(member, cfg) is not None for member in members):
+    if all(_comparison_body_form(member, context.cfg) is not None for member in members):
         return None
 
-    param_sets = [parameter_infos(member, cfg) for member in members]
-    if len({len(params) for params in param_sets}) != 1:
+    param_sets = [parameter_infos(member, context.cfg) for member in members]
+    if len({len(params) for params in param_sets}) != 1 or len(param_sets[0]) == 0:
         return None
-    if len(param_sets[0]) == 0:
-        return None
-
     raw_names = [param.raw_name for param in param_sets[0]]
     if any([param.raw_name for param in params] != raw_names for params in param_sets):
         return None
 
-    name = python_name_override or member_python_name(members[0])
-    is_static = "static" in _modifiers(members[0])
-    if any(("static" in _modifiers(member)) != is_static for member in members):
-        return None
-    impl_member = min(members, key=lambda member: _member_body_preference_score(member, cfg))
+    merged_params = _merged_method_parameters(param_sets)
+    return _EquivalentMethodPlan(
+        impl_member=min(
+            members,
+            key=lambda member: _member_body_preference_score(member, context.cfg),
+        ),
+        merged_params=merged_params,
+        return_type=_union_types(method_return_type(member, context.cfg) for member in members),
+        name=context.python_name_override or member_python_name(members[0]),
+        is_static=is_static,
+    )
 
-    merged_params = [
+
+def _merged_method_parameters(
+    param_sets: list[list[ParameterInfo]],
+) -> list[ParameterInfo]:
+    return [
         ParameterInfo(
             raw_name=param_sets[0][index].raw_name,
             py_name=param_sets[0][index].py_name,
@@ -1021,67 +1255,45 @@ def _merged_method_overload(
         )
         for index in range(len(param_sets[0]))
     ]
-    return_type = _union_types(method_return_type(member, cfg) for member in members)
 
-    for member in members:
-        diagnostics.record(member, supported=True, reason="translated overloaded method")
 
-    ctx = TranslationContext(
-        cfg=cfg,
-        diagnostics=diagnostics,
-        class_fields=class_fields,
-        class_methods=class_methods,
-        class_static_methods=class_static_methods,
-        enclosing_static_dispatch=enclosing_static_dispatch,
-        static_field_aliases=dict(static_field_aliases),
-        static_method_imports=dict(static_method_imports),
-        static_member_bindings=dict(static_member_bindings or {}),
-        name_resolver=name_resolver,
-        allow_local_helpers=True,
-        class_state=class_state,
-        inner_class_names_requiring_outer=inner_class_names_requiring_outer or set(),
-        containing_class_name=containing_class_name,
-        nested_class_names=nested_class_names or set(),
-        module_static_instance_static_aliases=dict(module_static_instance_static_aliases or {}),
+def _emit_equivalent_method(
+    members: list[JavaNode],
+    plan: _EquivalentMethodPlan,
+    context: _MethodMergeContext,
+) -> list[str]:
+    ctx = _method_translation_context(
+        context,
+        is_static=plan.is_static,
+        params=plan.merged_params,
     )
-    ctx.class_field_types = dict(class_field_types)
-    ctx.class_field_java_types = dict(class_field_java_types)
-    ctx.declared_type_fields = dict(declared_type_fields)
-    ctx.declared_type_java_fields = dict(declared_type_java_fields)
-    ctx.class_method_return_types = dict(class_method_return_types)
-    ctx.class_method_params = dict(class_method_params)
-    ctx.in_instance_method = not is_static
-    ctx.in_method = True
-    for param in merged_params:
-        register_param(ctx, param)
-
-    return_type = bind_annotation_type_names(return_type, ctx)
-    merged_params = _bind_param_annotations(merged_params, ctx)
+    return_type = bind_annotation_type_names(plan.return_type, ctx)
+    merged_params = _bind_param_annotations(plan.merged_params, ctx)
     lines = _overload_stubs(
         members,
-        cfg,
-        diagnostics,
+        context.cfg,
+        context.diagnostics,
         python_name_for_member=(
-            _constant_python_name(python_name_override)
-            if python_name_override is not None
+            _constant_python_name(context.python_name_override)
+            if context.python_name_override is not None
             else None
         ),
         ctx=ctx,
     )
-    if is_static:
+    if plan.is_static:
         lines.append("    @staticmethod")
     signature = render_method_signature(
-        name,
+        plan.name,
         merged_params,
         return_type=return_type,
-        include_self=not is_static,
-        emit_type_hints=cfg.emit_type_hints,
+        include_self=not plan.is_static,
+        emit_type_hints=context.cfg.emit_type_hints,
     )
     lines.append(f"    {signature}:")
-    body = method_body(impl_member)
+    body = method_body(plan.impl_member)
     body_lines = translate_body(body, ctx, indent="        ") if body else ["        pass"]
-    if docstring_lines:
-        lines.extend(docstring_lines)
+    if context.docstring_lines:
+        lines.extend(context.docstring_lines)
         if body_lines != ["        pass"]:
             lines.append("")
 

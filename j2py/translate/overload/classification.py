@@ -67,36 +67,9 @@ def classify_overload_group(
     """
     erased = tuple(_erased_overload_signature(member, cfg) for member in members)
     java_shapes = _java_type_shape_signatures(members, cfg)
-    if len(members) < 2:
-        return OverloadClassification(
-            OverloadKind.MANUAL_UNSUPPORTED,
-            "not an overload group",
-            erased,
-            java_type_shape_signatures=java_shapes,
-        )
-    if any(member_python_name(member) != member_python_name(members[0]) for member in members):
-        return OverloadClassification(
-            OverloadKind.MANUAL_UNSUPPORTED,
-            "members do not share one Python name",
-            erased,
-            java_type_shape_signatures=java_shapes,
-        )
-    if any(
-        member.type not in {"constructor_declaration", "method_declaration"} for member in members
-    ):
-        return OverloadClassification(
-            OverloadKind.MANUAL_UNSUPPORTED,
-            "unsupported member kind in overload group",
-            erased,
-            java_type_shape_signatures=java_shapes,
-        )
-    if any(member.type != members[0].type for member in members):
-        return OverloadClassification(
-            OverloadKind.MANUAL_UNSUPPORTED,
-            "mixed constructor and method overload group",
-            erased,
-            java_type_shape_signatures=java_shapes,
-        )
+    rejected = _basic_overload_rejection(members, erased, java_shapes)
+    if rejected is not None:
+        return rejected
 
     static_shapes = tuple("static" in _modifiers(member) for member in members)
     if any(shape != static_shapes[0] for shape in static_shapes):
@@ -122,57 +95,18 @@ def classify_overload_group(
             java_type_shape_signatures=java_shapes,
         )
 
-    guard_signatures = _guard_signatures(members, cfg)
-    if guard_signatures is not None and len(set(guard_signatures)) == len(guard_signatures):
-        return OverloadClassification(
-            OverloadKind.VALUE_DISPATCH_SAFE,
-            "runtime-checkable value guards are pairwise distinct",
-            erased,
-            guard_signatures,
-            java_type_shape_signatures=java_shapes,
-        )
-    if (
-        guard_signatures is not None
-        and _collapse_equivalent_arity_guard_members(
-            members,
-            cfg,
-        )
-        is not None
-    ):
-        return OverloadClassification(
-            OverloadKind.VALUE_DISPATCH_SAFE,
-            "equivalent arity/guard collisions collapsed for value dispatch",
-            erased,
-            guard_signatures,
-            java_type_shape_signatures=java_shapes,
-        )
+    value_dispatch = _value_dispatch_classification(members, cfg, erased, java_shapes)
+    if value_dispatch is not None:
+        return value_dispatch
 
-    varargs_guard_signatures = _varargs_guard_signatures(members, cfg)
-    if varargs_guard_signatures is not None and len(set(varargs_guard_signatures)) == len(
-        varargs_guard_signatures
-    ):
-        return OverloadClassification(
-            OverloadKind.VALUE_DISPATCH_VARARGS_SAFE,
-            "runtime-checkable fixed and varargs guards are pairwise distinct",
-            erased,
-            varargs_guard_signatures,
-            java_type_shape_signatures=java_shapes,
-        )
-    collapsed_varargs = (
-        _collapse_equivalent_arity_guard_members(members, cfg)
-        if varargs_guard_signatures is not None
-        else None
+    varargs_dispatch = _varargs_value_dispatch_classification(
+        members,
+        cfg,
+        erased,
+        java_shapes,
     )
-    if collapsed_varargs is not None:
-        collapsed_varargs_signatures = _varargs_guard_signatures(collapsed_varargs, cfg)
-        if collapsed_varargs_signatures is not None:
-            return OverloadClassification(
-                OverloadKind.VALUE_DISPATCH_VARARGS_SAFE,
-                "equivalent fixed/varargs guard collisions collapsed for value dispatch",
-                erased,
-                collapsed_varargs_signatures,
-                java_type_shape_signatures=java_shapes,
-            )
+    if varargs_dispatch is not None:
+        return varargs_dispatch
 
     if len(set(erased)) == len(erased):
         return OverloadClassification(
@@ -186,7 +120,88 @@ def classify_overload_group(
         OverloadKind.ERASURE_COLLISION_UNSAFE,
         "overload signatures erase to indistinguishable Python runtime shapes",
         erased,
-        guard_signatures or (),
+        _guard_signatures(members, cfg) or (),
+        java_type_shape_signatures=java_shapes,
+    )
+
+
+def _basic_overload_rejection(
+    members: list[JavaNode],
+    erased: tuple[tuple[str, ...], ...],
+    java_shapes: tuple[tuple[str, ...], ...],
+) -> OverloadClassification | None:
+    if len(members) < 2:
+        reason = "not an overload group"
+    elif any(member_python_name(member) != member_python_name(members[0]) for member in members):
+        reason = "members do not share one Python name"
+    elif any(
+        member.type not in {"constructor_declaration", "method_declaration"} for member in members
+    ):
+        reason = "unsupported member kind in overload group"
+    elif any(member.type != members[0].type for member in members):
+        reason = "mixed constructor and method overload group"
+    else:
+        return None
+    return OverloadClassification(
+        OverloadKind.MANUAL_UNSUPPORTED,
+        reason,
+        erased,
+        java_type_shape_signatures=java_shapes,
+    )
+
+
+def _value_dispatch_classification(
+    members: list[JavaNode],
+    cfg: TranslationConfig,
+    erased: tuple[tuple[str, ...], ...],
+    java_shapes: tuple[tuple[str, ...], ...],
+) -> OverloadClassification | None:
+    guard_signatures = _guard_signatures(members, cfg)
+    if guard_signatures is None:
+        return None
+    if len(set(guard_signatures)) == len(guard_signatures):
+        reason = "runtime-checkable value guards are pairwise distinct"
+    elif _collapse_equivalent_arity_guard_members(members, cfg) is not None:
+        reason = "equivalent arity/guard collisions collapsed for value dispatch"
+    else:
+        return None
+    return OverloadClassification(
+        OverloadKind.VALUE_DISPATCH_SAFE,
+        reason,
+        erased,
+        guard_signatures,
+        java_type_shape_signatures=java_shapes,
+    )
+
+
+def _varargs_value_dispatch_classification(
+    members: list[JavaNode],
+    cfg: TranslationConfig,
+    erased: tuple[tuple[str, ...], ...],
+    java_shapes: tuple[tuple[str, ...], ...],
+) -> OverloadClassification | None:
+    guard_signatures = _varargs_guard_signatures(members, cfg)
+    if guard_signatures is None:
+        return None
+    if len(set(guard_signatures)) == len(guard_signatures):
+        return OverloadClassification(
+            OverloadKind.VALUE_DISPATCH_VARARGS_SAFE,
+            "runtime-checkable fixed and varargs guards are pairwise distinct",
+            erased,
+            guard_signatures,
+            java_type_shape_signatures=java_shapes,
+        )
+    collapsed = _collapse_equivalent_arity_guard_members(members, cfg)
+    if collapsed is None:
+        return None
+    collapsed_signatures = _varargs_guard_signatures(collapsed, cfg)
+    if collapsed_signatures is None:
+        return None
+    return OverloadClassification(
+        OverloadKind.VALUE_DISPATCH_VARARGS_SAFE,
+        "equivalent fixed/varargs guard collisions collapsed for value dispatch",
+        erased,
+        collapsed_signatures,
         java_type_shape_signatures=java_shapes,
     )
 
