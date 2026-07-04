@@ -647,6 +647,7 @@ def _try_value_dispatch_overload(
         class_method_return_types=context.class_method_return_types,
         static_field_aliases=context.static_field_aliases,
         static_method_imports=context.static_method_imports,
+        static_member_bindings=context.static_member_bindings,
         name_resolver=context.name_resolver,
         class_state=context.class_state,
         docstring_lines=context.docstring_lines,
