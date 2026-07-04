@@ -431,6 +431,126 @@ def test_doctor_assessment_reports_gradle_multi_module_structure(tmp_path: Path)
     assert app_file["project_structure"]["source_set"] == "main"
 
 
+def test_doctor_dependency_registry_indexes_project_symbols_outside_assessment_root(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "platform"
+    app_root = root / "app" / "src" / "main" / "java" / "com" / "acme" / "app"
+    shared_root = root / "shared" / "src" / "main" / "java" / "com" / "acme" / "shared"
+    shared_test_root = root / "shared" / "src" / "test" / "java" / "com" / "acme" / "shared"
+    generated_root = (
+        root / "shared" / "target" / "generated-sources" / "annotations" / "com" / "acme"
+    )
+    app_root.mkdir(parents=True)
+    shared_root.mkdir(parents=True)
+    shared_test_root.mkdir(parents=True)
+    generated_root.mkdir(parents=True)
+    (root / "pom.xml").write_text(
+        """
+        <project>
+          <modules>
+            <module>app</module>
+            <module>shared</module>
+          </modules>
+        </project>
+        """,
+    )
+    (root / "app" / "pom.xml").write_text("<project />")
+    (root / "shared" / "pom.xml").write_text("<project />")
+    (app_root / "App.java").write_text(
+        """
+        package com.acme.app;
+        import com.acme.shared.Money;
+        public class App {
+            Money money;
+            public static class Inner {}
+        }
+        """,
+    )
+    (app_root / "Foo.java").write_text("package com.acme.app; public class Foo {}")
+    (shared_root / "Money.java").write_text("package com.acme.shared; public class Money {}")
+    (shared_root / "Foo.java").write_text("package com.acme.shared; public class Foo {}")
+    (shared_test_root / "MoneyTest.java").write_text(
+        "package com.acme.shared; public class MoneyTest {}"
+    )
+    (generated_root / "GeneratedThing.java").write_text(
+        "package com.acme; public class GeneratedThing {}"
+    )
+
+    payload = assess_project(app_root, cfg=CFG).payload
+
+    registry = payload["dependency_registry"]
+    assert registry["schema_version"] == 1
+    assert registry["summary"] == {
+        "symbols": 7,
+        "ambiguous_simple_names": 1,
+        "project_main": 5,
+        "project_test": 1,
+        "project_generated": 1,
+        "project_unknown": 0,
+        "in_scope": 3,
+        "expand_closure": 2,
+        "test_scope": 1,
+        "needs_policy": 1,
+        "unknown": 0,
+    }
+    symbols = registry["symbols"]
+    assert symbols["com.acme.app.App"]["handling"] == "in_scope"
+    assert symbols["com.acme.app.App.Inner"]["handling"] == "in_scope"
+    assert symbols["com.acme.shared.Money"] == {
+        "symbol": "com.acme.shared.Money",
+        "simple_name": "Money",
+        "package": "com.acme.shared",
+        "kind": "class",
+        "declared_in": "shared/src/main/java/com/acme/shared/Money.java",
+        "line": 1,
+        "origin": "project_main",
+        "handling": "expand_closure",
+        "module": "shared",
+        "module_path": "shared",
+        "source_root": "shared/src/main/java",
+        "source_set": "main",
+        "in_scope": False,
+    }
+    assert symbols["com.acme.shared.MoneyTest"]["origin"] == "project_test"
+    assert symbols["com.acme.shared.MoneyTest"]["handling"] == "test_scope"
+    assert symbols["com.acme.GeneratedThing"]["origin"] == "project_generated"
+    assert symbols["com.acme.GeneratedThing"]["handling"] == "needs_policy"
+    assert registry["simple_names"]["Foo"] == {
+        "ambiguous": True,
+        "symbols": [
+            {
+                "symbol": "com.acme.app.Foo",
+                "declared_in": "app/src/main/java/com/acme/app/Foo.java",
+                "origin": "project_main",
+                "handling": "in_scope",
+            },
+            {
+                "symbol": "com.acme.shared.Foo",
+                "declared_in": "shared/src/main/java/com/acme/shared/Foo.java",
+                "origin": "project_main",
+                "handling": "expand_closure",
+            },
+        ],
+    }
+
+    app_file = next(item for item in payload["files"] if item["path"] == "App.java")
+    assert app_file["dependency_boundaries"] == [
+        {
+            "reference": "com.acme.shared.Money",
+            "reference_kind": "import",
+            "symbol": "com.acme.shared.Money",
+            "origin": "project_main",
+            "handling": "expand_closure",
+            "declared_in": "shared/src/main/java/com/acme/shared/Money.java",
+            "module": "shared",
+            "source_set": "main",
+        }
+    ]
+    assert app_file["unresolved_imports"] == []
+    assert payload["config_suggestions"]["import_map"] == []
+
+
 def test_doctor_assessment_reports_source_only_project_structure(tmp_path: Path) -> None:
     source = tmp_path / "src"
     package_dir = source / "com" / "example"
