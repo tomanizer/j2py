@@ -11,7 +11,7 @@ from tests.translate.skeleton.helpers import (
 def test_stream_item_name_avoids_bad_singularization() -> None:
     """Regression: _stream_item_name used to produce statu/addres/clas etc."""
     from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
-    from j2py.translate.expr_streams import _stream_item_name
+    from j2py.translate.stream import _stream_item_name
 
     ctx = TranslationContext(cfg=CFG, diagnostics=TranslationDiagnostics())
 
@@ -858,7 +858,7 @@ def test_joining_without_delimiter_uses_empty_separator() -> None:
 def test_helper_collectors_record_diagnostic_when_local_scope_is_unavailable() -> None:
     from j2py.parse.java_ast import parse_source
     from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
-    from j2py.translate.expr_streams import _translate_stream_pipeline
+    from j2py.translate.stream import _translate_stream_pipeline
 
     parsed = parse_source(
         """
@@ -934,7 +934,7 @@ def test_stream_helper_names_are_stable_with_multiple_collectors() -> None:
 
 def test_stream_item_name_falls_back_for_non_identifier_source() -> None:
     from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
-    from j2py.translate.expr_streams import _stream_item_name
+    from j2py.translate.stream import _stream_item_name
 
     ctx = TranslationContext(cfg=CFG, diagnostics=TranslationDiagnostics())
 

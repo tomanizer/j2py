@@ -24,6 +24,7 @@ only. Dynamic imports (``importlib.import_module``, ``__import__``) are not dete
 from __future__ import annotations
 
 import ast
+import importlib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +33,21 @@ PKG_ROOT = REPO_ROOT / "j2py"
 WIRE_PKG = "j2py.wire"
 CONTRACT_MODULE = "j2py.wiring_contract"
 PLUGINS_PKG = "j2py.framework_plugins"
+
+TRANSLATE_ROOT = PKG_ROOT / "translate"
+TRANSLATE_DOMAIN_ROOT_MODULES = {
+    "classes.py",
+    "expressions.py",
+    "overloads.py",
+    "statements.py",
+}
+TRANSLATE_DOMAIN_PREFIXES = (
+    "class_",
+    "expr_",
+    "overload_",
+    "stmt_",
+    "stream_",
+)
 
 
 def _module_name(path: Path) -> str:
@@ -98,6 +114,54 @@ def test_doctor_subsystem_uses_package_namespace() -> None:
     assert not root_modules, (
         "doctor implementation modules belong under j2py/doctor/: " + ", ".join(root_modules)
     )
+
+
+def test_translate_domain_modules_use_package_namespaces() -> None:
+    expected_packages = ("classes", "expr", "overload", "stmt", "stream")
+    missing = [
+        f"{package}/__init__.py"
+        for package in expected_packages
+        if not (TRANSLATE_ROOT / package / "__init__.py").exists()
+    ]
+    missing.extend(
+        f"{package}/facade.py"
+        for package in expected_packages
+        if not (TRANSLATE_ROOT / package / "facade.py").exists()
+    )
+    assert not missing, "expected translate domain packages: " + ", ".join(missing)
+
+    root_domain_modules = sorted(
+        path.name
+        for path in TRANSLATE_ROOT.glob("*.py")
+        if path.name in TRANSLATE_DOMAIN_ROOT_MODULES
+        or path.name.startswith(TRANSLATE_DOMAIN_PREFIXES)
+    )
+    assert not root_domain_modules, (
+        "translate domain modules belong under "
+        "j2py/translate/{classes,expr,overload,stmt,stream}/: " + ", ".join(root_domain_modules)
+    )
+
+
+def test_translate_domain_facades_expose_only_declared_public_names() -> None:
+    for module_name in (
+        "j2py.translate.classes",
+        "j2py.translate.expr",
+        "j2py.translate.overload",
+        "j2py.translate.stmt",
+        "j2py.translate.stream",
+    ):
+        module = importlib.import_module(module_name)
+        public_names = set(module.__all__)
+        assert public_names <= set(dir(module))
+        for public_name in public_names:
+            getattr(module, public_name)
+        missing_name = "_not_public"
+        try:
+            getattr(module, missing_name)
+        except AttributeError:
+            pass
+        else:
+            raise AssertionError(f"{module_name} exposed an undeclared facade name")
 
 
 def test_core_does_not_import_wire() -> None:

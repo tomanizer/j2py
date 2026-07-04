@@ -13,7 +13,7 @@ Covers rule-layer fixes surfaced by the commons-lang ``tuple`` case study
   imports to break the base↔derived circular import cycle (issue #325).
 """
 
-from j2py.translate.class_fields import (
+from j2py.translate.classes.fields import (
     _initializer_references_deferred_static_field,
     _qualify_deferred_static_field_refs,
 )

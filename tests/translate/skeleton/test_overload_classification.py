@@ -2,10 +2,10 @@
 
 from j2py.config.loader import ConfigLoader
 from j2py.parse.java_ast import JavaNode, parse_source
-from j2py.translate.class_members import member_groups, member_python_name
-from j2py.translate.class_model import ParameterInfo
-from j2py.translate.overload_classification import OverloadKind, classify_overload_group
-from j2py.translate.overload_guards import (
+from j2py.translate.classes.members import member_groups, member_python_name
+from j2py.translate.classes.model import ParameterInfo
+from j2py.translate.overload.classification import OverloadKind, classify_overload_group
+from j2py.translate.overload.guards import (
     _DispatchGuard,
     _member_dispatch_key,
     _value_dispatch_condition,

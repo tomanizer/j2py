@@ -22,12 +22,12 @@ manual review, make that review point explicit.
 
 | Construct family | Start here | Typical deeper module |
 |------------------|------------|------------------------|
-| Class declarations and class body routing | `j2py/translate/classes.py` | `class_members.py`, `class_methods.py`, `class_fields.py`, `class_enums.py`, `class_interfaces.py`, `class_nested.py` |
-| Statements and blocks | `j2py/translate/statements.py` | `stmt_control.py`, `stmt_exceptions.py`, `stmt_switch.py`, `stmt_sync.py` |
-| Expressions | `j2py/translate/expressions.py` | `expr_calls.py`, `expr_ops.py`, `expr_access.py`, `expr_lambdas.py`, `expr_objects.py`, `expr_types.py` |
-| Method calls | `j2py/translate/expr_calls.py` | `expr_collection_calls.py`, `expr_jdk_calls.py`, `expr_static_calls.py`, `expr_jdbc_calls.py` |
-| Operators and conditionals | `j2py/translate/expr_ops.py` | `expr_assignments.py`, `expr_binary.py`, `expr_conditionals.py`, `expr_switch.py`, `expr_unary.py` |
-| Streams | `j2py/translate/expr_streams.py` | `stream_sources.py`, `stream_ops.py`, `stream_collectors.py` |
+| Class declarations and class body routing | `j2py/translate/classes/` | `members.py`, `methods.py`, `fields.py`, `enums.py`, `interfaces.py`, `nested.py` |
+| Statements and blocks | `j2py/translate/stmt/` | `control.py`, `exceptions.py`, `switch.py`, `sync.py` |
+| Expressions | `j2py/translate/expr/` | `calls.py`, `ops.py`, `access.py`, `lambdas.py`, `objects.py`, `types.py` |
+| Method calls | `j2py/translate/expr/calls.py` | `collection_calls.py`, `jdk_calls.py`, `static_calls.py`, `jdbc_calls.py` |
+| Operators and conditionals | `j2py/translate/expr/ops.py` | `assignments.py`, `binary.py`, `conditionals.py`, `switch.py`, `unary.py` |
+| Streams | `j2py/translate/stream/` | `sources.py`, `ops.py`, `collectors.py` |
 | Names, types, literals, imports | `j2py/translate/rules/` | `naming.py`, `types.py`, `literals.py`, `imports.py`, `static_imports.py` |
 | Name and member binding | `j2py/translate/name_resolution.py` | `member_resolution.py` |
 | Runtime behavior that Python must share | `j2py/translate/runtime/j2py_runtime.py` | import through diagnostics helpers |

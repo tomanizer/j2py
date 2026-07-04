@@ -19,38 +19,50 @@ into the split modules below it.
 
 | Module family | Owns |
 |---------------|------|
-| `classes.py` | Class-level facade and routing. |
-| `class_members.py` | Class-body member traversal. |
-| `class_methods.py` | Methods, constructors, parameters, and method body assembly. |
-| `class_fields.py` | Field declarations, class/static fields, and field annotations. |
-| `class_enums.py` | Java enum lowering. |
-| `class_interfaces.py` | Interfaces and abstract base behavior. |
-| `class_nested.py` | Nested type handling. |
-| `statements.py` | Statement facade and block routing. |
-| `stmt_control.py` | `if`, loops, labels, break/continue, and related control flow. |
-| `stmt_exceptions.py` | `try`, `catch`, `finally`, throws, and exception mapping. |
-| `stmt_switch.py` | Statement-form switch handling. |
-| `stmt_sync.py` | `synchronized` statement handling. |
-| `expressions.py` | Expression facade. |
-| `expr_calls.py` | Method-call router. |
-| `expr_collection_calls.py` | Collection-like method calls. |
-| `expr_jdk_calls.py` | JDK/platform call lowering that belongs in core. |
-| `expr_static_calls.py` | Static and static-import calls. |
-| `expr_jdbc_calls.py` | Supported JDBC call scaffolds. |
-| `expr_ops.py` | Operator and conditional router. |
-| `expr_assignments.py` | Assignment expressions. |
-| `expr_binary.py` | Binary operators and Java/Python operator differences. |
-| `expr_conditionals.py` | Ternary and conditional expressions. |
-| `expr_switch.py` | Switch expressions. |
-| `expr_unary.py` | Unary and update expressions. |
-| `expr_access.py` | Field, array, and member access. |
-| `expr_lambdas.py` | Lambda and functional expression shapes. |
-| `expr_objects.py` | Object creation and constructor expressions. |
-| `expr_types.py` | Casts, `instanceof`, class literals, and type expressions. |
-| `expr_streams.py` | Stream pipeline router. |
-| `stream_sources.py` | Stream source chains. |
-| `stream_ops.py` | Stream intermediate operations. |
-| `stream_collectors.py` | Stream terminal collectors. |
+| `classes/__init__.py` | Lazy package facade for class-level imports. |
+| `classes/facade.py` | Class-level facade implementation and routing. |
+| `classes/members.py` | Class-body member traversal. |
+| `classes/methods.py` | Methods, constructors, parameters, and method body assembly. |
+| `classes/fields.py` | Field declarations, class/static fields, and field annotations. |
+| `classes/enums.py` | Java enum lowering. |
+| `classes/interfaces.py` | Interfaces and abstract base behavior. |
+| `classes/nested.py` | Nested type handling. |
+| `stmt/__init__.py` | Lazy package facade for statement imports. |
+| `stmt/facade.py` | Statement facade implementation and block routing. |
+| `stmt/control.py` | `if`, loops, labels, break/continue, and related control flow. |
+| `stmt/exceptions.py` | `try`, `catch`, `finally`, throws, and exception mapping. |
+| `stmt/switch.py` | Statement-form switch handling. |
+| `stmt/sync.py` | `synchronized` statement handling. |
+| `expr/__init__.py` | Lazy package facade for expression imports. |
+| `expr/facade.py` | Expression facade implementation. |
+| `expr/calls.py` | Method-call router. |
+| `expr/collection_calls.py` | Collection-like method calls. |
+| `expr/jdk_calls.py` | JDK/platform call lowering that belongs in core. |
+| `expr/static_calls.py` | Static and static-import calls. |
+| `expr/jdbc_calls.py` | Supported JDBC call scaffolds. |
+| `expr/ops.py` | Operator and conditional router. |
+| `expr/assignments.py` | Assignment expressions. |
+| `expr/binary.py` | Binary operators and Java/Python operator differences. |
+| `expr/conditionals.py` | Ternary and conditional expressions. |
+| `expr/switch.py` | Switch expressions. |
+| `expr/unary.py` | Unary and update expressions. |
+| `expr/access.py` | Field, array, and member access. |
+| `expr/lambdas.py` | Lambda and functional expression shapes. |
+| `expr/objects.py` | Object creation and constructor expressions. |
+| `expr/types.py` | Casts, `instanceof`, class literals, and type expressions. |
+| `stream/__init__.py` | Lazy package facade for stream imports. |
+| `stream/facade.py` | Stream pipeline router. |
+| `stream/sources.py` | Stream source chains. |
+| `stream/ops.py` | Stream intermediate operations. |
+| `stream/collectors.py` | Stream terminal collectors. |
+| `overload/__init__.py` | Lazy package facade for overload imports. |
+| `overload/facade.py` | Overload facade implementation. |
+| `overload/classification.py` | Overload group classification. |
+| `overload/dispatch.py` | Runtime dispatch emission. |
+| `overload/merge.py` | Merged overload body emission. |
+| `overload/signatures.py` | Overload signature rendering and erasure helpers. |
+| `overload/guards.py` | Runtime guard helpers. |
+| `overload/equivalence.py` | Branch equivalence helpers. |
 | `rules/` | Pure helpers for imports, literals, naming, static imports, and type mapping. |
 | `runtime/` | Python runtime helpers required by emitted code. |
 

@@ -19,7 +19,7 @@ from j2py.translate.runtime import (
 )
 
 if TYPE_CHECKING:
-    from j2py.translate.class_model import ParameterInfo
+    from j2py.translate.classes.model import ParameterInfo
     from j2py.translate.member_resolution import JavaMemberBinding, JavaOverloadCallTarget
 
 

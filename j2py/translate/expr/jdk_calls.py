@@ -1,0 +1,924 @@
+"""Java standard-library method call lowering helpers."""
+
+from __future__ import annotations
+
+import ast
+from collections.abc import Callable
+from typing import TypeAlias
+
+from j2py.parse.java_ast import JavaNode
+from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.expr.types import infer_expression_py_type
+from j2py.translate.java_types import (
+    is_integral_java_type,
+    java_expression_type,
+    java_type_simple_name,
+)
+from j2py.translate.rules.literals import normalize_java_format_literal_expr
+from j2py.translate.rules.naming import _receiver_simple_name
+from j2py.translate.rules.types import is_list_like_type
+
+StaticCallTranslator: TypeAlias = Callable[
+    [JavaNode, str, list[JavaNode], list[str], TranslationContext],
+    str | None,
+]
+InstanceCallTranslator: TypeAlias = Callable[
+    [
+        JavaNode,
+        str,
+        str,
+        list[JavaNode],
+        list[JavaNode],
+        list[str],
+        str,
+        TranslationContext,
+    ],
+    str | None,
+]
+
+
+def translate_known_static_method_invocation(
+    node: JavaNode,
+    *,
+    raw_receiver: str,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    receiver = _receiver_simple_name(raw_receiver)
+    translator = _STATIC_CALL_TRANSLATORS.get(receiver)
+    if translator is None:
+        return None
+    return translator(node, method_name, arg_nodes, args, ctx)
+
+
+def translate_jdk_instance_method_invocation(
+    node: JavaNode,
+    *,
+    method_name: str,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    translator = _INSTANCE_CALL_TRANSLATORS.get(method_name)
+    if translator is None:
+        return None
+    return translator(
+        node,
+        receiver,
+        raw_receiver,
+        receiver_nodes,
+        arg_nodes,
+        arg_expressions,
+        args,
+        ctx,
+    )
+
+
+def translate_string_format(
+    args: list[str],
+    *,
+    arg_nodes: list[JavaNode] | None = None,
+    ctx: TranslationContext | None = None,
+) -> str:
+    args = [normalize_java_format_literal_expr(args[0]), *args[1:]] if args else args
+    if len(args) == 1:
+        return args[0]
+    if len(args) == 2:
+        if (
+            arg_nodes is not None
+            and ctx is not None
+            and _is_spread_parameter_arg(arg_nodes[1], ctx)
+        ):
+            return f"{args[0]} % tuple({args[1]})"
+        return f"{args[0]} % {args[1]}"
+    return f"{args[0]} % ({', '.join(args[1:])})"
+
+
+def _is_spread_parameter_arg(node: JavaNode, ctx: TranslationContext) -> bool:
+    return node.type == "identifier" and node.text in ctx.spread_param_names
+
+
+def _translate_math_static_call(
+    node: JavaNode,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    return _translate_math_call(node, method_name, args, ctx)
+
+
+def _translate_integer_static_call(
+    node: JavaNode,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    return _translate_integer_call(method_name, args, ctx)
+
+
+def _translate_character_static_call(
+    node: JavaNode,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    if method_name == "valueOf" and len(args) == 1:
+        return args[0]
+    if method_name == "toString" and len(args) == 1:
+        return f"str({args[0]})"
+    case_conversion = _translate_character_case_conversion(method_name, arg_nodes, args, ctx)
+    if case_conversion is not None:
+        return case_conversion
+    return _translate_character_char_predicate(node, method_name, arg_nodes, args, ctx)
+
+
+def _translate_long_static_call(
+    node: JavaNode,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    if method_name == "parseLong" and len(args) in {1, 2}:
+        return f"int({', '.join(args)})"
+    if method_name == "valueOf" and len(args) in {1, 2}:
+        return f"int({', '.join(args)})"
+    if method_name == "hashCode" and len(args) == 1:
+        ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_long_hash_code")
+        return f"_j2py_long_hash_code({args[0]})"
+    if method_name == "decode" and len(args) == 1:
+        ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_decode_int")
+        return f"_j2py_decode_int({args[0]})"
+    return None
+
+
+def _translate_double_static_call(
+    node: JavaNode,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    if method_name == "parseDouble" and len(args) == 1:
+        return f"float({args[0]})"
+    return None
+
+
+def _translate_string_static_call(
+    node: JavaNode,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    if method_name == "valueOf" and len(args) == 1:
+        ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_value")
+        return f"_j2py_string_value({args[0]})"
+    if method_name == "format" and args:
+        format_args = args[1:] if arg_nodes and _is_locale_argument(arg_nodes[0]) else args
+        format_arg_nodes = (
+            arg_nodes[1:] if arg_nodes and _is_locale_argument(arg_nodes[0]) else arg_nodes
+        )
+        return translate_string_format(format_args, arg_nodes=format_arg_nodes, ctx=ctx)
+    if method_name == "join" and len(args) >= 2:
+        if len(args) == 2:
+            ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_join")
+            return f"_j2py_string_join({args[0]}, {args[1]})"
+        return f"{args[0]}.join([{', '.join(args[1:])}])"
+    return None
+
+
+def _translate_system_static_call(
+    node: JavaNode,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    if method_name == "arraycopy" and len(args) == 5:
+        ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_arraycopy")
+        return f"_j2py_arraycopy({', '.join(args)})"
+    return None
+
+
+def _translate_enum_set_static_call(
+    node: JavaNode,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    # Map the JDK factory methods onto the order-preserving runtime EnumSet so
+    # iteration order and ``toString`` match Java (a plain Python set loses both).
+    runtime_methods = {
+        "of": "of",
+        "allOf": "all_of",
+        "noneOf": "none_of",
+        "copyOf": "copy_of",
+        "complementOf": "complement_of",
+        "range": "range",
+    }
+    py_method = runtime_methods.get(method_name)
+    if py_method is not None:
+        ctx.diagnostics.imports.need_line("from j2py_runtime import EnumSet")
+        return f"EnumSet.{py_method}({', '.join(args)})"
+    return None
+
+
+def _translate_collections_static_call(
+    node: JavaNode,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    return _translate_collections_call(node, method_name, args, ctx)
+
+
+def _translate_arrays_static_call(
+    node: JavaNode,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    if method_name == "toString" and len(args) == 1:
+        ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_array_to_string")
+    return _translate_arrays_call(method_name, args)
+
+
+def _translate_objects_static_call(
+    node: JavaNode,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    return _translate_objects_call(method_name, arg_nodes, args)
+
+
+def _translate_preconditions_static_call(
+    node: JavaNode,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    return _translate_preconditions_call(method_name, args)
+
+
+def _simple_instance_translator(
+    template: str,
+    *,
+    arg_count: int | None = None,
+    require_args: bool = False,
+    require_no_args: bool = False,
+) -> InstanceCallTranslator:
+    def translate(
+        node: JavaNode,
+        receiver: str,
+        raw_receiver: str,
+        receiver_nodes: list[JavaNode],
+        arg_nodes: list[JavaNode],
+        arg_expressions: list[str],
+        args: str,
+        ctx: TranslationContext,
+    ) -> str | None:
+        if require_no_args and args:
+            return None
+        if require_args and not args:
+            return None
+        if arg_count is not None and len(arg_nodes) != arg_count:
+            return None
+        return template.format(receiver=receiver, args=args)
+
+    return translate
+
+
+def _translate_contains_call(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    if (
+        args
+        and len(arg_expressions) == 1
+        and receiver_nodes[0].type != "super"
+        and not raw_receiver.split(".")[-1][:1].isupper()
+    ):
+        return f"{args} in {receiver}"
+    return None
+
+
+def _translate_predicate_test_call(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    if len(arg_expressions) != 1 or not receiver_nodes:
+        return None
+    receiver_type = java_expression_type(receiver_nodes[0], ctx)
+    if receiver_type is None:
+        receiver_type = ctx.variable_java_types.get(raw_receiver) or ctx.variable_java_types.get(
+            receiver,
+        )
+    if receiver_type is not None and java_type_simple_name(receiver_type) == "Predicate":
+        return f"{receiver}({args})"
+    return None
+
+
+def _translate_to_array_call(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    return f"list({receiver})"
+
+
+def _translate_clone_call(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    if args or not receiver_nodes:
+        return None
+    if not _is_array_or_list_like_receiver(receiver_nodes[0], ctx):
+        return None
+    return f"list({receiver})"
+
+
+def _is_array_or_list_like_receiver(node: JavaNode, ctx: TranslationContext) -> bool:
+    inferred_type = infer_expression_py_type(node, ctx)
+    if inferred_type is not None and is_list_like_type(inferred_type):
+        return True
+    return _is_list_like_passthrough_call(node, ctx)
+
+
+def _is_list_like_passthrough_call(node: JavaNode, ctx: TranslationContext) -> bool:
+    if node.type != "method_invocation":
+        return False
+    named = [child for child in node.named_children if child.type != "comment"]
+    if len(named) < 2:
+        return False
+    args_node = next((child for child in named if child.type == "argument_list"), None)
+    if args_node is None:
+        return False
+    args_index = named.index(args_node)
+    method_node = named[args_index - 1]
+    if method_node.text not in {
+        "checkNotNull",
+        "nonNull",
+        "nonNullOrThrow",
+        "requireNonNull",
+    }:
+        return False
+    first_arg = next(iter(args_node.named_children), None)
+    if first_arg is None:
+        return False
+    inferred_type = infer_expression_py_type(first_arg, ctx)
+    return inferred_type is not None and is_list_like_type(inferred_type)
+
+
+def _translate_equals_call(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    if args:
+        if len(arg_nodes) == 2 and raw_receiver.split(".")[-1][:1].isupper():
+            return f"{arg_expressions[0]} == {arg_expressions[1]}"
+        if len(arg_nodes) != 1:
+            ctx.diagnostics.record(
+                node,
+                supported=False,
+                reason="equals invocation with unexpected argument count",
+            )
+            return f"__j2py_todo__({node.text!r})"
+        if arg_nodes[0].type == "null_literal":
+            return f"{receiver} is None"
+        return f"{receiver} == {args}"
+    return None
+
+
+def _translate_code_point_at_call(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    # codePointAt returns the int code point, unlike charAt (a char). Python str is a
+    # code-point sequence, so this mirrors charAt's index lowering wrapped in ord(). Like
+    # charAt, it indexes in code-point space rather than Java's UTF-16 code-unit space.
+    if args and len(arg_nodes) == 1:
+        return f"ord({receiver}[{args}])"
+    return None
+
+
+def _translate_substring_call(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    if not args:
+        return None
+    if len(arg_nodes) == 1:
+        return f"{receiver}[{args}:]"
+    if len(arg_nodes) == 2:
+        return f"{receiver}[{arg_expressions[0]}:{arg_expressions[1]}]"
+    return None
+
+
+def _translate_char_value_call(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    if args or not receiver_nodes:
+        return None
+    receiver_type = java_expression_type(receiver_nodes[0], ctx)
+    if receiver_type is None:
+        receiver_type = ctx.variable_java_types.get(raw_receiver) or ctx.variable_java_types.get(
+            receiver,
+        )
+    if receiver_type is not None and java_type_simple_name(receiver_type) == "Character":
+        return receiver
+    return None
+
+
+def _translate_index_of_call(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    if args and not raw_receiver.split(".")[-1][:1].isupper():
+        return f"{receiver}.find({args})"
+    return None
+
+
+# Locales whose casing matches Python's Unicode-default str.lower()/str.upper().
+# Locale-sensitive locales (Turkish/Azeri dotless-i, Lithuanian) are not in this set.
+_ASCII_EQUIVALENT_LOCALES = frozenset(
+    {
+        "Locale.ROOT",
+        "Locale.ENGLISH",
+        "Locale.US",
+        "Locale.UK",
+        "Locale.CANADA",
+    }
+)
+
+
+def _translate_case_conversion_call(
+    node: JavaNode,
+    receiver: str,
+    method: str,
+    arg_nodes: list[JavaNode],
+    ctx: TranslationContext,
+) -> str | None:
+    """Lower String.toLowerCase/toUpperCase, including the Locale overload.
+
+    The no-arg and ``Locale`` overloads both map to Python ``str.lower()``/``upper()``,
+    which implements Unicode default (locale-independent) casing. Java's ``Locale.ROOT``
+    matches that exactly; a locale-sensitive locale may diverge, so flag it.
+    """
+    if not arg_nodes:
+        return f"{receiver}.{method}()"
+    # The only single-argument overload of String.toLowerCase/toUpperCase takes a Locale.
+    if len(arg_nodes) == 1:
+        if arg_nodes[0].text not in _ASCII_EQUIVALENT_LOCALES:
+            java_method = "toLowerCase" if method == "lower" else "toUpperCase"
+            ctx.diagnostics.warn(
+                node,
+                reason=(
+                    f"String.{java_method}({arg_nodes[0].text}) lowered to str.{method}(); "
+                    "locale-sensitive casing is not preserved"
+                ),
+            )
+        return f"{receiver}.{method}()"
+    return None
+
+
+def _translate_to_lower_case_call(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    return _translate_case_conversion_call(node, receiver, "lower", arg_nodes, ctx)
+
+
+def _translate_to_upper_case_call(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    return _translate_case_conversion_call(node, receiver, "upper", arg_nodes, ctx)
+
+
+def _translate_compare_to_call(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    if args:
+        return f"({receiver} > {args}) - ({receiver} < {args})"
+    return None
+
+
+def _translate_math_call(
+    node: JavaNode,
+    method_name: str,
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    if method_name == "abs" and len(args) == 1:
+        return f"abs({args[0]})"
+    if method_name == "max" and len(args) == 2:
+        return f"max({args[0]}, {args[1]})"
+    if method_name == "min" and len(args) == 2:
+        return f"min({args[0]}, {args[1]})"
+    if method_name == "incrementExact" and len(args) == 1:
+        # Java throws ArithmeticException on overflow; Python ints are unbounded
+        # so the check is dropped. Flag it rather than diverge silently.
+        ctx.diagnostics.warn(
+            node,
+            reason=(
+                "Math.incrementExact overflow check not preserved; Python ints do not overflow"
+            ),
+        )
+        return f"({args[0]} + 1)"
+    if method_name == "pow" and len(args) == 2:
+        return f"pow({args[0]}, {args[1]})"
+    if method_name in {"sqrt", "floor", "ceil", "log"} and len(args) == 1:
+        ctx.diagnostics.imports.need_math()
+        return f"math.{method_name}({args[0]})"
+    if method_name == "round" and len(args) == 1:
+        ctx.diagnostics.imports.need_math()
+        return f"math.floor({args[0]} + 0.5)"
+    return None
+
+
+def _translate_integer_call(
+    method_name: str,
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    if method_name == "compare" and len(args) == 2:
+        return f"({args[0]} > {args[1]}) - ({args[0]} < {args[1]})"
+    if method_name == "parseInt" and len(args) in {1, 2}:
+        return f"int({', '.join(args)})"
+    if method_name == "valueOf" and len(args) in {1, 2}:
+        return f"int({', '.join(args)})"
+    if method_name == "decode" and len(args) == 1:
+        ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_decode_int")
+        return f"_j2py_decode_int({args[0]})"
+    if method_name == "toString" and len(args) == 1:
+        return f"str({args[0]})"
+    if method_name == "toBinaryString" and len(args) == 1:
+        return f"format({args[0]}, 'b')"
+    if method_name == "toHexString" and len(args) == 1:
+        return f"format({args[0]}, 'x')"
+    return None
+
+
+def _translate_collections_call(
+    node: JavaNode,
+    method_name: str,
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    if method_name == "sort" and len(args) == 1:
+        return f"{args[0]}.sort()"
+    if method_name == "reverse" and len(args) == 1:
+        return f"{args[0]}.reverse()"
+    if method_name == "unmodifiableList" and len(args) == 1:
+        ctx.diagnostics.warn(
+            node,
+            reason=("Collections.unmodifiableList translated as original list; verify mutability"),
+        )
+        return args[0]
+    return None
+
+
+def _translate_arrays_call(method_name: str, args: list[str]) -> str | None:
+    if method_name == "toString" and len(args) == 1:
+        return f"_j2py_array_to_string({args[0]})"
+    if method_name == "asList":
+        return f"[{', '.join(args)}]"
+    if method_name == "stream" and len(args) == 1:
+        return f"iter({args[0]})"
+    if method_name == "equals" and len(args) == 2:
+        return f"{args[0]} == {args[1]}"
+    if method_name == "copyOfRange" and len(args) == 3:
+        return _translate_arrays_copy_of_range(args)
+    if method_name == "copyOf" and len(args) == 2:
+        return _translate_arrays_copy_of(args)
+    if method_name == "hashCode" and len(args) == 1:
+        return f"hash(tuple({args[0]}))"
+    return None
+
+
+def _translate_arrays_copy_of(args: list[str]) -> str:
+    source, new_length = args
+    source_expr = _slice_source_expression(source)
+    use_source_walrus = "(" in source
+    use_len_walrus = "(" in new_length
+    arr_var = "_j2py_arr" if use_source_walrus else source_expr
+    len_var = "_j2py_len" if use_len_walrus else new_length
+    slice_expr = f"({arr_var} := {source_expr})" if use_source_walrus else arr_var
+    len_expr = f"({len_var} := {new_length})" if use_len_walrus else len_var
+    result = f"{slice_expr}[:{len_expr}] + [None] * ({len_var} - len({arr_var}))"
+    return f"({result})" if (use_source_walrus or use_len_walrus) else result
+
+
+def _translate_arrays_copy_of_range(args: list[str]) -> str:
+    source, start, end = args
+    start_expr = "" if start == "0" else start
+    end_expr = "" if end == f"len({source})" else end
+    source = _slice_source_expression(source)
+    return f"{source}[{start_expr}:{end_expr}]"
+
+
+def _slice_source_expression(source: str) -> str:
+    try:
+        parsed = ast.parse(source, mode="eval")
+    except SyntaxError:
+        return source
+    if isinstance(parsed.body, _SIMPLE_SLICE_SOURCE_NODES):
+        return source
+    return f"({source})"
+
+
+_SIMPLE_SLICE_SOURCE_NODES: tuple[type[ast.expr], ...] = (
+    ast.Attribute,
+    ast.Call,
+    ast.Constant,
+    ast.List,
+    ast.Name,
+    ast.Subscript,
+    ast.Tuple,
+)
+
+
+def _translate_objects_call(
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+) -> str | None:
+    if method_name == "requireNonNull" and arg_nodes:
+        return args[0]
+    if method_name == "equals" and len(args) == 2:
+        return f"{args[0]} == {args[1]}"
+    if method_name == "isNull" and len(args) == 1:
+        return f"{args[0]} is None"
+    if method_name == "nonNull" and len(args) == 1:
+        return f"{args[0]} is not None"
+    return None
+
+
+def _translate_optional_static_call(
+    node: JavaNode,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    if method_name == "empty" and not args:
+        ctx.diagnostics.imports.need_line("from j2py_runtime import Optional")
+        return "Optional.empty()"
+    if method_name in {"of", "ofNullable"} and len(args) == 1:
+        ctx.diagnostics.imports.need_line("from j2py_runtime import Optional")
+        py_method = "of_nullable" if method_name == "ofNullable" else "of"
+        return f"Optional.{py_method}({args[0]})"
+    return None
+
+
+def _translate_preconditions_call(method_name: str, args: list[str]) -> str | None:
+    if method_name == "checkNotNull" and args:
+        return args[0]
+    if method_name in {"checkElementIndex", "checkPositionIndex"} and len(args) >= 2:
+        return args[0]
+    if method_name == "checkPositionIndexes" and len(args) >= 3:
+        return f"assert 0 <= {args[0]} <= {args[1]} <= {args[2]}"
+    if method_name in {"checkState", "checkArgument"} and args:
+        if len(args) == 1:
+            return f"assert {args[0]}"
+        message = translate_string_format(args[1:])
+        return f"assert {args[0]}, {message}"
+    return None
+
+
+def _translate_collect_preconditions_static_call(
+    node: JavaNode,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    del node, arg_nodes, ctx
+    if method_name == "checkNonnegative" and args:
+        return args[0]
+    if method_name == "checkEntryNotNull" and len(args) >= 2:
+        return f"assert {args[0]} is not None and {args[1]} is not None"
+    if method_name == "checkRemove" and args:
+        return f"assert {args[0]}"
+    return None
+
+
+_CHARACTER_CHAR_PREDICATES: dict[str, str] = {
+    "isDigit": "isdigit",
+    "isLetter": "isalpha",
+    "isLetterOrDigit": "isalnum",
+    "isLowerCase": "islower",
+    "isUpperCase": "isupper",
+    "isWhitespace": "isspace",
+    "isTitleCase": "istitle",
+}
+
+
+_CHARACTER_CASE_CONVERSIONS: dict[str, str] = {
+    "toLowerCase": "lower",
+    "toUpperCase": "upper",
+    "toTitleCase": "title",
+}
+
+
+def _translate_character_case_conversion(
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    if len(args) != 1:
+        return None
+    conversion = _CHARACTER_CASE_CONVERSIONS.get(method_name)
+    if conversion is None:
+        return None
+    arg = args[0]
+    if _character_arg_is_code_point(arg_nodes, ctx):
+        converted = f"chr({arg}).{conversion}()"
+        if conversion == "title":
+            converted = f"{converted}[0]"
+        return f"ord({converted})"
+    return f"{arg}.{conversion}()"
+
+
+def _translate_character_char_predicate(
+    node: JavaNode,
+    method_name: str,
+    arg_nodes: list[JavaNode],
+    args: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    if len(args) != 1:
+        return None
+    predicate = _CHARACTER_CHAR_PREDICATES.get(method_name)
+    if predicate is None:
+        return None
+    arg = args[0]
+    if _character_arg_is_code_point(arg_nodes, ctx):
+        if method_name == "isTitleCase":
+            return f"(chr({arg}).istitle() and not chr({arg}).isupper())"
+        return f"chr({arg}).{predicate}()"
+    simple_arg_nodes = {"identifier", "field_access", "character_literal", "string_literal"}
+    if arg_nodes and arg_nodes[0].type not in simple_arg_nodes:
+        ctx.diagnostics.warn(
+            node,
+            reason=(
+                f"Character.{method_name} argument evaluated twice in Python "
+                "translation; verify side effects"
+            ),
+        )
+    return f"(len({arg}) == 1 and {arg}.{predicate}())"
+
+
+def _character_arg_is_code_point(arg_nodes: list[JavaNode], ctx: TranslationContext) -> bool:
+    if len(arg_nodes) != 1:
+        return False
+    java_type = java_expression_type(arg_nodes[0], ctx)
+    if java_type is None or not is_integral_java_type(java_type):
+        return False
+    return java_type_simple_name(java_type) not in {"char", "Character"}
+
+
+def _is_locale_argument(node: JavaNode) -> bool:
+    parts = node.text.split(".")
+    return any(part == "Locale" for part in parts[:-1]) or node.text == "Locale"
+
+
+_STATIC_CALL_TRANSLATORS: dict[str, StaticCallTranslator] = {
+    "Arrays": _translate_arrays_static_call,
+    "Character": _translate_character_static_call,
+    "CollectPreconditions": _translate_collect_preconditions_static_call,
+    "Collections": _translate_collections_static_call,
+    "Double": _translate_double_static_call,
+    "EnumSet": _translate_enum_set_static_call,
+    "Integer": _translate_integer_static_call,
+    "Long": _translate_long_static_call,
+    "Math": _translate_math_static_call,
+    "Objects": _translate_objects_static_call,
+    "Optional": _translate_optional_static_call,
+    "Preconditions": _translate_preconditions_static_call,
+    "String": _translate_string_static_call,
+    "System": _translate_system_static_call,
+}
+
+
+_INSTANCE_CALL_TRANSLATORS: dict[str, InstanceCallTranslator] = {
+    "charValue": _translate_char_value_call,
+    "charAt": _simple_instance_translator("{receiver}[{args}]", arg_count=1),
+    "codePointAt": _translate_code_point_at_call,
+    "clone": _translate_clone_call,
+    "compareTo": _translate_compare_to_call,
+    "contains": _translate_contains_call,
+    "endsWith": _simple_instance_translator("{receiver}.endswith({args})", require_args=True),
+    "equals": _translate_equals_call,
+    "equalsIgnoreCase": _simple_instance_translator(
+        "{receiver}.lower() == ({args}).lower()",
+        arg_count=1,
+    ),
+    "hashCode": _simple_instance_translator("hash({receiver})", require_no_args=True),
+    "indexOf": _translate_index_of_call,
+    "isEmpty": _simple_instance_translator("not {receiver}", require_no_args=True),
+    "length": _simple_instance_translator("len({receiver})", require_no_args=True),
+    "size": _simple_instance_translator("len({receiver})", require_no_args=True),
+    "startsWith": _simple_instance_translator(
+        "{receiver}.startswith({args})",
+        require_args=True,
+    ),
+    "test": _translate_predicate_test_call,
+    "substring": _translate_substring_call,
+    "toArray": _translate_to_array_call,
+    "toCharArray": _simple_instance_translator("list({receiver})", require_no_args=True),
+    "toLowerCase": _translate_to_lower_case_call,
+    "toString": _simple_instance_translator("str({receiver})", require_no_args=True),
+    "toUpperCase": _translate_to_upper_case_call,
+    "trim": _simple_instance_translator("{receiver}.strip()", require_no_args=True),
+}

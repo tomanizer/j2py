@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from j2py.config.loader import TranslationConfig
-from j2py.translate.overload_signatures import _erase_py_type
+from j2py.translate.overload.signatures import _erase_py_type
 from j2py.translate.rules.naming import translate_class_name, translate_field_name
 from j2py.translate.rules.types import _split_type_params, translate_type
 

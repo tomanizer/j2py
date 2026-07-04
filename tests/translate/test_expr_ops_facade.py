@@ -4,20 +4,20 @@ from __future__ import annotations
 
 
 def test_expr_ops_facade_preserves_direct_import_surface() -> None:
-    from j2py.translate import expr_ops
-    from j2py.translate.expr_assignments import (
+    from j2py.translate.expr import ops as expr_ops
+    from j2py.translate.expr.assignments import (
         _desugar_embedded_assign,
         _translate_assignment_expression,
         _translate_update_expression,
     )
-    from j2py.translate.expr_binary import _translate_binary_expression
-    from j2py.translate.expr_conditionals import _translate_ternary_expression
-    from j2py.translate.expr_switch import (
+    from j2py.translate.expr.binary import _translate_binary_expression
+    from j2py.translate.expr.conditionals import _translate_ternary_expression
+    from j2py.translate.expr.switch import (
         _switch_condition,
         _switch_label_values,
         _translate_switch_expression,
     )
-    from j2py.translate.expr_unary import _translate_unary_expression
+    from j2py.translate.expr.unary import _translate_unary_expression
 
     assert expr_ops._desugar_embedded_assign is _desugar_embedded_assign
     assert expr_ops._switch_condition is _switch_condition

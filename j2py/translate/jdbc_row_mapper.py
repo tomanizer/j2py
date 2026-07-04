@@ -225,7 +225,7 @@ def _lower_mapper_expression(
         "identifier",
         "field_access",
     }:
-        from j2py.translate.expressions import translate_expression
+        from j2py.translate.expr.facade import translate_expression
 
         return translate_expression(inner, ctx)
 

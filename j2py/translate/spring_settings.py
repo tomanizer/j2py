@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_emit import annotation_nodes
-from j2py.translate.class_model import FieldInfo
+from j2py.translate.classes.model import FieldInfo
 from j2py.translate.framework_annotations import (
     annotation_simple_name,
     annotation_template_values,
