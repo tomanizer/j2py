@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,7 @@ _REFERENCE_CATEGORIES = (
     "jdk-lowering",
     "framework-boundary",
     "platform-boundary",
+    "third-party-dependency",
     "external-import",
 )
 _REFERENCE_ORIGINS = (
@@ -53,6 +55,7 @@ _REFERENCE_ORIGINS = (
     "ambiguous_project",
     "jdk",
     "external",
+    "build_declared",
     "unknown_external",
 )
 _REFERENCE_HANDLINGS = (
@@ -74,6 +77,7 @@ def build_dependency_registry(source: Path, selected_files: list[Path]) -> dict[
     project_root = _project_root(source, selected_files)
     java_files = _project_java_files(project_root)
     project_structure = detect_project_structure(project_root, java_files)
+    build_metadata = _build_metadata(project_root)
 
     symbols: dict[str, dict[str, Any]] = {}
     for path in java_files:
@@ -99,6 +103,7 @@ def build_dependency_registry(source: Path, selected_files: list[Path]) -> dict[
         "schema_version": DEPENDENCY_REGISTRY_SCHEMA_VERSION,
         "project_root": _relative_path(project_root, assessment_root),
         "summary": _summary(symbols, simple_names),
+        "build_metadata": build_metadata,
         "symbols": {key: symbols[key] for key in sorted(symbols)},
         "simple_names": simple_names,
     }
@@ -115,7 +120,12 @@ def import_dependency_boundaries(
     if not isinstance(symbols, dict):
         return []
     return [
-        _import_dependency_boundary(java_import, cfg=cfg, symbols=symbols)
+        _import_dependency_boundary(
+            java_import,
+            cfg=cfg,
+            symbols=symbols,
+            dependency_registry=dependency_registry,
+        )
         for java_import in sorted(imports)
     ]
 
@@ -143,6 +153,7 @@ def _import_dependency_boundary(
     *,
     cfg: TranslationConfig,
     symbols: dict[str, Any],
+    dependency_registry: dict[str, Any],
 ) -> dict[str, Any]:
     configured_by = _configured_by(java_import, cfg)
     symbol = symbols.get(java_import)
@@ -159,7 +170,12 @@ def _import_dependency_boundary(
     )
     if wildcard is not None:
         return wildcard
-    return _external_import_boundary(java_import, configured_by=configured_by)
+    dependency = _build_dependency_for_import(java_import, dependency_registry)
+    return _external_import_boundary(
+        java_import,
+        configured_by=configured_by,
+        dependency=dependency,
+    )
 
 
 def _configured_by(java_import: str, cfg: TranslationConfig) -> list[str]:
@@ -239,13 +255,22 @@ def _external_import_boundary(
     java_import: str,
     *,
     configured_by: list[str],
+    dependency: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    category, origin, handling, reason = _external_import_classification(java_import)
+    if dependency is not None:
+        category, origin, handling, reason = (
+            "third-party-dependency",
+            "build_declared",
+            "stub_candidate",
+            "declared in build metadata; generate observed stubs or configure target mapping",
+        )
+    else:
+        category, origin, handling, reason = _external_import_classification(java_import)
     if configured_by:
         category = "configured"
         handling = "configured"
         reason = "covered by explicit project configuration"
-    return {
+    boundary = {
         "reference": java_import,
         "reference_kind": "import",
         "symbol": java_import,
@@ -256,6 +281,14 @@ def _external_import_boundary(
         "unresolved": handling in {"needs_policy", "stub_candidate", "unknown"},
         "reason": reason,
     }
+    if dependency is not None:
+        boundary["artifact"] = dependency["artifact"]
+        boundary["group_id"] = dependency["group_id"]
+        boundary["artifact_id"] = dependency["artifact_id"]
+        boundary["version"] = dependency["version"]
+        boundary["scope"] = dependency["scope"]
+        boundary["declared_in"] = dependency["declared_in"]
+    return boundary
 
 
 def _external_import_classification(java_import: str) -> tuple[str, str, str, str]:
@@ -472,6 +505,160 @@ def _summary(
     summary.update({origin: origins[origin] for origin in _PROJECT_ORIGINS})
     summary.update({handling: handlings[handling] for handling in _PROJECT_HANDLINGS})
     return summary
+
+
+def _build_metadata(project_root: Path) -> dict[str, Any]:
+    dependencies: list[dict[str, Any]] = []
+    for pom in _project_poms(project_root):
+        dependencies.extend(_maven_dependencies(pom, project_root=project_root))
+    prefix_index = _dependency_prefix_index(dependencies)
+    return {
+        "schema_version": 1,
+        "dependencies": dependencies,
+        "package_prefixes": {prefix: prefix_index[prefix] for prefix in sorted(prefix_index)},
+    }
+
+
+def _project_poms(project_root: Path) -> list[Path]:
+    return sorted(
+        (
+            path.resolve()
+            for path in project_root.rglob("pom.xml")
+            if not _is_ignored_project_path(path, project_root)
+        ),
+        key=lambda path: _relative_path(path, project_root),
+    )
+
+
+def _maven_dependencies(pom: Path, *, project_root: Path) -> list[dict[str, Any]]:
+    root = _parse_xml(pom)
+    if root is None:
+        return []
+    dependencies: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for dependencies_node in _xml_children(root, "dependencies"):
+        for dependency_node in _xml_children(dependencies_node, "dependency"):
+            group_id = _xml_child_text(dependency_node, "groupId")
+            artifact_id = _xml_child_text(dependency_node, "artifactId")
+            if group_id is None or artifact_id is None:
+                continue
+            version = _maven_version(_xml_child_text(dependency_node, "version"))
+            scope = _xml_child_text(dependency_node, "scope") or "compile"
+            declared_in = _relative_path(pom, project_root)
+            key = (group_id, artifact_id, scope, declared_in)
+            if key in seen:
+                continue
+            seen.add(key)
+            prefixes = _dependency_package_prefixes(group_id, artifact_id)
+            dependencies.append(
+                {
+                    "artifact": f"{group_id}:{artifact_id}",
+                    "group_id": group_id,
+                    "artifact_id": artifact_id,
+                    "version": version,
+                    "scope": scope,
+                    "declared_in": declared_in,
+                    "module_path": _relative_path(pom.parent, project_root),
+                    "package_prefixes": prefixes,
+                }
+            )
+    return sorted(
+        dependencies,
+        key=lambda item: (
+            str(item["declared_in"]),
+            str(item["group_id"]),
+            str(item["artifact_id"]),
+            str(item["scope"]),
+        ),
+    )
+
+
+def _dependency_prefix_index(
+    dependencies: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for dependency in dependencies:
+        for prefix in dependency["package_prefixes"]:
+            grouped.setdefault(str(prefix), []).append(dependency)
+    return {
+        prefix: _dependency_ref(items[0])
+        for prefix, items in grouped.items()
+        if len({str(item["artifact"]) for item in items}) == 1
+    }
+
+
+def _dependency_ref(dependency: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "artifact": dependency["artifact"],
+        "group_id": dependency["group_id"],
+        "artifact_id": dependency["artifact_id"],
+        "version": dependency["version"],
+        "scope": dependency["scope"],
+        "declared_in": dependency["declared_in"],
+    }
+
+
+def _dependency_package_prefixes(group_id: str, artifact_id: str) -> list[str]:
+    normalized_artifact = artifact_id.replace("-", ".")
+    candidates = {group_id, f"{group_id}.{normalized_artifact}"}
+    group_tail = group_id.rsplit(".", 1)[-1]
+    dash_prefix = f"{group_tail}-"
+    if artifact_id.startswith(dash_prefix):
+        candidates.add(f"{group_id}.{artifact_id.removeprefix(dash_prefix).replace('-', '.')}")
+    dot_prefix = f"{group_tail}."
+    if normalized_artifact.startswith(dot_prefix):
+        candidates.add(f"{group_id}.{normalized_artifact.removeprefix(dot_prefix)}")
+    return sorted(candidates)
+
+
+def _build_dependency_for_import(
+    java_import: str,
+    dependency_registry: dict[str, Any],
+) -> dict[str, Any] | None:
+    metadata = dependency_registry.get("build_metadata", {})
+    if not isinstance(metadata, dict):
+        return None
+    prefixes = metadata.get("package_prefixes", {})
+    if not isinstance(prefixes, dict):
+        return None
+    matches = [
+        prefix
+        for prefix in prefixes
+        if java_import == prefix or java_import.startswith(f"{prefix}.")
+    ]
+    if not matches:
+        return None
+    dependency = prefixes[sorted(matches, key=lambda item: (-len(item), item))[0]]
+    return dependency if isinstance(dependency, dict) else None
+
+
+def _parse_xml(path: Path) -> ET.Element | None:
+    try:
+        return ET.parse(path).getroot()
+    except ET.ParseError:
+        return None
+
+
+def _xml_children(node: ET.Element, tag: str) -> list[ET.Element]:
+    return [child for child in list(node) if _xml_tag(child) == tag]
+
+
+def _xml_child_text(node: ET.Element, tag: str) -> str | None:
+    child = next(iter(_xml_children(node, tag)), None)
+    if child is None:
+        return None
+    text = (child.text or "").strip()
+    return text or None
+
+
+def _xml_tag(node: ET.Element) -> str:
+    return node.tag.rsplit("}", 1)[-1]
+
+
+def _maven_version(value: str | None) -> str | None:
+    if value is None or value.startswith("${"):
+        return None
+    return value
 
 
 def _relative_path(path: Path, root: Path) -> str:
