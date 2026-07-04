@@ -7,11 +7,12 @@ import json
 import os
 import threading
 import warnings
+from collections import deque
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, TypeVar
+from typing import Literal, TypeVar, cast
 
 import networkx as nx
 
@@ -22,13 +23,22 @@ from j2py.llm.review import LlmReviewFinding
 from j2py.parse.java_ast import ParsedFile, parse_file
 from j2py.state import StateEntry
 from j2py.translate.diagnostics import TranslationDiagnostics
-from j2py.validate.checks import ValidationResult, validate_directory, validate_source
+from j2py.validate.checks import (
+    ValidationResult,
+    ValidationTier,
+    validate_directory,
+    validate_source,
+)
 from j2py.verify.structure import StructuralVerificationResult, verify_structure
-from j2py.wiring_contract import WIRING_METADATA_SCHEMA_VERSION
+from j2py.wiring_contract import (
+    WIRING_METADATA_SCHEMA_VERSION,
+    WiringElement,
+    WiringElementKind,
+    WiringSidecar,
+)
 
 PARSE_ERROR_LLM_SKIP_MSG = "Java parse errors detected; skipping LLM completion"
 LLM_REPAIR_RETRY_LIMIT = 2
-LlmPrevalidationMode = Literal["full", "syntax"]
 LLMProvider = Literal["anthropic", "gemini", "openai"]
 LlmReviewScope = Literal["all", "warnings", "low-confidence"]
 SEMANTIC_WARNING_CONFIDENCE_CAP = 0.99
@@ -75,17 +85,17 @@ def wiring_metadata_payload(result: TranslationResult) -> dict[str, object] | No
     records = result.diagnostics.framework_metadata
     if not records:
         return None
-    return {
-        "schema_version": WIRING_METADATA_SCHEMA_VERSION,
-        "source": str(result.source_path),
-        "output": str(result.output_path),
-        "elements": [
-            {
-                "plugin": record.plugin,
-                "kind": record.kind,
-                "java_name": record.java_name,
-                "python_name": record.python_name,
-                "annotations": [
+    sidecar = WiringSidecar(
+        schema_version=WIRING_METADATA_SCHEMA_VERSION,
+        source=str(result.source_path),
+        output=str(result.output_path),
+        elements=[
+            WiringElement(
+                plugin=record.plugin,
+                kind=cast(WiringElementKind, record.kind),
+                java_name=record.java_name,
+                python_name=record.python_name,
+                annotations=[
                     {
                         "name": annotation.name,
                         "simple_name": annotation.simple_name,
@@ -93,11 +103,12 @@ def wiring_metadata_payload(result: TranslationResult) -> dict[str, object] | No
                     }
                     for annotation in record.annotations
                 ],
-                "metadata": dict(record.metadata),
-            }
+                metadata=dict(record.metadata),
+            )
             for record in records
         ],
-    }
+    )
+    return sidecar.model_dump(mode="json")
 
 
 def write_wiring_metadata_sidecar(result: TranslationResult) -> Path | None:
@@ -124,6 +135,8 @@ def translate_file(
     llm_review: bool = False,
     llm_review_scope: LlmReviewScope = "all",
     validate: bool = True,
+    validation_tier: ValidationTier = "full",
+    validation_use_mypy_daemon: bool | None = None,
 ) -> TranslationResult:
     """Full pipeline: parse → analyse → rule-translate → (optionally) LLM-complete."""
     parsed = parse_file(path)
@@ -140,6 +153,11 @@ def translate_file(
         llm_review=llm_review,
         llm_review_scope=llm_review_scope,
         validate=validate,
+        validation_tier=validation_tier,
+        validation_use_mypy_daemon=_effective_validation_daemon(
+            cfg,
+            validation_use_mypy_daemon,
+        ),
         validation_path=path.with_suffix(".py"),
     )
 
@@ -156,10 +174,12 @@ def _translate_parsed_file(
     llm_review: bool,
     llm_review_scope: LlmReviewScope,
     validate: bool,
+    validation_tier: ValidationTier,
+    validation_use_mypy_daemon: bool | None,
     validation_path: Path,
     sibling_signatures: dict[str, str] | None = None,
     llm_semaphore: threading.Semaphore | None = None,
-    llm_prevalidation: LlmPrevalidationMode = "full",
+    llm_prevalidation: ValidationTier = "full",
 ) -> TranslationResult:
     """Translate a file using already-parsed AST and symbols."""
     parse_ok = not parsed.has_errors
@@ -184,13 +204,23 @@ def _translate_parsed_file(
         if coverage < 1.0:
             should_use_llm = True
             skeleton_pre_validation = (
-                validate_source(skeleton, path.with_suffix(".py"))
+                validate_source(
+                    skeleton,
+                    path.with_suffix(".py"),
+                    tier=llm_prevalidation,
+                    use_mypy_daemon=validation_use_mypy_daemon,
+                )
                 if llm_prevalidation == "full"
                 else None
             )
         else:
             if llm_prevalidation == "full":
-                pre = validate_source(skeleton, path.with_suffix(".py"))
+                pre = validate_source(
+                    skeleton,
+                    path.with_suffix(".py"),
+                    tier=llm_prevalidation,
+                    use_mypy_daemon=validation_use_mypy_daemon,
+                )
                 skeleton_pre_validation = pre
                 if not (pre.syntax_ok and pre.mypy_ok):
                     should_use_llm = True
@@ -227,7 +257,16 @@ def _translate_parsed_file(
                 base_url=cfg.llm_base_url,
             )
             used_llm = True
-            validation = validate_source(python_source, validation_path) if validate else None
+            validation = (
+                validate_source(
+                    python_source,
+                    validation_path,
+                    tier=validation_tier,
+                    use_mypy_daemon=validation_use_mypy_daemon,
+                )
+                if validate
+                else None
+            )
             structural_verification = verify_structure(symbols, python_source)
             for _ in range(LLM_REPAIR_RETRY_LIMIT):
                 feedback = _post_llm_feedback(validation, structural_verification)
@@ -248,7 +287,16 @@ def _translate_parsed_file(
                     provider=llm_provider,
                     base_url=cfg.llm_base_url,
                 )
-                validation = validate_source(python_source, validation_path) if validate else None
+                validation = (
+                    validate_source(
+                        python_source,
+                        validation_path,
+                        tier=validation_tier,
+                        use_mypy_daemon=validation_use_mypy_daemon,
+                    )
+                    if validate
+                    else None
+                )
                 structural_verification = verify_structure(symbols, python_source)
         finally:
             reset_usage_source_path(usage_token)
@@ -269,7 +317,16 @@ def _translate_parsed_file(
     else:
         python_source = skeleton
         used_llm = False
-        validation = validate_source(python_source, validation_path) if validate else None
+        validation = (
+            validate_source(
+                python_source,
+                validation_path,
+                tier=validation_tier,
+                use_mypy_daemon=validation_use_mypy_daemon,
+            )
+            if validate
+            else None
+        )
         structural_verification = None
 
     confidence = _surface_confidence(
@@ -409,6 +466,8 @@ def _surface_confidence(
     if validation is not None and not validation.syntax_ok:
         # Syntactically invalid Python is never reviewable — confidence must be 0.
         return 0.0
+    if validation is not None and validation.skipped_by_tier:
+        confidence = min(confidence, REVIEW_REQUIRED_CONFIDENCE_CAP)
     if validation is not None and not validation.ok:
         confidence = min(confidence, REVIEW_REQUIRED_CONFIDENCE_CAP)
     if structural_verification is not None and not structural_verification.ok:
@@ -507,62 +566,63 @@ def translate_directory(
     llm_review: bool = False,
     llm_review_scope: LlmReviewScope = "all",
     validate: bool = True,
+    validation_tier: ValidationTier = "full",
+    validation_use_mypy_daemon: bool | None = None,
     workers: int | None = None,
     llm_concurrency: int | None = None,
     incremental: bool = False,
 ) -> DirectoryTranslationResult:
     """Translate a directory using dependency order and package-relative outputs."""
     effective_model, effective_provider = _resolve_llm_runtime(cfg, model, llm_provider)
+    effective_validation_use_mypy_daemon = _effective_validation_daemon(
+        cfg,
+        validation_use_mypy_daemon,
+    )
     java_files = sorted(source_root.rglob("*.java"))
-    parsed_files = [parse_file(path) for path in java_files]
-    parsed_by_path = dict(zip(java_files, parsed_files, strict=True))
-    all_symbols = [extract_symbols(parsed) for parsed in parsed_files]
-    symbols_by_path = {symbols.path: symbols for symbols in all_symbols}
-    graph = build_dependency_graph(all_symbols)
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        ordered = [Path(path) for path in translation_order(graph)]
-
-    if not ordered:
-        ordered = java_files
-
     effective_workers = workers if workers is not None else min(8, os.cpu_count() or 1)
     effective_workers = max(1, effective_workers)
-    effective_llm_concurrency = (
-        llm_concurrency if llm_concurrency is not None else min(4, effective_workers)
-    )
-    llm_semaphore = threading.Semaphore(max(1, effective_llm_concurrency))
-    previous_state: dict[str, StateEntry] = {}
-    if incremental:
-        from j2py.state import load_state
 
-        previous_state = load_state(output_root)
-    skip_paths = (
-        _incremental_skip_paths(
-            java_files,
-            source_root=source_root,
-            output_root=output_root,
-            symbols_by_path=symbols_by_path,
-            graph=graph,
-            previous=previous_state,
+    with ThreadPoolExecutor(max_workers=effective_workers) as pool:
+        parsed_and_symbols = list(pool.map(_parse_and_extract_symbols, java_files))
+
+        parsed_by_path = {path: parsed for path, parsed, _symbols in parsed_and_symbols}
+        all_symbols = [symbols for _path, _parsed, symbols in parsed_and_symbols]
+        symbols_by_path = {symbols.path: symbols for symbols in all_symbols}
+        graph = build_dependency_graph(all_symbols)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            ordered = [Path(path) for path in translation_order(graph)]
+
+        if not ordered:
+            ordered = java_files
+
+        effective_llm_concurrency = (
+            llm_concurrency if llm_concurrency is not None else min(4, effective_workers)
         )
-        if incremental
-        else set()
-    )
+        llm_semaphore = threading.Semaphore(max(1, effective_llm_concurrency))
+        previous_state: dict[str, StateEntry] = {}
+        if incremental:
+            from j2py.state import load_state
 
-    results: list[TranslationResult] = []
-    sibling_signatures: dict[str, dict[str, str]] = {}
-    completed: set[Path] = set()
-    remaining = list(ordered)
-    while remaining:
-        ready = [path for path in remaining if _dependencies_for(path, graph).issubset(completed)]
-        if not ready:
-            ready = [remaining[0]]
+            previous_state = load_state(output_root)
+        skip_entries = (
+            _incremental_skip_entries(
+                java_files,
+                source_root=source_root,
+                output_root=output_root,
+                symbols_by_path=symbols_by_path,
+                graph=graph,
+                previous=previous_state,
+            )
+            if incremental
+            else {}
+        )
 
-        translated = _translate_ready_paths(
-            ready,
-            skip_paths=skip_paths,
+        results = _translate_dependency_scheduled_paths(
+            ordered,
+            graph=graph,
+            skip_entries=skip_entries,
             source_root=source_root,
             output_root=output_root,
             symbols_by_path=symbols_by_path,
@@ -574,19 +634,10 @@ def translate_directory(
             llm_review=llm_review,
             llm_review_scope=llm_review_scope,
             validate_for_review=validate and llm_review,
-            sibling_signatures=sibling_signatures,
-            workers=effective_workers,
+            pool=pool,
+            validation_use_mypy_daemon=effective_validation_use_mypy_daemon,
             llm_semaphore=llm_semaphore,
-            previous_state=previous_state,
         )
-        for result in translated:
-            results.append(result)
-            symbols = symbols_by_path[result.source_path]
-            sibling_signatures.setdefault(symbols.package, {}).update(
-                _extract_python_signatures(result.python_source)
-            )
-            completed.add(result.source_path)
-        remaining = [path for path in remaining if path not in set(ready)]
 
     if validate:
         validation_results = validate_directory(
@@ -594,7 +645,9 @@ def translate_directory(
                 result.output_path: result.python_source
                 for result in results
                 if result.output_path is not None and not result.skipped
-            }
+            },
+            tier=validation_tier,
+            use_mypy_daemon=effective_validation_use_mypy_daemon,
         )
         for result in results:
             if result.output_path is not None and result.output_path in validation_results:
@@ -619,6 +672,11 @@ def translate_directory(
     )
 
 
+def _parse_and_extract_symbols(path: Path) -> tuple[Path, ParsedFile, FileSymbols]:
+    parsed = parse_file(path)
+    return path, parsed, extract_symbols(parsed)
+
+
 def _resolve_llm_runtime(
     cfg: TranslationConfig,
     model: str | None,
@@ -629,10 +687,20 @@ def _resolve_llm_runtime(
     return effective_model, provider
 
 
-def _translate_ready_paths(
-    paths: list[Path],
+def _effective_validation_daemon(
+    cfg: TranslationConfig,
+    override: bool | None,
+) -> bool | None:
+    if override is not None:
+        return override
+    return True if cfg.validation_use_mypy_daemon else None
+
+
+def _translate_dependency_scheduled_paths(
+    ordered: list[Path],
     *,
-    skip_paths: set[Path],
+    graph: nx.DiGraph,
+    skip_entries: dict[Path, StateEntry],
     source_root: Path,
     output_root: Path,
     symbols_by_path: dict[Path, FileSymbols],
@@ -644,35 +712,46 @@ def _translate_ready_paths(
     llm_review: bool,
     llm_review_scope: LlmReviewScope,
     validate_for_review: bool,
-    sibling_signatures: dict[str, dict[str, str]],
-    workers: int,
+    pool: ThreadPoolExecutor,
+    validation_use_mypy_daemon: bool | None,
     llm_semaphore: threading.Semaphore,
-    previous_state: dict[str, StateEntry],
 ) -> list[TranslationResult]:
-    from j2py.state import source_key
+    ordered_index = {path: index for index, path in enumerate(ordered)}
+    ordered_set = set(ordered)
+    dependencies_by_path = {path: _dependencies_for(path, graph) & ordered_set for path in ordered}
+    dependents_by_path: dict[Path, list[Path]] = {path: [] for path in ordered}
+    for path, dependencies in dependencies_by_path.items():
+        for dependency in dependencies:
+            dependents_by_path.setdefault(dependency, []).append(path)
+    for dependents in dependents_by_path.values():
+        dependents.sort(key=ordered_index.__getitem__)
 
-    ordered_results: dict[Path, TranslationResult] = {}
-    to_translate: list[Path] = []
-    for path in paths:
+    unmet_counts = {path: len(dependencies) for path, dependencies in dependencies_by_path.items()}
+    pending = set(ordered)
+    ready: deque[Path] = deque(path for path in ordered if unmet_counts[path] == 0)
+    futures: dict[Future[TranslationResult], Path] = {}
+    results_by_path: dict[Path, TranslationResult] = {}
+    sibling_signatures: dict[str, dict[str, str]] = {}
+
+    def skipped_result(path: Path) -> TranslationResult:
         symbols = symbols_by_path[path]
         output_path = output_root / _output_relative_path(path, symbols.package, source_root)
-        if path in skip_paths:
-            entry = previous_state.get(source_key(path, source_root))
-            ordered_results[path] = TranslationResult(
-                source_path=path,
-                python_source=output_path.read_text(),
-                used_llm=entry.used_llm if entry is not None else False,
-                confidence=entry.confidence if entry is not None else 1.0,
-                output_path=output_path,
-                skipped=True,
-            )
-        else:
-            to_translate.append(path)
+        entry = skip_entries[path]
+        return TranslationResult(
+            source_path=path,
+            python_source=output_path.read_text(),
+            used_llm=entry.used_llm,
+            confidence=entry.confidence,
+            output_path=output_path,
+            skipped=True,
+        )
 
-    def translate_one(path: Path) -> TranslationResult:
+    def translate_one(
+        path: Path,
+        direct_sibling_signatures: dict[str, str],
+    ) -> TranslationResult:
         symbols = symbols_by_path[path]
         output_path = output_root / _output_relative_path(path, symbols.package, source_root)
-        direct_sibling_signatures = _direct_import_signatures(symbols, sibling_signatures)
         result = _translate_parsed_file(
             path,
             parsed=parsed_by_path[path],
@@ -684,6 +763,8 @@ def _translate_ready_paths(
             llm_review=llm_review,
             llm_review_scope=llm_review_scope,
             validate=validate_for_review,
+            validation_tier="full",
+            validation_use_mypy_daemon=validation_use_mypy_daemon,
             validation_path=output_path,
             sibling_signatures=direct_sibling_signatures,
             llm_semaphore=llm_semaphore,
@@ -692,16 +773,45 @@ def _translate_ready_paths(
         result.output_path = output_path
         return result
 
-    if workers == 1 or len(to_translate) < 2:
-        for path in to_translate:
-            ordered_results[path] = translate_one(path)
-    else:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(translate_one, path): path for path in to_translate}
-            for future, path in futures.items():
-                ordered_results[path] = future.result()
+    def complete(path: Path, result: TranslationResult) -> None:
+        results_by_path[path] = result
+        symbols = symbols_by_path[path]
+        sibling_signatures.setdefault(symbols.package, {}).update(
+            _extract_python_signatures(result.python_source)
+        )
+        for dependent in dependents_by_path.get(path, []):
+            if dependent not in pending:
+                continue
+            unmet_counts[dependent] -= 1
+            if unmet_counts[dependent] == 0:
+                ready.append(dependent)
 
-    return [ordered_results[path] for path in paths]
+    def start(path: Path) -> None:
+        pending.remove(path)
+        if path in skip_entries:
+            complete(path, skipped_result(path))
+            return
+        symbols = symbols_by_path[path]
+        direct_sibling_signatures = _direct_import_signatures(symbols, sibling_signatures)
+        futures[pool.submit(translate_one, path, direct_sibling_signatures)] = path
+
+    while pending or futures or ready:
+        while ready:
+            start(ready.popleft())
+
+        if futures:
+            done, _pending_futures = wait(futures, return_when=FIRST_COMPLETED)
+            for future in sorted(done, key=lambda item: ordered_index[futures[item]]):
+                path = futures.pop(future)
+                complete(path, future.result())
+            continue
+
+        if pending:
+            # Break dependency cycles the same way the old wave scheduler did: release
+            # the next path in dependency order when no acyclic work can make progress.
+            ready.append(next(path for path in ordered if path in pending))
+
+    return [results_by_path[path] for path in ordered]
 
 
 def _dependencies_for(path: Path, graph: nx.DiGraph) -> set[Path]:
@@ -710,7 +820,7 @@ def _dependencies_for(path: Path, graph: nx.DiGraph) -> set[Path]:
     return {Path(item) for item in graph.successors(str(path))}
 
 
-def _incremental_skip_paths(
+def _incremental_skip_entries(
     java_files: list[Path],
     *,
     source_root: Path,
@@ -718,10 +828,10 @@ def _incremental_skip_paths(
     symbols_by_path: dict[Path, FileSymbols],
     graph: nx.DiGraph,
     previous: dict[str, StateEntry],
-) -> set[Path]:
+) -> dict[Path, StateEntry]:
     from j2py.state import sha256_file, source_key
 
-    unchanged: set[Path] = set()
+    unchanged: dict[Path, StateEntry] = {}
     for path in java_files:
         symbols = symbols_by_path[path]
         output_path = output_root / _output_relative_path(path, symbols.package, source_root)
@@ -729,13 +839,13 @@ def _incremental_skip_paths(
         if entry is None or not output_path.exists():
             continue
         if entry.sha256 == sha256_file(path):
-            unchanged.add(path)
-    changed = set(java_files) - unchanged
+            unchanged[path] = entry
+    changed = set(java_files) - set(unchanged)
     invalidated = set(changed)
     for path in changed:
         if str(path) in graph:
             invalidated.update(Path(item) for item in nx.ancestors(graph, str(path)))
-    return set(java_files) - invalidated
+    return {path: entry for path, entry in unchanged.items() if path not in invalidated}
 
 
 def _output_relative_path(path: Path, package: str, source_root: Path) -> Path:

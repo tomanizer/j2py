@@ -140,7 +140,8 @@ Edit:
 - `j2py/pipeline.py`
 - `j2py/validate/`
 - `j2py/doctor/`
-- `j2py/sarif.py`
+- `j2py/reporting/report.py`
+- `j2py/reporting/sarif.py`
 - relevant tests
 
 Validate:

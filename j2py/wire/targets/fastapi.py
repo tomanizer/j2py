@@ -9,6 +9,7 @@ from pathlib import Path
 from j2py.wire.schema import WiringElement, WiringSidecar
 from j2py.wire.targets.common import (
     GENERATED_HEADER,
+    SESSION_FACTORY_TODO,
     as_bool,
     as_int,
     as_str,
@@ -126,7 +127,7 @@ class FastAPITarget:
                 "",
                 "",
                 "def get_session() -> Session:",
-                "    # TODO(j2py): replace with your session factory",
+                f"    # {SESSION_FACTORY_TODO}",
                 '    raise NotImplementedError("Configure the SQLAlchemy session factory")',
                 "",
                 "",
