@@ -11,6 +11,10 @@ from typing import Any
 from j2py.analyze.graph import build_dependency_graph, translation_order
 from j2py.analyze.symbols import ClassSymbol, FileSymbols, class_kind, extract_symbols
 from j2py.config.loader import TranslationConfig
+from j2py.doctor.dependency_registry import (
+    build_dependency_registry,
+    import_dependency_boundaries,
+)
 from j2py.doctor.method_signals import class_method_signal_index
 from j2py.doctor.models import DOCTOR_SCHEMA_VERSION, DoctorAssessment
 from j2py.doctor.project_structure import detect_project_structure, file_project_structure
@@ -110,7 +114,8 @@ def assess_project(
 
     parsed_by_path = {path: parse_file(path) for path in java_files}
     symbols_by_path = {path: extract_symbols(parsed) for path, parsed in parsed_by_path.items()}
-    import_owner = _import_owner_index(symbols_by_path.values())
+    dependency_registry = build_dependency_registry(source, java_files)
+    import_owner = set(dependency_registry["symbols"])
     graph = build_dependency_graph(list(symbols_by_path.values()))
     graph_warnings, order = _translation_order(graph)
     source_root = source if source.is_dir() else source.parent
@@ -123,6 +128,7 @@ def assess_project(
             symbols=symbols_by_path[path],
             parsed=parsed_by_path[path],
             import_owner=import_owner,
+            dependency_registry=dependency_registry,
             include_validation=include_validation,
             project_structure=project_structure,
         )
@@ -137,6 +143,7 @@ def assess_project(
             "warnings": graph_warnings,
             "translation_order": [_relative_path(Path(path), source_root) for path in order],
         },
+        "dependency_registry": dependency_registry,
         "project_structure": project_structure,
         "annotation_inventory": _annotation_inventory(files),
         "unresolved_imports": _unresolved_imports(files),
@@ -157,6 +164,7 @@ def _assess_file(
     symbols: FileSymbols,
     parsed: Any,
     import_owner: set[str],
+    dependency_registry: dict[str, Any],
     include_validation: bool,
     project_structure: dict[str, Any],
 ) -> dict[str, Any]:
@@ -164,6 +172,11 @@ def _assess_file(
     diagnostics = result.diagnostics
     annotations = _annotations(parsed.root, symbols.imports)
     unresolved = _unresolved_import_candidates(symbols, cfg, import_owner)
+    dependency_boundaries = import_dependency_boundaries(
+        symbols.imports,
+        cfg=cfg,
+        dependency_registry=dependency_registry,
+    )
     parse_ok = not parsed.has_errors
     parse_errors = [_node_payload(item, reason="Java parse error") for item in parsed.errors]
     rule_coverage: float = diagnostics.coverage if diagnostics is not None else 0.0
@@ -217,6 +230,7 @@ def _assess_file(
             assessment_root=source_root,
         ),
         "annotations": annotations,
+        "dependency_boundaries": dependency_boundaries,
         "unresolved_imports": unresolved,
         "migration_readiness": migration_readiness,
         "risk_score": risk_score,
@@ -758,15 +772,6 @@ def _annotation_name(annotation: JavaNode) -> str | None:
         if child.type in {"identifier", "scoped_identifier"}:
             return child.text
     return None
-
-
-def _import_owner_index(symbols: Any) -> set[str]:
-    owners: set[str] = set()
-    for file_symbols in symbols:
-        for cls in file_symbols.classes:
-            qualified = f"{file_symbols.package}.{cls.name}" if file_symbols.package else cls.name
-            owners.add(qualified)
-    return owners
 
 
 def _unresolved_import_candidates(
