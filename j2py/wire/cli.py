@@ -32,6 +32,10 @@ app = typer.Typer(
     add_completion=False,
 )
 
+EXIT_CLEAN = 0
+EXIT_WARNINGS = 1
+EXIT_ERRORS = 2
+
 
 class _DiagnosticMessage(Protocol):
     @property
@@ -51,17 +55,21 @@ def list_sidecars(
         typer.Argument(help="Translated output directory containing *.wiring.json sidecars."),
     ],
 ) -> None:
-    """List wiring sidecars and element counts."""
+    """List wiring sidecars and element counts.
+
+    Exit codes: 0 clean, 1 warnings only, 2 errors.
+    """
     result = load_wiring_sidecars(translated_output_dir)
     _print_diagnostics(result.diagnostics)
+    exit_code = _diagnostic_exit_code(result.diagnostics)
     if result.has_errors:
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=exit_code)
 
     sidecar_count = len(result.sidecars)
     element_count = sum(len(sidecar.elements) for sidecar in result.sidecars)
     if sidecar_count == 0:
         typer.echo(f"No wiring sidecars found in {translated_output_dir}")
-        return
+        raise typer.Exit(code=exit_code)
 
     typer.echo(f"Found {sidecar_count} wiring sidecar(s) with {element_count} element(s).")
     for sidecar in result.sidecars:
@@ -69,6 +77,7 @@ def list_sidecars(
     spring_count = len(spring_elements(result.sidecars))
     if spring_count:
         typer.echo(f"Spring metadata elements: {spring_count}")
+    raise typer.Exit(code=exit_code)
 
 
 @app.command()
@@ -97,17 +106,17 @@ def ingest(
     Java @Bean plugin so that downstream validate / generate commands treat
     XML-defined and Java-defined beans uniformly.
 
-    Exit code 0 = success (warnings may be present); 1 = at least one error.
+    Exit codes: 0 clean, 1 warnings only, 2 errors.
     """
     result = ingest_spring_xml_files(
         xml_files,
         resolve_imports=not no_resolve_imports,
     )
 
-    has_errors = any(d.level == "error" for d in result.diagnostics)
-    if has_errors:
+    exit_code = _diagnostic_exit_code(result.diagnostics)
+    if exit_code == EXIT_ERRORS:
         _print_xml_diagnostics(result.diagnostics)
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=exit_code)
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -123,7 +132,7 @@ def ingest(
             f"Rename the files or use separate --output directories.",
             err=True,
         )
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=EXIT_ERRORS)
 
     written: list[str] = []
     for sidecar in result.sidecars:
@@ -151,6 +160,7 @@ def ingest(
         _print_xml_diagnostics(result.diagnostics)
         for written_path, sidecar in zip(written, result.sidecars, strict=True):
             typer.echo(f"wrote {written_path} ({len(sidecar.elements)} bean(s))")
+    raise typer.Exit(code=exit_code)
 
 
 @app.command()
@@ -168,11 +178,15 @@ def generate(
         typer.Option("--output", "-o", help="Generated wiring output directory."),
     ] = Path("wiring"),
 ) -> None:
-    """Generate target wiring from sidecars."""
+    """Generate target wiring from sidecars.
+
+    Exit codes: 0 clean, 1 warnings only, 2 errors.
+    """
     result = load_wiring_sidecars(translated_output_dir)
     _print_diagnostics(result.diagnostics)
+    exit_code = _diagnostic_exit_code(result.diagnostics)
     if result.has_errors:
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=exit_code)
 
     if target == "fastapi":
         generated = FastAPITarget(translated_root=translated_output_dir).generate(
@@ -195,9 +209,10 @@ def generate(
             output,
         )
     else:
-        raise typer.Exit(code=2)
+        raise typer.Exit(code=EXIT_ERRORS)
     for path in generated:
         typer.echo(f"generated {path}")
+    raise typer.Exit(code=exit_code)
 
 
 @app.command()
@@ -219,11 +234,15 @@ def validate(
         typer.Option("--format", help="Validation output format."),
     ] = "text",
 ) -> None:
-    """Validate generated target wiring."""
+    """Validate generated target wiring.
+
+    Exit codes: 0 clean, 1 warnings only, 2 errors.
+    """
     result = load_wiring_sidecars(translated_output_dir)
     _print_diagnostics(result.diagnostics)
+    load_exit_code = _diagnostic_exit_code(result.diagnostics)
     if result.has_errors:
-        raise typer.Exit(code=2)
+        raise typer.Exit(code=load_exit_code)
 
     if target == "fastapi":
         findings = validate_fastapi_wiring(
@@ -258,8 +277,8 @@ def validate(
             ),
         )
     else:
-        raise typer.Exit(code=2)
-    exit_code = validation_exit_code(findings)
+        raise typer.Exit(code=EXIT_ERRORS)
+    exit_code = max(load_exit_code, validation_exit_code(findings))
     if output_format == "json":
         typer.echo(
             json.dumps(
@@ -291,6 +310,14 @@ def _print_diagnostic_messages(diagnostics: Sequence[_DiagnosticMessage]) -> Non
             f"{diagnostic.level}: {diagnostic.path}: {diagnostic.message}",
             err=diagnostic.level == "error",
         )
+
+
+def _diagnostic_exit_code(diagnostics: Sequence[_DiagnosticMessage]) -> int:
+    if any(diagnostic.level == "error" for diagnostic in diagnostics):
+        return EXIT_ERRORS
+    if any(diagnostic.level == "warning" for diagnostic in diagnostics):
+        return EXIT_WARNINGS
+    return EXIT_CLEAN
 
 
 def _print_validation_summary(findings: list[ValidationFinding]) -> None:

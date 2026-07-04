@@ -24,3 +24,11 @@ def test_core_ci_still_runs_on_pull_requests() -> None:
 
     assert "pull_request:" in text
     assert "github.event.pull_request.draft" not in text
+
+
+def test_core_ci_requires_changelog_guard() -> None:
+    text = _workflow_text("ci.yml")
+
+    assert "changelog:" in text
+    assert "python scripts/packaging/check_changelog_entry.py" in text
+    assert "needs: [quality-control, changelog, test]" in text
