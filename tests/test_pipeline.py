@@ -2,6 +2,7 @@
 
 import ast
 import json
+import threading
 from pathlib import Path
 
 import j2py.llm.client as llm_client
@@ -1175,6 +1176,78 @@ class PersonService:
     assert "id_(self) -> int" in contexts[0]
 
 
+def test_translate_directory_scheduler_starts_independent_subtree_before_slow_leaf(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    source = tmp_path / "src"
+    output = tmp_path / "out"
+    source.mkdir()
+    (source / "Independent.java").write_text("package com.example; public class Independent {}")
+    (source / "IndependentChild.java").write_text(
+        "package com.example; public class IndependentChild extends Independent {}",
+    )
+    (source / "Slow.java").write_text("package com.example; public class Slow {}")
+
+    slow_started = threading.Event()
+    release_slow = threading.Event()
+    child_started = threading.Event()
+    finished = threading.Event()
+    results: list[pipeline.DirectoryTranslationResult] = []
+    errors: list[BaseException] = []
+
+    def fake_translate_parsed_file(path: Path, **kwargs: object) -> pipeline.TranslationResult:
+        if path.name == "Slow.java":
+            slow_started.set()
+            assert release_slow.wait(timeout=3.0)
+        if path.name == "IndependentChild.java":
+            child_started.set()
+        return pipeline.TranslationResult(
+            source_path=path,
+            python_source=f"class {path.stem}:\n    pass\n",
+        )
+
+    monkeypatch.setattr(pipeline, "_translate_parsed_file", fake_translate_parsed_file)
+
+    def run_translation() -> None:
+        try:
+            results.append(
+                translate_directory(
+                    source,
+                    output,
+                    cfg=CFG,
+                    use_llm=False,
+                    validate=False,
+                    workers=2,
+                )
+            )
+        except BaseException as exc:  # pragma: no cover - re-raised below with context
+            errors.append(exc)
+        finally:
+            finished.set()
+
+    worker = threading.Thread(target=run_translation)
+    worker.start()
+    try:
+        assert slow_started.wait(timeout=3.0)
+        assert child_started.wait(timeout=3.0)
+        release_slow.set()
+        assert finished.wait(timeout=3.0)
+    finally:
+        release_slow.set()
+        worker.join(timeout=3.0)
+
+    if errors:
+        raise errors[0]
+    assert results
+    assert [file.source_path for file in results[0].files] == results[0].order
+    assert [path.name for path in results[0].order] == [
+        "Independent.java",
+        "Slow.java",
+        "IndependentChild.java",
+    ]
+
+
 def test_direct_import_signatures_are_package_aware() -> None:
     symbols = FileSymbols(
         path=Path("src/com/app/UseHelpers.java"),
@@ -1234,6 +1307,7 @@ def test_translate_directory_surfaces_cycle_warnings(tmp_path: Path) -> None:
     result = translate_directory(source, output, cfg=CFG, use_llm=False)
 
     assert sorted(path.name for path in result.order) == ["A.java", "B.java"]
+    assert sorted(file.source_path.name for file in result.files) == ["A.java", "B.java"]
     assert result.warnings
     assert "Circular dependencies" in result.warnings[0]
 

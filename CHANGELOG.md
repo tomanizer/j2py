@@ -7,6 +7,11 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ## Unreleased
 
+### Changed
+- Directory translation now uses dependency-counting scheduling and parallel
+  parse/symbol extraction, letting independent subtrees progress without waiting for a
+  slow dependency wave to finish (#800).
+
 ## 0.8.1 - 2026-06-29
 
 0.8.1 is a patch beta release after 0.8.0. It ships correctness fixes and
