@@ -177,7 +177,9 @@ pip install --pre "j2py-converter[openai]"
 
 `--llm-provider openai` says a model is required
 
-Pass the endpoint's model or deployment ID explicitly:
+Anthropic and Gemini have built-in defaults (`claude-sonnet-5` and `gemini-3.5-flash`).
+OpenAI-compatible endpoints do not. Pass the endpoint's model or deployment ID
+explicitly:
 
 ```bash
 j2py translate SomeClass.java --llm-provider openai --model provider-model-id
