@@ -79,6 +79,12 @@ class _OverloadBranchContext:
     module_static_instance_static_aliases: dict[str, dict[str, str]]
 
 
+_OrderedValueDispatchBranch = tuple[
+    int,
+    tuple[JavaNode, list[ParameterInfo], list[_DispatchGuard]],
+]
+
+
 def _value_dispatch_overload(
     members: list[JavaNode],
     *,
@@ -146,6 +152,69 @@ def _value_dispatch_overload(
         diagnostics=diagnostics,
     )
 
+    lines = _value_dispatch_header(
+        members,
+        branches=branches,
+        cfg=cfg,
+        diagnostics=diagnostics,
+        containing_class_name=containing_class_name,
+        class_fields=class_fields,
+        class_field_types=class_field_types,
+        class_field_java_types=class_field_java_types,
+        declared_type_fields=declared_type_fields,
+        declared_type_java_fields=declared_type_java_fields,
+        class_methods=class_methods,
+        class_static_methods=class_static_methods,
+        enclosing_static_dispatch=enclosing_static_dispatch,
+        class_method_return_types=class_method_return_types,
+        static_field_aliases=static_field_aliases,
+        static_method_imports=static_method_imports,
+        static_member_bindings=static_member_bindings,
+        name_resolver=name_resolver,
+        class_state=class_state,
+        docstring_lines=docstring_lines,
+        inner_class_names_requiring_outer=inner_class_names_requiring_outer,
+        nested_class_names=nested_class_names,
+        static_instance_static_aliases=static_instance_static_aliases,
+        module_static_instance_static_aliases=module_static_instance_static_aliases,
+        is_static=is_static,
+        name=name,
+        python_name_override=python_name_override,
+    )
+    lines.append(f'        raise TypeError("{name} overload dispatch failed")')
+    return lines
+
+
+def _value_dispatch_header(
+    members: list[JavaNode],
+    *,
+    branches: _ValueDispatchBranches,
+    cfg: TranslationConfig,
+    diagnostics: TranslationDiagnostics,
+    containing_class_name: str,
+    class_fields: set[str],
+    class_field_types: dict[str, str],
+    class_field_java_types: dict[str, str],
+    declared_type_fields: dict[str, dict[str, str]],
+    declared_type_java_fields: dict[str, dict[str, str]],
+    class_methods: set[str],
+    class_static_methods: set[str],
+    enclosing_static_dispatch: dict[str, str],
+    class_method_return_types: dict[str, str],
+    static_field_aliases: dict[str, str],
+    static_method_imports: dict[str, str],
+    static_member_bindings: dict[str, JavaMemberBinding] | None,
+    name_resolver: NameResolver,
+    class_state: ClassTranslationState | None,
+    docstring_lines: list[str] | None,
+    inner_class_names_requiring_outer: set[str] | None,
+    nested_class_names: set[str] | None,
+    static_instance_static_aliases: dict[str, str] | None,
+    module_static_instance_static_aliases: dict[str, dict[str, str]] | None,
+    is_static: bool,
+    name: str,
+    python_name_override: str | None,
+) -> list[str]:
     lines = _value_dispatch_overload_stubs(
         members,
         cfg,
@@ -183,19 +252,77 @@ def _value_dispatch_overload(
         lines.extend(docstring_lines)
         lines.append("")
 
-    ordered = sorted(
+    ordered = _ordered_value_dispatch_branches(branches)
+    ambiguous_null_arities = _ambiguous_null_dispatch_arities(branches.params_by_member)
+    branch_context = _value_dispatch_branch_context(
+        cfg=cfg,
+        diagnostics=diagnostics,
+        containing_class_name=containing_class_name,
+        class_fields=class_fields,
+        class_field_types=class_field_types,
+        class_field_java_types=class_field_java_types,
+        declared_type_fields=declared_type_fields,
+        declared_type_java_fields=declared_type_java_fields,
+        class_methods=class_methods,
+        class_static_methods=class_static_methods,
+        enclosing_static_dispatch=enclosing_static_dispatch,
+        class_method_return_types=class_method_return_types,
+        static_field_aliases=static_field_aliases,
+        static_method_imports=static_method_imports,
+        static_member_bindings=static_member_bindings,
+        name_resolver=name_resolver,
+        class_state=class_state,
+        inner_class_names_requiring_outer=inner_class_names_requiring_outer,
+        nested_class_names=nested_class_names,
+        static_instance_static_aliases=static_instance_static_aliases or {},
+        module_static_instance_static_aliases=module_static_instance_static_aliases or {},
+    )
+    lines.extend(_value_dispatch_null_branches(ordered, ambiguous_null_arities, branch_context))
+    lines.extend(_value_dispatch_guard_branches(ordered, branch_context))
+    return lines
+
+
+def _ordered_value_dispatch_branches(
+    branches: _ValueDispatchBranches,
+) -> list[_OrderedValueDispatchBranch]:
+    return sorted(
         enumerate(
             zip(
                 branches.members,
                 branches.params_by_member,
                 branches.guards_by_member,
                 strict=True,
-            )
+            ),
         ),
         key=lambda item: (*_value_dispatch_branch_order_key(item[1]), item[0]),
     )
-    ambiguous_null_arities = _ambiguous_null_dispatch_arities(branches.params_by_member)
-    branch_context = _OverloadBranchContext(
+
+
+def _value_dispatch_branch_context(
+    *,
+    cfg: TranslationConfig,
+    diagnostics: TranslationDiagnostics,
+    containing_class_name: str,
+    class_fields: set[str],
+    class_field_types: dict[str, str],
+    class_field_java_types: dict[str, str],
+    declared_type_fields: dict[str, dict[str, str]],
+    declared_type_java_fields: dict[str, dict[str, str]],
+    class_methods: set[str],
+    class_static_methods: set[str],
+    enclosing_static_dispatch: dict[str, str],
+    class_method_return_types: dict[str, str],
+    static_field_aliases: dict[str, str],
+    static_method_imports: dict[str, str],
+    static_member_bindings: dict[str, JavaMemberBinding] | None,
+    name_resolver: NameResolver,
+    class_state: ClassTranslationState | None,
+    inner_class_names_requiring_outer: set[str] | None,
+    nested_class_names: set[str] | None,
+    static_instance_static_aliases: dict[str, str],
+    module_static_instance_static_aliases: dict[str, dict[str, str]],
+) -> _OverloadBranchContext:
+    return _OverloadBranchContext(
         cfg=cfg,
         diagnostics=diagnostics,
         containing_class_name=containing_class_name,
@@ -216,9 +343,17 @@ def _value_dispatch_overload(
         inner_class_names_requiring_outer=inner_class_names_requiring_outer or set(),
         nested_class_names=nested_class_names or set(),
         indent="            ",
-        static_instance_static_aliases=static_instance_static_aliases or {},
-        module_static_instance_static_aliases=module_static_instance_static_aliases or {},
+        static_instance_static_aliases=static_instance_static_aliases,
+        module_static_instance_static_aliases=module_static_instance_static_aliases,
     )
+
+
+def _value_dispatch_null_branches(
+    ordered: list[_OrderedValueDispatchBranch],
+    ambiguous_null_arities: set[int],
+    branch_context: _OverloadBranchContext,
+) -> list[str]:
+    lines: list[str] = []
     for _, (member, params, guards) in ordered:
         if len(params) in ambiguous_null_arities:
             continue
@@ -227,25 +362,32 @@ def _value_dispatch_overload(
             continue
         lines.append(f"        if {null_condition}:")
         lines.extend(_value_dispatch_assignments(params, member=member, indent="            "))
-        branch_lines = _translate_overload_branch_body(
-            member,
-            branch_context=branch_context,
-            is_static=is_static,
+        lines.extend(
+            _translate_overload_branch_body(
+                member,
+                branch_context=branch_context,
+                is_static=("static" in _modifiers(member)),
+            ),
         )
-        lines.extend(branch_lines)
+    return lines
 
+
+def _value_dispatch_guard_branches(
+    ordered: list[_OrderedValueDispatchBranch],
+    branch_context: _OverloadBranchContext,
+) -> list[str]:
+    lines: list[str] = []
     for _, (member, params, guards) in ordered:
         condition = _value_dispatch_condition(guards, params)
         lines.append(f"        if {condition}:")
         lines.extend(_value_dispatch_assignments(params, member=member, indent="            "))
-        branch_lines = _translate_overload_branch_body(
-            member,
-            branch_context=branch_context,
-            is_static=is_static,
+        lines.extend(
+            _translate_overload_branch_body(
+                member,
+                branch_context=branch_context,
+                is_static=("static" in _modifiers(member)),
+            ),
         )
-        lines.extend(branch_lines)
-
-    lines.append(f'        raise TypeError("{name} overload dispatch failed")')
     return lines
 
 
