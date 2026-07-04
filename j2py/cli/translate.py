@@ -25,6 +25,7 @@ from j2py.cli.output import (
     result_has_blocking_issues,
     result_payload,
 )
+from j2py.llm.client import MODEL_HELP
 from j2py.validate.checks import ValidationTier
 
 if TYPE_CHECKING:
@@ -72,7 +73,7 @@ def translate(
         None,
         "--model",
         "-m",
-        help="LLM model ID to use. Defaults depend on --llm-provider.",
+        help=MODEL_HELP,
     ),
     validate: bool = typer.Option(
         True, "--validate/--no-validate", help="Run mypy + ruff on output."

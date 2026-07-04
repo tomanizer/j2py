@@ -18,6 +18,7 @@ some changes need narrower or stronger evidence.
 |--------|---------|
 | Parser/analyzer | `pytest tests/parse tests/analyze -q` |
 | Translation rules | `pytest tests/translate -q` |
+| Translation crash resilience | `pytest tests/translate/test_crash_resilience.py -q` |
 | Config behavior | `pytest tests/config tests/translate/skeleton/test_config.py tests/cli/test_main.py -q` |
 | CLI/API behavior | `pytest tests/cli/test_main.py tests/test_pipeline.py -q` |
 | Validation output | `pytest tests/validate -q` |
@@ -41,6 +42,13 @@ some changes need narrower or stronger evidence.
 
 Use semantic gates when a change affects runtime behavior, JDK lowering, framework smoke
 coverage, or a behavior already represented in equivalence fixtures.
+
+The crash-resilience gate sweeps every committed Java fixture and a small deterministic
+mutation sample. For a deeper local fuzz run, increase only the mutation rounds:
+
+```bash
+J2PY_FUZZ_ROUNDS=200 pytest tests/translate/test_crash_resilience.py -q
+```
 
 ## Corpus Gates
 
