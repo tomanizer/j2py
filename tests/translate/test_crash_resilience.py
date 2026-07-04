@@ -35,7 +35,7 @@ class JavaFixture:
 
 def _java_fixtures() -> list[JavaFixture]:
     return [
-        JavaFixture(path=path, source=path.read_text())
+        JavaFixture(path=path, source=path.read_text(encoding="utf-8"))
         for path in sorted(FIXTURE_ROOT.rglob("*.java"))
     ]
 
