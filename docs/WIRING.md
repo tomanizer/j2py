@@ -247,17 +247,17 @@ j2py-wire validate translated_py \
   --format json
 ```
 
-## How to read validation
+## Exit codes and validation
 
-`j2py-wire validate` checks generated wiring against sidecars and translated modules.
-
-Exit codes:
+All `j2py-wire` subcommands use the same CI-friendly exit-code contract:
 
 | Code | Meaning |
 |---|---|
-| `0` | No findings. |
-| `1` | Warnings only. |
-| `2` | Errors. |
+| `0` | Clean run: no warnings or errors. |
+| `1` | Warnings only: output may be usable, but review is required. |
+| `2` | Errors: the command could not complete safely or validation found blocking issues. |
+
+`j2py-wire validate` checks generated wiring against sidecars and translated modules.
 
 Common findings:
 
