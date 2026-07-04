@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import runpy
 import subprocess
 import sys
 import tomllib
@@ -71,3 +72,21 @@ def test_performance_baseline_harness_quick_mode_writes_json(tmp_path: Path) -> 
     assert payload["summary"]["scenario_count"] == len(payload["scenarios"])
     assert {scenario["rounds"] for scenario in payload["scenarios"]} == {1}
     assert markdown_out.read_text(encoding="utf-8").startswith("# Performance baseline")
+
+
+def test_performance_baseline_repo_commit_handles_subprocess_failures(monkeypatch) -> None:
+    module_globals = runpy.run_path(str(ROOT / "scripts" / "perf" / "run_baseline.py"))
+    repo_commit = module_globals["_repo_commit"]
+    baseline_subprocess = module_globals["subprocess"]
+
+    def raise_file_not_found(*_args, **_kwargs) -> None:
+        raise FileNotFoundError
+
+    monkeypatch.setattr(baseline_subprocess, "run", raise_file_not_found)
+    assert repo_commit() == "unknown"
+
+    def raise_subprocess_error(*_args, **_kwargs) -> None:
+        raise subprocess.SubprocessError("git failed")
+
+    monkeypatch.setattr(baseline_subprocess, "run", raise_subprocess_error)
+    assert repo_commit() == "unknown"

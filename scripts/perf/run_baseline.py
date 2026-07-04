@@ -289,13 +289,16 @@ def _environment() -> dict[str, object]:
 
 
 def _repo_commit() -> str:
-    proc = subprocess.run(
-        ["git", "rev-parse", "--short", "HEAD"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except (FileNotFoundError, subprocess.SubprocessError):
+        return "unknown"
     return proc.stdout.strip() or "unknown"
 
 
