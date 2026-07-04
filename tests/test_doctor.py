@@ -629,8 +629,100 @@ def test_doctor_dependency_boundaries_classify_import_handling(
         "jdk-lowering": 1,
         "framework-boundary": 1,
         "platform-boundary": 1,
+        "third-party-dependency": 0,
         "external-import": 1,
     }
+
+
+def test_doctor_dependency_boundaries_use_maven_build_metadata(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    source = project / "src" / "main" / "java" / "com" / "example"
+    source.mkdir(parents=True)
+    (project / "pom.xml").write_text(
+        """
+        <project>
+          <dependencies>
+            <dependency>
+              <groupId>org.apache.commons</groupId>
+              <artifactId>commons-lang3</artifactId>
+              <version>3.14.0</version>
+            </dependency>
+            <dependency>
+              <groupId>com.acme.lib</groupId>
+              <artifactId>lib-api</artifactId>
+              <version>${lib.version}</version>
+              <scope>test</scope>
+            </dependency>
+          </dependencies>
+        </project>
+        """,
+    )
+    (source / "UsesDependencies.java").write_text(
+        """
+        package com.example;
+        import com.acme.lib.api.Client;
+        import com.unknown.Tool;
+        import org.apache.commons.lang3.StringUtils;
+        public class UsesDependencies {}
+        """,
+    )
+
+    payload = assess_project(project, cfg=ConfigLoader().build()).payload
+
+    metadata = payload["dependency_registry"]["build_metadata"]
+    assert metadata["dependencies"] == [
+        {
+            "artifact": "com.acme.lib:lib-api",
+            "group_id": "com.acme.lib",
+            "artifact_id": "lib-api",
+            "version": None,
+            "scope": "test",
+            "declared_in": "pom.xml",
+            "module_path": ".",
+            "package_prefixes": [
+                "com.acme.lib",
+                "com.acme.lib.api",
+                "com.acme.lib.lib.api",
+            ],
+        },
+        {
+            "artifact": "org.apache.commons:commons-lang3",
+            "group_id": "org.apache.commons",
+            "artifact_id": "commons-lang3",
+            "version": "3.14.0",
+            "scope": "compile",
+            "declared_in": "pom.xml",
+            "module_path": ".",
+            "package_prefixes": [
+                "org.apache.commons",
+                "org.apache.commons.commons.lang3",
+                "org.apache.commons.lang3",
+            ],
+        },
+    ]
+    assert metadata["package_prefixes"]["org.apache.commons.lang3"]["artifact"] == (
+        "org.apache.commons:commons-lang3"
+    )
+
+    uses_dependencies = next(
+        item for item in payload["files"] if item["path"].endswith("UsesDependencies.java")
+    )
+    boundaries = {item["reference"]: item for item in uses_dependencies["dependency_boundaries"]}
+    assert boundaries["org.apache.commons.lang3.StringUtils"]["category"] == (
+        "third-party-dependency"
+    )
+    assert boundaries["org.apache.commons.lang3.StringUtils"]["origin"] == "build_declared"
+    assert boundaries["org.apache.commons.lang3.StringUtils"]["scope"] == "compile"
+    assert boundaries["org.apache.commons.lang3.StringUtils"]["version"] == "3.14.0"
+    assert boundaries["com.acme.lib.api.Client"]["category"] == "third-party-dependency"
+    assert boundaries["com.acme.lib.api.Client"]["scope"] == "test"
+    assert boundaries["com.acme.lib.api.Client"]["version"] is None
+    assert boundaries["com.unknown.Tool"]["category"] == "external-import"
+    assert boundaries["com.unknown.Tool"]["origin"] == "unknown_external"
+    assert (
+        payload["dependency_registry"]["reference_summary"]["categories"]["third-party-dependency"]
+        == 2
+    )
 
 
 def test_doctor_assessment_reports_source_only_project_structure(tmp_path: Path) -> None:
