@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import ast
 import importlib
+import sys
+import types
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -165,6 +167,30 @@ def test_reporting_public_compatibility_imports() -> None:
     assert callable(render_dashboard)
     assert callable(assessment_to_sarif)
     assert SARIF_VERSION == "2.1.0"
+
+
+def test_lazy_module_alias_caches_resolved_target(monkeypatch) -> None:
+    import j2py
+
+    public_name = "j2py._test_report_alias"
+    target_name = "j2py.reporting._test_report_alias"
+    target = types.ModuleType(target_name)
+    target.marker = object()
+    imports: list[str] = []
+
+    def fake_import_module(name: str) -> types.ModuleType:
+        imports.append(name)
+        return target
+
+    monkeypatch.setattr(j2py.importlib, "import_module", fake_import_module)
+    monkeypatch.delitem(sys.modules, public_name, raising=False)
+    alias = j2py._LazyModuleAlias(public_name, target_name)
+
+    assert alias._target() is target
+    assert alias._target() is target
+    assert alias.marker is target.marker
+    assert imports == [target_name]
+    assert sys.modules[public_name] is target
 
 
 def test_translate_domain_facades_expose_only_declared_public_names() -> None:

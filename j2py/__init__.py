@@ -14,12 +14,23 @@ class _LazyModuleAlias(types.ModuleType):
 
     def __init__(self, public_name: str, target_name: str) -> None:
         super().__init__(public_name)
+        self.__dict__["_public_name"] = public_name
         self.__dict__["_target_name"] = target_name
+        self.__dict__["_resolved_target"] = None
 
     def _target(self) -> types.ModuleType:
-        target = importlib.import_module(self.__dict__["_target_name"])
+        cached = self.__dict__.get("_resolved_target")
+        if isinstance(cached, types.ModuleType):
+            return cached
+
+        public_name = self.__dict__["_public_name"]
+        target_name = self.__dict__["_target_name"]
+        target = importlib.import_module(target_name)
         self.__dict__.update(target.__dict__)
-        sys.modules[self.__name__] = target
+        self.__dict__["_public_name"] = public_name
+        self.__dict__["_target_name"] = target_name
+        self.__dict__["_resolved_target"] = target
+        sys.modules[public_name] = target
         return target
 
     def __getattr__(self, name: str) -> object:
