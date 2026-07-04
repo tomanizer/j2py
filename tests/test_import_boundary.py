@@ -24,6 +24,7 @@ only. Dynamic imports (``importlib.import_module``, ``__import__``) are not dete
 from __future__ import annotations
 
 import ast
+import importlib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -139,6 +140,28 @@ def test_translate_domain_modules_use_package_namespaces() -> None:
         "translate domain modules belong under "
         "j2py/translate/{classes,expr,overload,stmt,stream}/: " + ", ".join(root_domain_modules)
     )
+
+
+def test_translate_domain_facades_expose_only_declared_public_names() -> None:
+    for module_name in (
+        "j2py.translate.classes",
+        "j2py.translate.expr",
+        "j2py.translate.overload",
+        "j2py.translate.stmt",
+        "j2py.translate.stream",
+    ):
+        module = importlib.import_module(module_name)
+        public_names = set(module.__all__)
+        assert public_names <= set(dir(module))
+        for public_name in public_names:
+            getattr(module, public_name)
+        missing_name = "_not_public"
+        try:
+            getattr(module, missing_name)
+        except AttributeError:
+            pass
+        else:
+            raise AssertionError(f"{module_name} exposed an undeclared facade name")
 
 
 def test_core_does_not_import_wire() -> None:
