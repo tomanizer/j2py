@@ -12,6 +12,17 @@ __version__ = "0.8.1"
 class _LazyModuleAlias(types.ModuleType):
     """Lazy compatibility submodule that forwards to a relocated implementation."""
 
+    _CONTROL_ATTRS = {
+        "_CONTROL_ATTRS",
+        "_public_name",
+        "_target_name",
+        "_resolved_target",
+        "_target",
+        "__class__",
+        "__dict__",
+        "__getattribute__",
+    }
+
     def __init__(self, public_name: str, target_name: str) -> None:
         super().__init__(public_name)
         self.__dict__["_public_name"] = public_name
@@ -26,6 +37,11 @@ class _LazyModuleAlias(types.ModuleType):
         public_name = self.__dict__["_public_name"]
         target_name = self.__dict__["_target_name"]
         target = importlib.import_module(target_name)
+        parent_name, _, attr_name = public_name.rpartition(".")
+        if parent_name:
+            parent = sys.modules.get(parent_name)
+            if parent is not None:
+                setattr(parent, attr_name, target)
         self.__dict__.update(target.__dict__)
         self.__dict__["_public_name"] = public_name
         self.__dict__["_target_name"] = target_name
@@ -33,7 +49,9 @@ class _LazyModuleAlias(types.ModuleType):
         sys.modules[public_name] = target
         return target
 
-    def __getattr__(self, name: str) -> object:
+    def __getattribute__(self, name: str) -> object:
+        if name in type(self)._CONTROL_ATTRS:
+            return super().__getattribute__(name)
         return getattr(self._target(), name)
 
     def __dir__(self) -> list[str]:

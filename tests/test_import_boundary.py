@@ -184,11 +184,15 @@ def test_lazy_module_alias_caches_resolved_target(monkeypatch) -> None:
 
     monkeypatch.setattr(j2py.importlib, "import_module", fake_import_module)
     monkeypatch.delitem(sys.modules, public_name, raising=False)
+    monkeypatch.delattr(j2py, "_test_report_alias", raising=False)
     alias = j2py._LazyModuleAlias(public_name, target_name)
+    j2py._test_report_alias = alias
 
     assert alias._target() is target
     assert alias._target() is target
     assert alias.marker is target.marker
+    assert alias.__doc__ is target.__doc__
+    assert j2py._test_report_alias is target
     assert imports == [target_name]
     assert sys.modules[public_name] is target
 
