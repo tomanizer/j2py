@@ -673,10 +673,12 @@ def _translate_dependency_scheduled_paths(
             skipped=True,
         )
 
-    def translate_one(path: Path) -> TranslationResult:
+    def translate_one(
+        path: Path,
+        direct_sibling_signatures: dict[str, str],
+    ) -> TranslationResult:
         symbols = symbols_by_path[path]
         output_path = output_root / _output_relative_path(path, symbols.package, source_root)
-        direct_sibling_signatures = _direct_import_signatures(symbols, sibling_signatures)
         result = _translate_parsed_file(
             path,
             parsed=parsed_by_path[path],
@@ -714,7 +716,9 @@ def _translate_dependency_scheduled_paths(
         if path in skip_paths:
             complete(path, skipped_result(path))
             return
-        futures[pool.submit(translate_one, path)] = path
+        symbols = symbols_by_path[path]
+        direct_sibling_signatures = _direct_import_signatures(symbols, sibling_signatures)
+        futures[pool.submit(translate_one, path, direct_sibling_signatures)] = path
 
     while pending or futures or ready:
         while ready:

@@ -1248,6 +1248,46 @@ def test_translate_directory_scheduler_starts_independent_subtree_before_slow_le
     ]
 
 
+def test_translate_directory_resolves_sibling_signatures_on_scheduler_thread(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    source = tmp_path / "src"
+    output = tmp_path / "out"
+    source.mkdir()
+    (source / "A.java").write_text("package com.example; public class A {}")
+    (source / "B.java").write_text("package com.example; public class B {}")
+
+    scheduler_thread = threading.get_ident()
+    resolver_threads: list[int] = []
+    real_direct_import_signatures = pipeline._direct_import_signatures
+
+    def recording_direct_import_signatures(
+        symbols: FileSymbols,
+        sibling_signatures: dict[str, dict[str, str]],
+    ) -> dict[str, str]:
+        resolver_threads.append(threading.get_ident())
+        return real_direct_import_signatures(symbols, sibling_signatures)
+
+    monkeypatch.setattr(
+        pipeline,
+        "_direct_import_signatures",
+        recording_direct_import_signatures,
+    )
+
+    translate_directory(
+        source,
+        output,
+        cfg=CFG,
+        use_llm=False,
+        validate=False,
+        workers=2,
+    )
+
+    assert resolver_threads
+    assert set(resolver_threads) == {scheduler_thread}
+
+
 def test_direct_import_signatures_are_package_aware() -> None:
     symbols = FileSymbols(
         path=Path("src/com/app/UseHelpers.java"),
