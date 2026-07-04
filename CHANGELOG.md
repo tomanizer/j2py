@@ -17,6 +17,8 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   extending the rule-layer evidence set beyond the 0.8.1 release tag (#724).
 - Changelog discipline is now enforced in CI for `feat:` and `fix:` PRs that touch
   `j2py/**`, with a documented `skip-changelog` label for internal-only changes (#805).
+- Output validation now supports explicit `syntax`, `lint`, and `full` tiers plus opt-in
+  `dmypy` usage through `validation_use_mypy_daemon` or `J2PY_VALIDATE_DAEMON=1` (#802).
 
 ### Changed
 - Doctor internals now live under the `j2py.doctor` package with the public facade kept
