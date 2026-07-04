@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
 from j2py.config.loader import TranslationConfig
 from j2py.parse.java_ast import JavaNode
@@ -47,6 +48,21 @@ _PARAMETER_TYPE_NODE_TYPES = {
     "scoped_type_identifier",
     "type_identifier",
 }
+
+
+@dataclass(frozen=True)
+class _MethodContextSnapshot:
+    in_instance_method: bool
+    in_method: bool
+    in_method_body: bool
+    body_local_imports: set[str]
+    param_names: set[str]
+    local_names: set[str]
+    spread_param_names: set[str]
+    variable_types: dict[str, str]
+    variable_java_types: dict[str, str]
+    expression_aliases: dict[str, str]
+    map_like_receiver_names: set[str]
 
 
 def class_method_return_types(
@@ -130,17 +146,8 @@ def translate_method(
     python_name_override: str | None = None,
     type_var_map: dict[str, str] | None = None,
 ) -> list[str]:
-    name_node = node.child_by_field("name")
-    raw_name = name_node.text if name_node is not None else "unknown"
-    py_name = (
-        python_name_override
-        if python_name_override is not None
-        else (
-            "__init__"
-            if node.type == "constructor_declaration"
-            else translate_method_name(raw_name, snake_case=ctx.cfg.snake_case_methods)
-        )
-    )
+    raw_name = _raw_method_name(node)
+    py_name = _python_method_name(node, ctx, raw_name, python_name_override)
     target_kind = "constructor" if node.type == "constructor_declaration" else "method"
     method_transform = resolve_method(
         node,
@@ -159,27 +166,103 @@ def translate_method(
             target_name=py_name,
         )
     supported = node.type in {"constructor_declaration", "method_declaration"}
+    reason = unsupported_reason or supported_reason or "translated method declaration"
     ctx.diagnostics.record(
         node,
         supported=supported and unsupported_reason is None,
-        reason=unsupported_reason or supported_reason or "translated method declaration",
+        reason=reason,
     )
 
     is_constructor = node.type == "constructor_declaration"
     modifiers = _modifiers(node)
     is_static = "static" in modifiers
     is_abstract = "abstract" in modifiers
-    previous_in_instance_method = ctx.in_instance_method
-    previous_in_method = ctx.in_method
-    previous_in_method_body = ctx.in_method_body
-    previous_body_local_imports = set(ctx.body_local_imports)
-    previous_param_names = set(ctx.param_names)
-    previous_local_names = set(ctx.local_names)
-    previous_spread_param_names = set(ctx.spread_param_names)
-    previous_variable_types = dict(ctx.variable_types)
-    previous_variable_java_types = dict(ctx.variable_java_types)
-    previous_expression_aliases = dict(ctx.expression_aliases)
-    previous_map_like_receiver_names = set(ctx.map_like_receiver_names)
+    snapshot = _snapshot_method_context(ctx)
+    _enter_method_context(ctx, is_static=is_static)
+    try:
+        method_return_type = _method_return_annotation(
+            node,
+            ctx,
+            is_constructor=is_constructor,
+            type_var_map=type_var_map,
+        )
+        method_params = _bound_method_parameters(node, ctx, type_var_map=type_var_map)
+        params = _method_signature_params(ctx, method_params, extra_params, is_static=is_static)
+
+        if unsupported_reason is not None:
+            return [f"    # TODO(j2py): {unsupported_reason}", "    pass"]
+
+        lines = _method_definition_lines(
+            node,
+            ctx,
+            method_transform_handled=method_transform.handled,
+            method_transform_prefix_lines=method_transform.prefix_lines,
+            is_static=is_static,
+            is_abstract=is_abstract,
+            pre_def_lines=pre_def_lines,
+            decorator_lines=decorator_lines,
+            py_name=py_name,
+            params=params,
+            method_return_type=method_return_type,
+            def_line_suffix=def_line_suffix,
+        )
+
+        if is_abstract:
+            if docstring_lines:
+                lines.extend(docstring_lines)
+            lines.append("        ...")
+            return lines
+
+        body_lines, local_import_lines = _translate_method_body(node, ctx)
+        _append_method_body(
+            lines,
+            ctx,
+            method_params=method_params,
+            body_lines=body_lines,
+            local_import_lines=local_import_lines,
+            pre_body_lines=pre_body_lines,
+            docstring_lines=docstring_lines,
+        )
+        return lines
+    finally:
+        _restore_method_context(ctx, snapshot)
+
+
+def _raw_method_name(node: JavaNode) -> str:
+    name_node = node.child_by_field("name")
+    return name_node.text if name_node is not None else "unknown"
+
+
+def _python_method_name(
+    node: JavaNode,
+    ctx: TranslationContext,
+    raw_name: str,
+    override: str | None,
+) -> str:
+    if override is not None:
+        return override
+    if node.type == "constructor_declaration":
+        return "__init__"
+    return translate_method_name(raw_name, snake_case=ctx.cfg.snake_case_methods)
+
+
+def _snapshot_method_context(ctx: TranslationContext) -> _MethodContextSnapshot:
+    return _MethodContextSnapshot(
+        in_instance_method=ctx.in_instance_method,
+        in_method=ctx.in_method,
+        in_method_body=ctx.in_method_body,
+        body_local_imports=set(ctx.body_local_imports),
+        param_names=set(ctx.param_names),
+        local_names=set(ctx.local_names),
+        spread_param_names=set(ctx.spread_param_names),
+        variable_types=dict(ctx.variable_types),
+        variable_java_types=dict(ctx.variable_java_types),
+        expression_aliases=dict(ctx.expression_aliases),
+        map_like_receiver_names=set(ctx.map_like_receiver_names),
+    )
+
+
+def _enter_method_context(ctx: TranslationContext, *, is_static: bool) -> None:
     ctx.in_instance_method = not is_static
     ctx.in_method = True
     ctx.param_names = set()
@@ -189,111 +272,157 @@ def translate_method(
     ctx.variable_java_types = {}
     ctx.expression_aliases = {}
     ctx.map_like_receiver_names = set()
-    try:
-        method_return_type = (
-            "None" if is_constructor else translate_type_annotation(_return_type_text(node), ctx)
+
+
+def _restore_method_context(
+    ctx: TranslationContext,
+    snapshot: _MethodContextSnapshot,
+) -> None:
+    ctx.in_instance_method = snapshot.in_instance_method
+    ctx.in_method = snapshot.in_method
+    ctx.in_method_body = snapshot.in_method_body
+    ctx.body_local_imports = snapshot.body_local_imports
+    ctx.param_names = snapshot.param_names
+    ctx.local_names = snapshot.local_names
+    ctx.spread_param_names = snapshot.spread_param_names
+    ctx.variable_types = snapshot.variable_types
+    ctx.variable_java_types = snapshot.variable_java_types
+    ctx.expression_aliases = snapshot.expression_aliases
+    ctx.map_like_receiver_names = snapshot.map_like_receiver_names
+
+
+def _method_return_annotation(
+    node: JavaNode,
+    ctx: TranslationContext,
+    *,
+    is_constructor: bool,
+    type_var_map: dict[str, str] | None,
+) -> str:
+    method_return_type = (
+        "None" if is_constructor else translate_type_annotation(_return_type_text(node), ctx)
+    )
+    if type_var_map:
+        method_return_type = _map_type_vars(method_return_type, type_var_map)
+    if ctx.cfg.emit_type_hints:
+        ctx.diagnostics.imports.need_type_annotation(method_return_type)
+    return method_return_type
+
+
+def _bound_method_parameters(
+    node: JavaNode,
+    ctx: TranslationContext,
+    *,
+    type_var_map: dict[str, str] | None,
+) -> list[ParameterInfo]:
+    params = [
+        ParameterInfo(
+            raw_name=param.raw_name,
+            py_name=param.py_name,
+            py_type=bind_annotation_type_names(param.py_type, ctx),
+            java_type=param.java_type,
+            is_spread=param.is_spread,
+            py_annotations=param.py_annotations,
         )
-        if type_var_map:
-            method_return_type = _map_type_vars(method_return_type, type_var_map)
-        if ctx.cfg.emit_type_hints:
-            ctx.diagnostics.imports.need_type_annotation(method_return_type)
-        method_params = parameter_infos(node, ctx.cfg, ctx.diagnostics)
-        method_params = [
-            ParameterInfo(
-                raw_name=param.raw_name,
-                py_name=param.py_name,
-                py_type=bind_annotation_type_names(param.py_type, ctx),
-                java_type=param.java_type,
-                is_spread=param.is_spread,
-                py_annotations=param.py_annotations,
-            )
-            for param in method_params
-        ]
-        if type_var_map:
-            method_params = [
-                ParameterInfo(
-                    raw_name=param.raw_name,
-                    py_name=param.py_name,
-                    py_type=_map_type_vars(param.py_type, type_var_map),
-                    java_type=param.java_type,
-                    is_spread=param.is_spread,
-                    py_annotations=param.py_annotations,
-                )
-                for param in method_params
-            ]
-        params = _render_params(ctx, method_params)
-        injected_params = _render_extra_params(ctx, extra_params or [])
-        params = injected_params + params
-        if not is_static:
-            params.insert(0, "self")
+        for param in parameter_infos(node, ctx.cfg, ctx.diagnostics)
+    ]
+    if not type_var_map:
+        return params
+    return [
+        ParameterInfo(
+            raw_name=param.raw_name,
+            py_name=param.py_name,
+            py_type=_map_type_vars(param.py_type, type_var_map),
+            java_type=param.java_type,
+            is_spread=param.is_spread,
+            py_annotations=param.py_annotations,
+        )
+        for param in params
+    ]
 
-        if unsupported_reason is not None:
-            return [f"    # TODO(j2py): {unsupported_reason}", "    pass"]
 
-        lines: list[str] = []
-        lines.extend(pre_def_lines or [])
-        if not method_transform.handled:
-            lines.extend(annotation_comment_lines(node, ctx.cfg, indent="    "))
-        lines.extend(method_transform.prefix_lines)
-        if is_static:
-            lines.append("    @staticmethod")
-        lines.extend(decorator_lines or [])
-        if is_abstract:
-            ctx.diagnostics.imports.need_abc()
-            lines.append("    @abstractmethod")
-        returns = f" -> {method_return_type}" if ctx.cfg.emit_type_hints else ""
-        lines.append(f"    def {py_name}({', '.join(params)}){returns}:{def_line_suffix}")
+def _method_signature_params(
+    ctx: TranslationContext,
+    method_params: list[ParameterInfo],
+    extra_params: list[ParameterInfo] | None,
+    *,
+    is_static: bool,
+) -> list[str]:
+    params = _render_extra_params(ctx, extra_params or []) + _render_params(ctx, method_params)
+    if not is_static:
+        params.insert(0, "self")
+    return params
 
-        if is_abstract:
-            if docstring_lines:
-                lines.extend(docstring_lines)
-            lines.append("        ...")
-            return lines
 
-        body = node.child_by_field("body")
-        if body is None:
-            body = first_child_by_type(node, "block", "constructor_body")
+def _method_definition_lines(
+    node: JavaNode,
+    ctx: TranslationContext,
+    *,
+    method_transform_handled: bool,
+    method_transform_prefix_lines: Iterable[str],
+    is_static: bool,
+    is_abstract: bool,
+    pre_def_lines: list[str] | None,
+    decorator_lines: list[str] | None,
+    py_name: str,
+    params: list[str],
+    method_return_type: str,
+    def_line_suffix: str,
+) -> list[str]:
+    lines = list(pre_def_lines or [])
+    if not method_transform_handled:
+        lines.extend(annotation_comment_lines(node, ctx.cfg, indent="    "))
+    lines.extend(method_transform_prefix_lines)
+    if is_static:
+        lines.append("    @staticmethod")
+    lines.extend(decorator_lines or [])
+    if is_abstract:
+        ctx.diagnostics.imports.need_abc()
+        lines.append("    @abstractmethod")
+    returns = f" -> {method_return_type}" if ctx.cfg.emit_type_hints else ""
+    lines.append(f"    def {py_name}({', '.join(params)}){returns}:{def_line_suffix}")
+    return lines
 
-        ctx.allow_local_helpers = True
-        ctx.body_local_imports.clear()
-        ctx.in_method_body = True
-        body_lines = translate_body(body, ctx, indent="        ") if body else ["        pass"]
-        ctx.in_method_body = False
-        local_import_lines = sorted(ctx.body_local_imports)
-        ctx.body_local_imports.clear()
 
-        if docstring_lines:
-            lines.extend(docstring_lines)
-            if local_import_lines or pre_body_lines or body_lines != ["        pass"]:
-                lines.append("")
+def _translate_method_body(
+    node: JavaNode,
+    ctx: TranslationContext,
+) -> tuple[list[str], list[str]]:
+    body = method_body(node)
+    ctx.allow_local_helpers = True
+    ctx.body_local_imports.clear()
+    ctx.in_method_body = True
+    body_lines = translate_body(body, ctx, indent="        ") if body else ["        pass"]
+    ctx.in_method_body = False
+    local_import_lines = sorted(ctx.body_local_imports)
+    ctx.body_local_imports.clear()
+    return body_lines, local_import_lines
 
-        if local_import_lines:
-            for imp in local_import_lines:
-                lines.append(f"        {imp}")
+
+def _append_method_body(
+    lines: list[str],
+    ctx: TranslationContext,
+    *,
+    method_params: list[ParameterInfo],
+    body_lines: list[str],
+    local_import_lines: list[str],
+    pre_body_lines: list[str] | None,
+    docstring_lines: list[str] | None,
+) -> None:
+    if docstring_lines:
+        lines.extend(docstring_lines)
+        if local_import_lines or pre_body_lines or body_lines != ["        pass"]:
             lines.append("")
-
-        lines.extend(pre_body_lines or [])
-        lines.extend(_varargs_normalization_lines(ctx, method_params, indent="        "))
-
-        if ctx.pending_local_helpers:
-            for helper in ctx.pending_local_helpers:
-                lines.append("")
-                lines.extend(helper)
-
-        lines.extend(body_lines)
-        return lines
-    finally:
-        ctx.in_instance_method = previous_in_instance_method
-        ctx.in_method = previous_in_method
-        ctx.in_method_body = previous_in_method_body
-        ctx.body_local_imports = previous_body_local_imports
-        ctx.param_names = previous_param_names
-        ctx.local_names = previous_local_names
-        ctx.spread_param_names = previous_spread_param_names
-        ctx.variable_types = previous_variable_types
-        ctx.variable_java_types = previous_variable_java_types
-        ctx.expression_aliases = previous_expression_aliases
-        ctx.map_like_receiver_names = previous_map_like_receiver_names
+    if local_import_lines:
+        for imp in local_import_lines:
+            lines.append(f"        {imp}")
+        lines.append("")
+    lines.extend(pre_body_lines or [])
+    lines.extend(_varargs_normalization_lines(ctx, method_params, indent="        "))
+    if ctx.pending_local_helpers:
+        for helper in ctx.pending_local_helpers:
+            lines.append("")
+            lines.extend(helper)
+    lines.extend(body_lines)
 
 
 def signature(

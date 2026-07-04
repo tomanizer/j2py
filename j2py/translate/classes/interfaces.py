@@ -66,6 +66,40 @@ class TypeParameter:
     bound: str | None
 
 
+@dataclass(frozen=True)
+class _InterfaceShape:
+    class_name: str
+    java_name: str
+    body: JavaNode | None
+    methods: list[JavaNode]
+    interface_type_params: list[str]
+    type_var_map: dict[str, str]
+    class_method_names: set[str]
+    class_static_method_names: set[str]
+    method_return_types: dict[str, str]
+    nested_lines: list[str]
+    sealed_alias_lines: list[str]
+
+
+@dataclass(frozen=True)
+class _InterfaceEmissionContext:
+    cfg: TranslationConfig
+    diagnostics: TranslationDiagnostics
+    env: ClassTranslationEnvironment
+
+
+@dataclass(frozen=True)
+class _InterfaceFactoryAdapterPlan:
+    method_return_type: str
+    lambda_node: JavaNode
+    abstract_method: JavaNode
+    type_var_map: dict[str, str]
+    raw_method_name: str
+    py_method_name: str
+    adapter_class_name: str
+    params: list[ParameterInfo]
+
+
 def interface_type_var_plan(
     root: JavaNode,
     cfg: TranslationConfig,
@@ -145,15 +179,8 @@ def translate_interface(
     *,
     env: ClassTranslationEnvironment | None = None,
 ) -> list[str]:
-    from j2py.translate.classes.nested import nested_type_lines
-
     env = env or ClassTranslationEnvironment()
-    static_field_aliases = env.static_field_aliases
-    static_method_imports = env.static_method_imports
-    name_resolver = env.name_resolver
     diagnostics.record(node, supported=True, reason="translated interface declaration")
-    name_node = node.child_by_field("name")
-    class_name = translate_class_name(name_node.text if name_node is not None else "Unknown")
     spring_repository_lines = translate_spring_data_repository_interface(
         node,
         cfg,
@@ -164,6 +191,31 @@ def translate_interface(
         return spring_repository_lines
 
     diagnostics.imports.need_typing("Protocol")
+    shape = _interface_shape(node, cfg, diagnostics, env)
+    lines, wrote_member = _interface_header_lines(node, shape, cfg, diagnostics, env)
+    wrote_member = _append_interface_type_sections(lines, shape, env, wrote_member)
+    wrote_member = _append_interface_methods(
+        lines,
+        shape,
+        _InterfaceEmissionContext(cfg=cfg, diagnostics=diagnostics, env=env),
+        wrote_member,
+    )
+    if not wrote_member:
+        lines.append("    pass")
+    return lines
+
+
+def _interface_shape(
+    node: JavaNode,
+    cfg: TranslationConfig,
+    diagnostics: TranslationDiagnostics,
+    env: ClassTranslationEnvironment,
+) -> _InterfaceShape:
+    from j2py.translate.classes.nested import nested_type_lines
+
+    name_node = node.child_by_field("name")
+    java_name = name_node.text if name_node is not None else "Unknown"
+    class_name = translate_class_name(java_name)
     body = node.child_by_field("body")
     methods = (
         []
@@ -192,14 +244,34 @@ def translate_interface(
         ),
     )
     sealed_alias_lines = sealed_type_alias_lines(node, body, class_name, indent="    ")
+    return _InterfaceShape(
+        class_name=class_name,
+        java_name=java_name,
+        body=body,
+        methods=methods,
+        interface_type_params=interface_type_params,
+        type_var_map=type_var_map,
+        class_method_names=class_method_names,
+        class_static_method_names=class_static_method_names,
+        method_return_types=method_return_types,
+        nested_lines=nested_lines,
+        sealed_alias_lines=sealed_alias_lines,
+    )
 
-    java_name = name_node.text if name_node is not None else "Unknown"
+
+def _interface_header_lines(
+    node: JavaNode,
+    shape: _InterfaceShape,
+    cfg: TranslationConfig,
+    diagnostics: TranslationDiagnostics,
+    env: ClassTranslationEnvironment,
+) -> tuple[list[str], bool]:
     class_transform = resolve_class(
         node,
         cfg,
         diagnostics,
-        java_name=java_name,
-        py_name=class_name,
+        java_name=shape.java_name,
+        py_name=shape.class_name,
     )
     if not class_transform.handled:
         record_annotation_diagnostics(
@@ -207,142 +279,185 @@ def translate_interface(
             cfg,
             diagnostics,
             target_kind="class",
-            target_name=class_name,
+            target_name=shape.class_name,
         )
     lines: list[str] = []
     if not class_transform.handled:
         lines.extend(annotation_comment_lines(node, cfg))
     lines.extend(class_transform.prefix_lines)
     protocol_type_params = [
-        _map_type_vars(type_param, type_var_map) for type_param in interface_type_params
+        _map_type_vars(type_param, shape.type_var_map) for type_param in shape.interface_type_params
     ]
     protocol_base = (
         f"Protocol[{', '.join(protocol_type_params)}]" if protocol_type_params else "Protocol"
     )
     bases = [*class_transform.base_classes, protocol_base]
-    lines.append(f"class {class_name}({', '.join(bases)}):")
+    lines.append(f"class {shape.class_name}({', '.join(bases)}):")
     if env.docstring_lines:
         lines.extend(env.docstring_lines)
     metadata_lines = type_metadata_comment_lines(node, indent="    ")
     lines.extend(metadata_lines)
-    wrote_member = bool(env.docstring_lines or metadata_lines)
-    if nested_lines:
+    return lines, bool(env.docstring_lines or metadata_lines)
+
+
+def _append_interface_type_sections(
+    lines: list[str],
+    shape: _InterfaceShape,
+    env: ClassTranslationEnvironment,
+    wrote_member: bool,
+) -> bool:
+    if shape.nested_lines:
         if wrote_member:
             lines.append("")
-        lines.extend(nested_lines)
+        lines.extend(shape.nested_lines)
         wrote_member = True
-    if sealed_alias_lines:
+    if shape.sealed_alias_lines:
         if wrote_member:
             lines.append("")
-        lines.extend(sealed_alias_lines)
+        lines.extend(shape.sealed_alias_lines)
         wrote_member = True
-    for method in methods:
+    return wrote_member
+
+
+def _append_interface_methods(
+    lines: list[str],
+    shape: _InterfaceShape,
+    ctx: _InterfaceEmissionContext,
+    wrote_member: bool,
+) -> bool:
+    for method in shape.methods:
         if wrote_member:
             lines.append("")
-        method_type_var_map = _method_type_var_map(method, type_var_map)
-        method_body_node = method_body(method)
-        if method_body_node is not None:
-            reason = (
-                "translated interface static method"
-                if "static" in _modifiers(method)
-                else "translated interface default method"
-            )
-            adapter_lines = None
-            if "static" in _modifiers(method):
-                adapter_lines = _static_interface_factory_adapter_lines(
-                    method,
-                    methods=methods,
-                    cfg=cfg,
-                    diagnostics=diagnostics,
-                    class_name=class_name,
-                    interface_type_params=interface_type_params,
-                    class_method_names=class_method_names,
-                    class_static_method_names=class_static_method_names,
-                    method_return_types=method_return_types,
-                    static_field_aliases=static_field_aliases,
-                    static_method_imports=static_method_imports,
-                    name_resolver=name_resolver,
-                )
-            if adapter_lines is not None:
-                diagnostics.record(
-                    method,
-                    supported=True,
-                    reason="translated interface static factory adapter",
-                )
-                lines.extend(adapter_lines)
-                wrote_member = True
-                continue
-            diagnostics.record(method, supported=True, reason=reason)
-            ctx = TranslationContext(
-                cfg=cfg,
-                diagnostics=diagnostics,
-                class_fields=set(),
-                class_field_types={},
-                class_field_java_types={},
-                class_methods=class_method_names,
-                class_static_methods=class_static_method_names,
-                class_method_return_types=method_return_types,
-                static_field_aliases=static_field_aliases,
-                static_method_imports=static_method_imports,
-                name_resolver=name_resolver,
-                containing_class_name=class_name,
-                allow_local_helpers=True,
-            )
-            lines.extend(
-                translate_method(
-                    method,
-                    ctx,
-                    supported_reason=reason,
-                    type_var_map=method_type_var_map,
-                ),
-            )
+        method_type_var_map = _method_type_var_map(method, shape.type_var_map)
+        if method_body(method) is not None:
+            _append_concrete_interface_method(lines, method, shape, ctx, method_type_var_map)
             wrote_member = True
             continue
-
-        diagnostics.record(method, supported=True, reason="translated abstract interface method")
-        py_name = member_python_name(method)
-        raw_name_node = method.child_by_field("name")
-        raw_name = raw_name_node.text if raw_name_node is not None else py_name
-        method_transform = resolve_method(
-            method,
-            cfg,
-            diagnostics,
-            java_name=raw_name,
-            py_name=py_name,
-            indent="    ",
-        )
-        if not method_transform.handled:
-            record_annotation_diagnostics(
-                method,
-                cfg,
-                diagnostics,
-                target_kind="method",
-                target_name=py_name,
-            )
-            lines.extend(annotation_comment_lines(method, cfg, indent="    "))
-        lines.extend(method_transform.prefix_lines)
-        params = [
-            _map_parameter_type(param, method_type_var_map)
-            for param in parameter_infos(method, cfg)
-        ]
-        method_return_type = _map_type_vars(return_type(method, cfg), method_type_var_map)
-        if cfg.emit_type_hints:
-            diagnostics.imports.need_type_annotation(method_return_type)
-            for param in params:
-                diagnostics.imports.need_type_annotation(param.py_type)
-        method_signature = signature(
-            member_python_name(method),
-            params,
-            return_type=method_return_type,
-            include_self="static" not in _modifiers(method),
-            emit_type_hints=cfg.emit_type_hints,
-        )
-        lines.append(f"    {method_signature}: ...")
+        _append_abstract_interface_method(lines, method, ctx, method_type_var_map)
         wrote_member = True
+    return wrote_member
 
-    if not wrote_member:
-        lines.append("    pass")
-    return lines
+
+def _append_concrete_interface_method(
+    lines: list[str],
+    method: JavaNode,
+    shape: _InterfaceShape,
+    ctx: _InterfaceEmissionContext,
+    method_type_var_map: dict[str, str],
+) -> None:
+    reason = (
+        "translated interface static method"
+        if "static" in _modifiers(method)
+        else "translated interface default method"
+    )
+    if "static" in _modifiers(method):
+        adapter_lines = _static_interface_factory_adapter_lines(
+            method,
+            methods=shape.methods,
+            cfg=ctx.cfg,
+            diagnostics=ctx.diagnostics,
+            class_name=shape.class_name,
+            interface_type_params=shape.interface_type_params,
+            class_method_names=shape.class_method_names,
+            class_static_method_names=shape.class_static_method_names,
+            method_return_types=shape.method_return_types,
+            static_field_aliases=ctx.env.static_field_aliases,
+            static_method_imports=ctx.env.static_method_imports,
+            name_resolver=ctx.env.name_resolver,
+        )
+        if adapter_lines is not None:
+            ctx.diagnostics.record(
+                method,
+                supported=True,
+                reason="translated interface static factory adapter",
+            )
+            lines.extend(adapter_lines)
+            return
+
+    ctx.diagnostics.record(method, supported=True, reason=reason)
+    lines.extend(
+        translate_method(
+            method,
+            _interface_method_context(shape, ctx),
+            supported_reason=reason,
+            type_var_map=method_type_var_map,
+        ),
+    )
+
+
+def _append_abstract_interface_method(
+    lines: list[str],
+    method: JavaNode,
+    ctx: _InterfaceEmissionContext,
+    method_type_var_map: dict[str, str],
+) -> None:
+    ctx.diagnostics.record(method, supported=True, reason="translated abstract interface method")
+    py_name = member_python_name(method)
+    raw_name_node = method.child_by_field("name")
+    raw_name = raw_name_node.text if raw_name_node is not None else py_name
+    method_transform = resolve_method(
+        method,
+        ctx.cfg,
+        ctx.diagnostics,
+        java_name=raw_name,
+        py_name=py_name,
+        indent="    ",
+    )
+    if not method_transform.handled:
+        record_annotation_diagnostics(
+            method,
+            ctx.cfg,
+            ctx.diagnostics,
+            target_kind="method",
+            target_name=py_name,
+        )
+        lines.extend(annotation_comment_lines(method, ctx.cfg, indent="    "))
+    lines.extend(method_transform.prefix_lines)
+    lines.append(f"    {_abstract_interface_signature(method, ctx, method_type_var_map)}: ...")
+
+
+def _abstract_interface_signature(
+    method: JavaNode,
+    ctx: _InterfaceEmissionContext,
+    method_type_var_map: dict[str, str],
+) -> str:
+    params = [
+        _map_parameter_type(param, method_type_var_map)
+        for param in parameter_infos(method, ctx.cfg)
+    ]
+    method_return_type = _map_type_vars(return_type(method, ctx.cfg), method_type_var_map)
+    if ctx.cfg.emit_type_hints:
+        ctx.diagnostics.imports.need_type_annotation(method_return_type)
+        for param in params:
+            ctx.diagnostics.imports.need_type_annotation(param.py_type)
+    return signature(
+        member_python_name(method),
+        params,
+        return_type=method_return_type,
+        include_self="static" not in _modifiers(method),
+        emit_type_hints=ctx.cfg.emit_type_hints,
+    )
+
+
+def _interface_method_context(
+    shape: _InterfaceShape,
+    ctx: _InterfaceEmissionContext,
+) -> TranslationContext:
+    return TranslationContext(
+        cfg=ctx.cfg,
+        diagnostics=ctx.diagnostics,
+        class_fields=set(),
+        class_field_types={},
+        class_field_java_types={},
+        class_methods=shape.class_method_names,
+        class_static_methods=shape.class_static_method_names,
+        class_method_return_types=shape.method_return_types,
+        static_field_aliases=ctx.env.static_field_aliases,
+        static_method_imports=ctx.env.static_method_imports,
+        name_resolver=ctx.env.name_resolver,
+        containing_class_name=shape.class_name,
+        allow_local_helpers=True,
+    )
 
 
 def _static_interface_factory_adapter_lines(
@@ -360,6 +475,48 @@ def _static_interface_factory_adapter_lines(
     static_method_imports: dict[str, str],
     name_resolver: NameResolver,
 ) -> list[str] | None:
+    plan = _interface_factory_adapter_plan(
+        method,
+        methods=methods,
+        cfg=cfg,
+        class_name=class_name,
+        interface_type_params=interface_type_params,
+    )
+    if plan is None:
+        return None
+
+    _record_factory_adapter_types(plan, cfg, diagnostics)
+    lines = _interface_factory_adapter_header(method, plan, cfg, diagnostics)
+    lines.append(f"        class {plan.adapter_class_name}:")
+    adapter_methods = _interface_factory_adapter_methods(
+        plan,
+        methods=methods,
+        cfg=cfg,
+        diagnostics=diagnostics,
+        class_name=class_name,
+        class_method_names=class_method_names,
+        class_static_method_names=class_static_method_names,
+        method_return_types=method_return_types,
+        static_field_aliases=static_field_aliases,
+        static_method_imports=static_method_imports,
+        name_resolver=name_resolver,
+    )
+    for index, method_lines in enumerate(adapter_methods):
+        if index:
+            lines.append("")
+        lines.extend(method_lines)
+    _append_factory_adapter_return(lines, plan)
+    return lines
+
+
+def _interface_factory_adapter_plan(
+    method: JavaNode,
+    *,
+    methods: list[JavaNode],
+    cfg: TranslationConfig,
+    class_name: str,
+    interface_type_params: list[str],
+) -> _InterfaceFactoryAdapterPlan | None:
     method_return_type = return_type(method, cfg)
     if _type_base(method_return_type) != class_name:
         return None
@@ -383,21 +540,43 @@ def _static_interface_factory_adapter_lines(
     raw_method_name = raw_method_name_node.text if raw_method_name_node is not None else "Factory"
     py_method_name = member_python_name(method)
     adapter_class_name = f"_{_adapter_name_part(raw_method_name)}{class_name}Adapter"
+    return _InterfaceFactoryAdapterPlan(
+        method_return_type=method_return_type,
+        lambda_node=lambda_node,
+        abstract_method=abstract_methods[0],
+        type_var_map=type_var_map,
+        raw_method_name=raw_method_name,
+        py_method_name=py_method_name,
+        adapter_class_name=adapter_class_name,
+        params=parameter_infos(method, cfg),
+    )
 
-    params = parameter_infos(method, cfg)
+
+def _record_factory_adapter_types(
+    plan: _InterfaceFactoryAdapterPlan,
+    cfg: TranslationConfig,
+    diagnostics: TranslationDiagnostics,
+) -> None:
     if cfg.emit_type_hints:
-        diagnostics.imports.need_type_annotation(method_return_type)
-        for param in params:
+        diagnostics.imports.need_type_annotation(plan.method_return_type)
+        for param in plan.params:
             diagnostics.imports.need_type_annotation(param.py_type)
     diagnostics.imports.need_typing("cast")
 
+
+def _interface_factory_adapter_header(
+    method: JavaNode,
+    plan: _InterfaceFactoryAdapterPlan,
+    cfg: TranslationConfig,
+    diagnostics: TranslationDiagnostics,
+) -> list[str]:
     lines: list[str] = []
     method_transform = resolve_method(
         method,
         cfg,
         diagnostics,
-        java_name=raw_method_name,
-        py_name=py_method_name,
+        java_name=plan.raw_method_name,
+        py_name=plan.py_method_name,
         indent="    ",
     )
     if not method_transform.handled:
@@ -406,7 +585,7 @@ def _static_interface_factory_adapter_lines(
             cfg,
             diagnostics,
             target_kind="method",
-            target_name=py_method_name,
+            target_name=plan.py_method_name,
         )
         lines.extend(annotation_comment_lines(method, cfg, indent="    "))
     lines.extend(method_transform.prefix_lines)
@@ -415,20 +594,34 @@ def _static_interface_factory_adapter_lines(
         "    "
         + signature(
             member_python_name(method),
-            params,
-            return_type=method_return_type,
+            plan.params,
+            return_type=plan.method_return_type,
             include_self=False,
             emit_type_hints=cfg.emit_type_hints,
         )
         + ":",
     )
-    lines.append(f"        class {adapter_class_name}:")
+    return lines
 
+
+def _interface_factory_adapter_methods(
+    plan: _InterfaceFactoryAdapterPlan,
+    *,
+    methods: list[JavaNode],
+    cfg: TranslationConfig,
+    diagnostics: TranslationDiagnostics,
+    class_name: str,
+    class_method_names: set[str],
+    class_static_method_names: set[str],
+    method_return_types: dict[str, str],
+    static_field_aliases: dict[str, str],
+    static_method_imports: dict[str, str],
+    name_resolver: NameResolver,
+) -> list[list[str]]:
     adapter_methods: list[list[str]] = []
-    abstract_method = abstract_methods[0]
     adapter_methods.append(
         _adapter_method_lines(
-            abstract_method,
+            plan.abstract_method,
             cfg=cfg,
             diagnostics=diagnostics,
             class_name=class_name,
@@ -438,14 +631,14 @@ def _static_interface_factory_adapter_lines(
             static_field_aliases=static_field_aliases,
             static_method_imports=static_method_imports,
             name_resolver=name_resolver,
-            type_var_map=type_var_map,
-            lambda_node=lambda_node,
+            type_var_map=plan.type_var_map,
+            lambda_node=plan.lambda_node,
             indent="            ",
         ),
     )
     for default_method in methods:
         if (
-            default_method is abstract_method
+            default_method is plan.abstract_method
             or "static" in _modifiers(default_method)
             or method_body(default_method) is None
         ):
@@ -462,29 +655,30 @@ def _static_interface_factory_adapter_lines(
                 static_field_aliases=static_field_aliases,
                 static_method_imports=static_method_imports,
                 name_resolver=name_resolver,
-                type_var_map=type_var_map,
+                type_var_map=plan.type_var_map,
                 lambda_node=None,
                 indent="            ",
             ),
         )
+    return adapter_methods
 
-    for index, method_lines in enumerate(adapter_methods):
-        if index:
-            lines.append("")
-        lines.extend(method_lines)
-    return_line = f"        return cast({method_return_type}, {adapter_class_name}())"
+
+def _append_factory_adapter_return(
+    lines: list[str],
+    plan: _InterfaceFactoryAdapterPlan,
+) -> None:
+    return_line = f"        return cast({plan.method_return_type}, {plan.adapter_class_name}())"
     if len(return_line) <= 88:
         lines.append(return_line)
     else:
         lines.extend(
             [
                 "        return cast(",
-                f"            {method_return_type},",
-                f"            {adapter_class_name}(),",
+                f"            {plan.method_return_type},",
+                f"            {plan.adapter_class_name}(),",
                 "        )",
             ],
         )
-    return lines
 
 
 def _adapter_method_lines(
