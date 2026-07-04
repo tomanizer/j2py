@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
 
 from j2py.wire.schema import WiringElement, WiringSidecar
-from j2py.wire.targets.common import parse_python
+from j2py.wire.targets.common import (
+    DATABASE_URL_TODO,
+    DATASOURCE_PROPERTIES_NAME,
+    SESSION_FACTORY_TODO,
+    TRANSACTION_FACTS_TODO,
+)
 from j2py.wire.targets.providers import (
     PROVIDERS_FILENAME,
     expected_provider_names,
@@ -79,6 +84,18 @@ class ValidationContext:
     translated_root: Path
     wiring_dir: Path
     sidecars: list[WiringSidecar]
+    _python_trees: dict[Path, ast.Module | None] = field(
+        default_factory=dict,
+        init=False,
+        compare=False,
+        repr=False,
+    )
+    _python_parse_errors: dict[Path, BaseException] = field(
+        default_factory=dict,
+        init=False,
+        compare=False,
+        repr=False,
+    )
 
 
 class SpringProfileCheck:
@@ -102,6 +119,29 @@ class SpringProfileCheck:
                         ),
                     )
                 findings.extend(_validate_spring_element(self.code, sidecar, element))
+        return findings
+
+
+class PythonSyntaxCheck:
+    code = "python-syntax"
+
+    def run(self, context: ValidationContext) -> list[ValidationFinding]:
+        for path in _wiring_files(context.wiring_dir):
+            _python_tree(context, path)
+        findings: list[ValidationFinding] = []
+        for path, exc in sorted(context._python_parse_errors.items(), key=lambda item: item[0]):
+            if path.parent != context.wiring_dir:
+                continue
+            findings.append(
+                _finding(
+                    self.code,
+                    str(path),
+                    f"Generated wiring module is not valid Python: {exc}",
+                    "Regenerate the wiring file or fix the syntax before validation",
+                    severity="error",
+                    line=getattr(exc, "lineno", None),
+                ),
+            )
         return findings
 
 
@@ -188,10 +228,10 @@ class MissingProviderCheck:
     def run(self, context: ValidationContext) -> list[ValidationFinding]:
         findings: list[ValidationFinding] = []
         for controller in _controllers(context):
-            source = _read_text(controller.wiring_file)
+            function_names = _top_level_function_names(context, controller.wiring_file)
             for injection in controller.injections:
-                provider = f"def get_{injection}"
-                if provider not in source:
+                provider = f"get_{injection}"
+                if provider not in function_names:
                     findings.append(
                         _finding(
                             self.code,
@@ -225,7 +265,7 @@ class UnresolvedImportCheck:
         for path in _wiring_files(context.wiring_dir):
             if self.file_names is not None and path.name not in self.file_names:
                 continue
-            tree = parse_python(path)
+            tree = _python_tree(context, path)
             if tree is None:
                 continue
             for node in ast.walk(tree):
@@ -251,7 +291,7 @@ class RouteHandlerCheck:
     def run(self, context: ValidationContext) -> list[ValidationFinding]:
         findings: list[ValidationFinding] = []
         for controller in _controllers(context):
-            methods = _class_methods(controller.module_file, controller.class_name)
+            methods = _class_methods(context, controller.module_file, controller.class_name)
             for route in controller.routes:
                 if route.handler not in methods:
                     findings.append(
@@ -272,7 +312,7 @@ class RouteParameterCheck:
     def run(self, context: ValidationContext) -> list[ValidationFinding]:
         findings: list[ValidationFinding] = []
         for controller in _controllers(context):
-            signatures = _function_signatures(controller.wiring_file)
+            signatures = _function_signatures(context, controller.wiring_file)
             for route in controller.routes:
                 signature = signatures.get(route.handler)
                 if signature is None:
@@ -320,8 +360,12 @@ class MissingSessionFactoryCheck:
         for path in _wiring_files(context.wiring_dir):
             source = _read_text(path)
             if (
-                "def get_session(" in source
-                and "TODO(j2py): replace with your session factory" in source
+                "get_session"
+                in _top_level_function_names(
+                    context,
+                    path,
+                )
+                and SESSION_FACTORY_TODO in source
             ):
                 findings.append(
                     _finding(
@@ -379,13 +423,13 @@ class ProviderFunctionCheck:
 
     def run(self, context: ValidationContext) -> list[ValidationFinding]:
         providers_file = context.wiring_dir / PROVIDERS_FILENAME
-        source = _read_text(providers_file)
-        if not source:
+        if not providers_file.exists():
             return []
+        function_names = _top_level_function_names(context, providers_file)
         findings: list[ValidationFinding] = []
         provider_names = expected_provider_names(context.sidecars, context.translated_root)
         for provider_name in sorted(provider_names):
-            if f"def {provider_name}(" in source:
+            if provider_name in function_names:
                 continue
             findings.append(
                 _finding(
@@ -492,8 +536,12 @@ class SQLAlchemyDatabasePolicyCheck:
         db_file = context.wiring_dir / DB_FILENAME
         source = _read_text(db_file)
         if (
-            "DATASOURCE_PROPERTIES" not in source
-            or "TODO(j2py): replace DATABASE_URL" not in source
+            DATASOURCE_PROPERTIES_NAME
+            not in _assignment_targets(
+                context,
+                db_file,
+            )
+            or DATABASE_URL_TODO not in source
         ):
             return []
         return [
@@ -545,7 +593,7 @@ class SQLAlchemyTransactionPolicyCheck:
             return []
         db_file = context.wiring_dir / DB_FILENAME
         source = _read_text(db_file)
-        if "TODO(j2py): Spring transaction facts were detected" not in source:
+        if TRANSACTION_FACTS_TODO not in source:
             return []
         return [
             _finding(
@@ -687,29 +735,30 @@ SQLALCHEMY_CHECKS: list[ValidationCheck] = [
 
 
 def validate_fastapi_wiring(context: ValidationContext) -> list[ValidationFinding]:
-    findings: list[ValidationFinding] = []
-    for check in FASTAPI_CHECKS:
-        findings.extend(check.run(context))
-    return findings
+    return _run_checks(context, FASTAPI_CHECKS)
 
 
 def validate_providers_wiring(context: ValidationContext) -> list[ValidationFinding]:
-    findings: list[ValidationFinding] = []
-    for check in PROVIDERS_CHECKS:
-        findings.extend(check.run(context))
-    return findings
+    return _run_checks(context, PROVIDERS_CHECKS)
 
 
 def validate_pydantic_settings_wiring(context: ValidationContext) -> list[ValidationFinding]:
-    findings: list[ValidationFinding] = []
-    for check in PYDANTIC_SETTINGS_CHECKS:
-        findings.extend(check.run(context))
-    return findings
+    return _run_checks(context, PYDANTIC_SETTINGS_CHECKS)
 
 
 def validate_sqlalchemy_wiring(context: ValidationContext) -> list[ValidationFinding]:
+    return _run_checks(context, SQLALCHEMY_CHECKS)
+
+
+def _run_checks(
+    context: ValidationContext,
+    checks: list[ValidationCheck],
+) -> list[ValidationFinding]:
+    syntax_findings = PythonSyntaxCheck().run(context)
+    if syntax_findings:
+        return syntax_findings
     findings: list[ValidationFinding] = []
-    for check in SQLALCHEMY_CHECKS:
+    for check in checks:
         findings.extend(check.run(context))
     return findings
 
@@ -923,6 +972,47 @@ def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
+def _python_tree(context: ValidationContext, path: Path) -> ast.Module | None:
+    if path in context._python_trees:
+        return context._python_trees[path]
+    tree: ast.Module | None = None
+    if path.is_file():
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeError, ValueError) as exc:
+            context._python_parse_errors[path] = exc
+    context._python_trees[path] = tree
+    return tree
+
+
+def _top_level_function_names(context: ValidationContext, path: Path) -> set[str]:
+    tree = _python_tree(context, path)
+    if tree is None:
+        return set()
+    return {
+        node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+
+
+def _assignment_targets(context: ValidationContext, path: Path) -> set[str]:
+    tree = _python_tree(context, path)
+    if tree is None:
+        return set()
+    names: set[str] = set()
+    for node in tree.body:
+        targets: list[ast.expr]
+        if isinstance(node, ast.Assign):
+            targets = list(node.targets)
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        else:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                names.add(target.id)
+    return names
+
+
 def _module_exists(root: Path, module: str) -> bool:
     module_path = root.joinpath(*module.split("."))
     return module_path.with_suffix(".py").exists() or (module_path / "__init__.py").exists()
@@ -943,23 +1033,27 @@ def _settings_property_location(spec: SettingsPropertySpec) -> str:
     return f"{spec.bean_name}.{spec.target}"
 
 
-def _class_methods(path: Path, class_name: str) -> set[str]:
-    tree = parse_python(path)
+def _class_methods(context: ValidationContext, path: Path, class_name: str) -> set[str]:
+    tree = _python_tree(context, path)
     if tree is None:
         return set()
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == class_name:
-            return {item.name for item in node.body if isinstance(item, ast.FunctionDef)}
+            return {
+                item.name
+                for item in node.body
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+            }
     return set()
 
 
-def _function_signatures(path: Path) -> dict[str, _Signature]:
-    tree = parse_python(path)
+def _function_signatures(context: ValidationContext, path: Path) -> dict[str, _Signature]:
+    tree = _python_tree(context, path)
     if tree is None:
         return {}
     signatures: dict[str, _Signature] = {}
     for node in tree.body:
-        if not isinstance(node, ast.FunctionDef):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         args = [arg.arg for arg in node.args.args]
         defaults = len(node.args.defaults)

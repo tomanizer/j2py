@@ -17,7 +17,11 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
-    facade = import_module(f"{__name__}.facade")
-    if not hasattr(facade, name):
+    if name not in __all__:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    facade = import_module(f"{__name__}.facade")
     return getattr(facade, name)
+
+
+def __dir__() -> list[str]:
+    return sorted(list(globals().keys()) + __all__)

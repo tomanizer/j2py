@@ -9,7 +9,10 @@ from pathlib import Path
 
 from j2py.wire.schema import WiringSidecar
 from j2py.wire.targets.common import (
+    DATABASE_URL_TODO,
+    DATASOURCE_PROPERTIES_NAME,
     GENERATED_HEADER,
+    TRANSACTION_FACTS_TODO,
     as_str,
     constructor_parameters,
     list_of_dicts,
@@ -205,10 +208,10 @@ def render_db(jdbc_beans: list[JdbcBeanSpec], transaction_names: list[str]) -> s
         "from sqlalchemy.orm import Session, sessionmaker",
         "",
         'DATABASE_URL_ENV = "DATABASE_URL"',
-        "# TODO(j2py): replace DATABASE_URL with the project database settings source.",
+        f"# {DATABASE_URL_TODO}",
         'DEFAULT_DATABASE_URL = "sqlite+pysqlite:///:memory:"',
         "",
-        f"DATASOURCE_PROPERTIES: dict[str, dict[str, str]] = {repr(datasource_properties)}",
+        f"{DATASOURCE_PROPERTIES_NAME}: dict[str, dict[str, str]] = {repr(datasource_properties)}",
         f"JDBC_BEAN_TOPOLOGY: dict[str, dict[str, object]] = {repr(jdbc_topology)}",
         f"TRANSACTION_FACTS: tuple[str, ...] = {_tuple_literal(transaction_names)}",
         "",
@@ -249,7 +252,7 @@ def render_db(jdbc_beans: list[JdbcBeanSpec], transaction_names: list[str]) -> s
             [
                 "",
                 "",
-                "# TODO(j2py): Spring transaction facts were detected. Map @Transactional",
+                f"# {TRANSACTION_FACTS_TODO}",
                 "# rollback rules, propagation, isolation, and read-only behavior in project code.",
             ],
         )

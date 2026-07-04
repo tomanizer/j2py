@@ -2,7 +2,7 @@ from pathlib import Path
 
 from j2py.llm.review import LlmReviewFinding
 from j2py.pipeline import TranslationResult
-from j2py.report import render_dashboard
+from j2py.reporting.report import render_dashboard
 from j2py.state import StateEntry, entry_from_result, load_state, save_state, state_path
 
 

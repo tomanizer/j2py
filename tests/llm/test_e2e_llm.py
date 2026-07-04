@@ -234,7 +234,7 @@ def test_prompt_cache_reports_second_call_cache_hit() -> None:
         java_source=java,
         partial_python="class CacheProbe:\n    def value(self) -> int:\n        pass\n",
     )
-    model = os.environ.get("J2PY_LIVE_LLM_MODEL", "claude-sonnet-4-6")
+    model = os.environ.get("J2PY_LIVE_LLM_MODEL", "claude-sonnet-5")
 
     first = get_client().messages.create(
         model=model,

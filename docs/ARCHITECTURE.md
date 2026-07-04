@@ -205,6 +205,12 @@ Java source file(s)
 - Returns `ValidationResult`; never raises; errors are collected, not thrown
 - Exposed on `TranslationResult` by default; callers can pass `validate=False`
 
+### `reporting/` — HTML reports and SARIF export
+- `report.py`: translation reports and dashboard rendering
+- `sarif.py`: SARIF export for doctor/diagnostic artifacts
+- Public compatibility aliases keep documented imports such as `j2py.report` and
+  `j2py.sarif` working while implementation code lives under `j2py.reporting`.
+
 ### `config/` — Layered configuration
 - `default.py`: canonical type, collection, exception, import, and literal maps
 - `loader.py`: `ConfigLoader` stacks multiple config files (later layers override earlier
@@ -219,7 +225,12 @@ Java source file(s)
   validate) → DirectoryTranslationResult`
 - Calls parse → analyze → skeleton → (optionally) LLM with post-LLM verification →
   validation → confidence scoring → optional non-mutating LLM review
-- Directory mode builds the dependency graph and translates files in dependency order
+- Directory mode parses and extracts symbols across the worker pool, builds the dependency
+  graph, then uses a dependency-counting scheduler: files start when their direct
+  dependencies have completed, cycles are broken deterministically in dependency order, and
+  `DirectoryTranslationResult.files` is still emitted in dependency order. Sibling
+  signatures exposed to LLM context come only from completed files; non-dependent files in
+  the same package may start earlier than they did under the old wave barrier.
 
 ### `cli/` — User interface
 - `typer`-based CLI; `j2py translate`, `j2py analyze`, `j2py compare`, `j2py watch`

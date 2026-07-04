@@ -24,6 +24,9 @@ only. Dynamic imports (``importlib.import_module``, ``__import__``) are not dete
 from __future__ import annotations
 
 import ast
+import importlib
+import sys
+import types
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -139,6 +142,81 @@ def test_translate_domain_modules_use_package_namespaces() -> None:
         "translate domain modules belong under "
         "j2py/translate/{classes,expr,overload,stmt,stream}/: " + ", ".join(root_domain_modules)
     )
+
+
+def test_reporting_modules_use_package_namespace() -> None:
+    assert (PKG_ROOT / "reporting" / "__init__.py").exists(), "expected j2py.reporting package"
+    root_modules = sorted(
+        path.name
+        for path in (PKG_ROOT / name for name in ("report.py", "sarif.py"))
+        if path.exists()
+    )
+    assert not root_modules, (
+        "reporting implementation modules belong under j2py/reporting/: " + ", ".join(root_modules)
+    )
+
+
+def test_reporting_public_compatibility_imports() -> None:
+    from j2py.report import write_translation_report
+    from j2py.sarif import assessment_to_sarif
+
+    from j2py.reporting.report import render_dashboard
+    from j2py.reporting.sarif import SARIF_VERSION
+
+    assert callable(write_translation_report)
+    assert callable(render_dashboard)
+    assert callable(assessment_to_sarif)
+    assert SARIF_VERSION == "2.1.0"
+
+
+def test_lazy_module_alias_caches_resolved_target(monkeypatch) -> None:
+    import j2py
+
+    public_name = "j2py._test_report_alias"
+    target_name = "j2py.reporting._test_report_alias"
+    target = types.ModuleType(target_name)
+    target.marker = object()
+    imports: list[str] = []
+
+    def fake_import_module(name: str) -> types.ModuleType:
+        imports.append(name)
+        return target
+
+    monkeypatch.setattr(j2py.importlib, "import_module", fake_import_module)
+    monkeypatch.delitem(sys.modules, public_name, raising=False)
+    monkeypatch.delattr(j2py, "_test_report_alias", raising=False)
+    alias = j2py._LazyModuleAlias(public_name, target_name)
+    j2py._test_report_alias = alias
+
+    assert alias._target() is target
+    assert alias._target() is target
+    assert alias.marker is target.marker
+    assert alias.__doc__ is target.__doc__
+    assert j2py._test_report_alias is target
+    assert imports == [target_name]
+    assert sys.modules[public_name] is target
+
+
+def test_translate_domain_facades_expose_only_declared_public_names() -> None:
+    for module_name in (
+        "j2py.translate.classes",
+        "j2py.translate.expr",
+        "j2py.translate.overload",
+        "j2py.translate.stmt",
+        "j2py.translate.stream",
+    ):
+        module = importlib.import_module(module_name)
+        public_names = set(module.__all__)
+        assert public_names <= set(dir(module))
+        for public_name in public_names:
+            getattr(module, public_name)
+        missing_name = "_not_public"
+        try:
+            getattr(module, missing_name)
+        except AttributeError:
+            pass
+        else:
+            raise AssertionError(f"{module_name} exposed an undeclared facade name")
 
 
 def test_core_does_not_import_wire() -> None:
