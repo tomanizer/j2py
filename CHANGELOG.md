@@ -7,6 +7,11 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ## Unreleased
 
+### Changed
+- `j2py-wire` subcommands now share one exit-code contract: `0` for clean runs, `1` for
+  warnings only, and `2` for errors. `list`, `ingest`, `generate`, and `validate` all
+  report loader, ingest, and validation diagnostics through that scheme (#797).
+
 ## 0.8.1 - 2026-06-29
 
 0.8.1 is a patch beta release after 0.8.0. It ships correctness fixes and

@@ -293,9 +293,9 @@ j2py-wire validate translated_py \
   --format json
 ```
 
-Validation exits `0` for no findings, `1` for warnings only, and `2` for errors. A
-`missing-session-factory` warning is expected until the generated `get_session()` stub is
-replaced or overridden by project application code.
+All `j2py-wire` subcommands exit `0` for a clean run, `1` for warnings only, and `2` for
+errors. For `validate`, a `missing-session-factory` warning is expected until the
+generated `get_session()` stub is replaced or overridden by project application code.
 
 For Spring JDBC migrations, `--target sqlalchemy` converts `jdbc_bean` sidecar metadata
 into reviewable SQLAlchemy scaffolding. It records datasource property keys, creates
