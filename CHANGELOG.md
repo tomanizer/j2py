@@ -7,6 +7,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ## Unreleased
 
+### Added
+- Output validation now supports explicit `syntax`, `lint`, and `full` tiers plus opt-in
+  `dmypy` usage through `validation_use_mypy_daemon` or `J2PY_VALIDATE_DAEMON=1` (#802).
+
 ### Changed
 - `j2py-wire` validation now uses AST-based function and assignment checks for generated
   wiring modules, shares consumed marker strings with target generators, and reports a

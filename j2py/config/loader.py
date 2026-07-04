@@ -19,6 +19,7 @@ from j2py.framework import FrameworkPlugin
 T = TypeVar("T")
 LLMProvider = Literal["anthropic", "gemini", "openai"]
 AnnotationMapPreset = Literal["spring"]
+ValidationTier = Literal["syntax", "lint", "full"]
 
 
 class ConfigError(ValueError):
@@ -86,6 +87,8 @@ class TranslationConfig(BaseModel):
     llm_provider: LLMProvider | None = None
     llm_base_url: str | None = None
     model: str | None = None
+    validation_tier: ValidationTier | None = None
+    validation_use_mypy_daemon: bool = False
 
     @field_validator("llm_provider", mode="before")
     @classmethod

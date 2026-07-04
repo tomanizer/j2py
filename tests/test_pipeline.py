@@ -51,6 +51,21 @@ def test_translate_file_no_llm_preserves_full_confidence_fixture() -> None:
     ast.parse(result.python_source)
 
 
+def test_translate_file_syntax_validation_tier_caps_confidence() -> None:
+    result = translate_file(
+        FIXTURES / "java" / "HelloWorld.java",
+        cfg=CFG,
+        use_llm=False,
+        validation_tier="syntax",
+    )
+
+    assert result.validation is not None
+    assert result.validation.ok
+    assert result.validation.skipped_by_tier == ["ruff", "mypy"]
+    assert result.validation.mypy_ok is False
+    assert result.confidence == pipeline.REVIEW_REQUIRED_CONFIDENCE_CAP
+
+
 def test_translate_file_llm_review_runs_for_full_confidence_fixture(monkeypatch) -> None:
     expected_python = (FIXTURES / "python" / "HelloWorld.py").read_text()
     observed: dict[str, object] = {}
@@ -318,7 +333,9 @@ def test_translate_file_clamps_confidence_for_validation_failure(
             diagnostics=diagnostics,
         )
 
-    def fake_validate(source_text: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(
+        source_text: str, path: Path | None = None, **kwargs: object
+    ) -> ValidationResult:
         return ValidationResult(
             path=path or Path("<string>"),
             syntax_ok=False,
@@ -471,7 +488,9 @@ def test_translate_file_uses_full_prevalidation_for_invalid_full_coverage_skelet
             diagnostics=TranslationDiagnostics(),
         )
 
-    def fake_validate(source_text: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(
+        source_text: str, path: Path | None = None, **kwargs: object
+    ) -> ValidationResult:
         validation_calls.append(source_text)
         if source_text.startswith("def broken"):
             return ValidationResult(
@@ -541,7 +560,7 @@ def test_translate_directory_reports_parse_error_warnings(tmp_path: Path) -> Non
 
 
 def test_translate_file_can_validate_generated_source(monkeypatch) -> None:
-    def fake_validate(source: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(source: str, path: Path | None = None, **kwargs: object) -> ValidationResult:
         assert "class HelloWorld" in source
         return ValidationResult(
             path=path or Path("<string>"),
@@ -668,7 +687,7 @@ def test_translate_file_retries_llm_once_with_validation_feedback(monkeypatch) -
             return "def broken(:\n"
         return PARTIAL_LLM_OUTPUT
 
-    def fake_validate(source: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(source: str, path: Path | None = None, **kwargs: object) -> ValidationResult:
         if source.startswith("def broken"):
             return ValidationResult(
                 path=path or Path("<string>"),
@@ -740,7 +759,7 @@ def test_translate_file_does_not_retry_when_llm_output_validates_and_verifies(mo
         calls.append(kwargs["validation_feedback"])
         return PARTIAL_LLM_OUTPUT
 
-    def fake_validate(source: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(source: str, path: Path | None = None, **kwargs: object) -> ValidationResult:
         return ValidationResult(
             path=path or Path("<string>"),
             syntax_ok=True,
@@ -796,7 +815,9 @@ class DroppedMethod:
         return []
 """
 
-    def fake_validate(source_text: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(
+        source_text: str, path: Path | None = None, **kwargs: object
+    ) -> ValidationResult:
         return ValidationResult(
             path=path or Path("<string>"),
             syntax_ok=True,
@@ -847,7 +868,9 @@ class DroppedMethod:
         calls.append(kwargs["validation_feedback"])
         return dropped_second
 
-    def fake_validate(source_text: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(
+        source_text: str, path: Path | None = None, **kwargs: object
+    ) -> ValidationResult:
         return ValidationResult(
             path=path or Path("<string>"),
             syntax_ok=True,
@@ -879,7 +902,7 @@ def test_translate_file_stops_after_bounded_llm_retries(monkeypatch) -> None:
         calls.append(kwargs["validation_feedback"])
         return "def still_broken(:\n"
 
-    def fake_validate(source: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate(source: str, path: Path | None = None, **kwargs: object) -> ValidationResult:
         return ValidationResult(
             path=path or Path("<string>"),
             syntax_ok=False,
@@ -974,7 +997,9 @@ def test_translate_directory_validates_each_result(tmp_path: Path, monkeypatch) 
     (source / "A.java").write_text("package com.example; public class A {}")
     calls: list[dict[Path, str]] = []
 
-    def fake_validate_directory(files: dict[Path, str]) -> dict[Path, ValidationResult]:
+    def fake_validate_directory(
+        files: dict[Path, str], **kwargs: object
+    ) -> dict[Path, ValidationResult]:
         calls.append(files)
         return {
             path: ValidationResult(
@@ -1005,7 +1030,9 @@ def test_translate_directory_clamps_confidence_after_batched_validation_failure(
     source.mkdir()
     (source / "A.java").write_text("package com.example; public class A {}")
 
-    def fake_validate_directory(files: dict[Path, str]) -> dict[Path, ValidationResult]:
+    def fake_validate_directory(
+        files: dict[Path, str], **kwargs: object
+    ) -> dict[Path, ValidationResult]:
         return {
             path: ValidationResult(
                 path=path,
@@ -1038,7 +1065,9 @@ def test_translate_directory_clamps_confidence_to_zero_on_syntax_error(
     source.mkdir()
     (source / "A.java").write_text("package com.example; public class A {}")
 
-    def fake_validate_directory(files: dict[Path, str]) -> dict[Path, ValidationResult]:
+    def fake_validate_directory(
+        files: dict[Path, str], **kwargs: object
+    ) -> dict[Path, ValidationResult]:
         return {
             path: ValidationResult(
                 path=path,
@@ -1072,11 +1101,15 @@ def test_translate_directory_batches_full_coverage_llm_prevalidation(
     validate_source_calls: list[str] = []
     validate_directory_calls: list[dict[Path, str]] = []
 
-    def fake_validate_source(source_text: str, path: Path | None = None) -> ValidationResult:
+    def fake_validate_source(
+        source_text: str, path: Path | None = None, **kwargs: object
+    ) -> ValidationResult:
         validate_source_calls.append(source_text)
         raise AssertionError("directory translation should use batched validation")
 
-    def fake_validate_directory(files: dict[Path, str]) -> dict[Path, ValidationResult]:
+    def fake_validate_directory(
+        files: dict[Path, str], **kwargs: object
+    ) -> dict[Path, ValidationResult]:
         validate_directory_calls.append(files)
         return {
             path: ValidationResult(
