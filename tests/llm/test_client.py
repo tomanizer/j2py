@@ -262,16 +262,26 @@ def test_get_openai_client_reports_missing_optional_extra(monkeypatch) -> None:
 
 
 def test_resolve_model_defaults_by_provider() -> None:
-    assert client_mod.resolve_model("anthropic", None) == "claude-sonnet-4-6"
+    assert client_mod.resolve_model("anthropic", None) == "claude-sonnet-5"
     assert client_mod.resolve_model("gemini", None) == "gemini-3.5-flash"
     assert client_mod.resolve_model("gemini", "custom-gemini") == "custom-gemini"
 
 
 def test_resolve_model_requires_explicit_openai_model() -> None:
-    with pytest.raises(ValueError, match="requires an explicit --model"):
+    with pytest.raises(ValueError) as exc_info:
         client_mod.resolve_model("openai", None)
 
+    message = str(exc_info.value)
+    assert "requires an explicit --model" in message
+    assert "endpoint model IDs are deployment-specific" in message
+    assert "--model provider-model-id" in message
     assert client_mod.resolve_model("openai", "provider-model") == "provider-model"
+
+    with pytest.raises(ValueError, match="Unsupported LLM provider"):
+        client_mod.resolve_model(
+            "invalid-provider",
+            None,  # type: ignore[arg-type]  # Exercise runtime guard.
+        )
 
 
 def test_translate_with_llm_cache_key_includes_config_fingerprint(monkeypatch) -> None:

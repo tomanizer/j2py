@@ -1,7 +1,7 @@
 # ADR 0017 — Multi-provider LLM backend
 
 **Date:** 2026-06-15
-**Status:** Accepted
+**Status:** Accepted, amended by [ADR 0026](0026-llm-default-model-review-policy.md)
 
 ## Context
 
@@ -23,8 +23,8 @@ Support explicit LLM provider selection:
 - Default provider: `anthropic`
 - Optional provider: `gemini`
 - Optional provider: `openai` for OpenAI-compatible chat-completion endpoints
-- Default Anthropic model: `claude-sonnet-4-6`
-- Default Gemini model: `gemini-3.5-flash`
+- Current Anthropic default model: `claude-sonnet-5`
+- Current Gemini default model: `gemini-3.5-flash`
 - No default OpenAI-compatible model; endpoint model IDs are deployment-specific and must
   be passed explicitly
 
@@ -53,8 +53,10 @@ Do not introduce a provider abstraction framework such as LangChain or litellm. 
 small in-repo dispatcher in `j2py.llm.client.translate_with_llm(...)` and keep the pipeline
 contract provider-neutral.
 
-Cache keys must include the provider, provider endpoint identity, and resolved model. Live
-provider tests remain excluded from normal CI; default tests use stubs/fakes.
+Cache keys must include the provider, provider endpoint identity, and resolved model. ADR
+0026 records the release-review policy for built-in defaults and the cache partitioning
+effect of model bumps. Live provider tests remain excluded from normal CI; default tests
+use stubs/fakes.
 
 ## Consequences
 
@@ -70,6 +72,7 @@ provider tests remain excluded from normal CI; default tests use stubs/fakes.
 ## References
 
 - [ADR 0004](0004-claude-as-llm-backend.md) — original single-provider backend decision
+- [ADR 0026](0026-llm-default-model-review-policy.md) — default model review policy
 - Anthropic SDK: https://github.com/anthropics/anthropic-sdk-python
 - Gemini text generation docs: https://ai.google.dev/gemini-api/docs/text-generation
 - Gemini API key docs: https://ai.google.dev/gemini-api/docs/api-key
