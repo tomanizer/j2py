@@ -36,6 +36,35 @@ _PROJECT_HANDLINGS = (
     "needs_policy",
     "unknown",
 )
+_REFERENCE_CATEGORIES = (
+    "configured",
+    "project-dependency",
+    "project-wildcard",
+    "jdk-lowering",
+    "framework-boundary",
+    "platform-boundary",
+    "external-import",
+)
+_REFERENCE_ORIGINS = (
+    "project_main",
+    "project_test",
+    "project_generated",
+    "project_unknown",
+    "ambiguous_project",
+    "jdk",
+    "external",
+    "unknown_external",
+)
+_REFERENCE_HANDLINGS = (
+    "configured",
+    "in_scope",
+    "expand_closure",
+    "test_scope",
+    "needs_policy",
+    "lower_in_core",
+    "stub_candidate",
+    "unknown",
+)
 
 
 def build_dependency_registry(source: Path, selected_files: list[Path]) -> dict[str, Any]:
@@ -81,30 +110,190 @@ def import_dependency_boundaries(
     cfg: TranslationConfig,
     dependency_registry: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Return dependency-boundary evidence for project-owned imports in one file."""
+    """Return deterministic dependency-boundary evidence for one file's imports."""
     symbols = dependency_registry.get("symbols", {})
     if not isinstance(symbols, dict):
         return []
-    boundaries: list[dict[str, Any]] = []
-    for java_import in sorted(imports):
-        if java_import in cfg.drop_imports or java_import in cfg.import_map:
-            continue
-        symbol = symbols.get(java_import)
-        if not isinstance(symbol, dict):
-            continue
-        boundaries.append(
-            {
-                "reference": java_import,
-                "reference_kind": "import",
-                "symbol": java_import,
-                "origin": symbol["origin"],
-                "handling": symbol["handling"],
-                "declared_in": symbol["declared_in"],
-                "module": symbol["module"],
-                "source_set": symbol["source_set"],
-            }
+    return [
+        _import_dependency_boundary(java_import, cfg=cfg, symbols=symbols)
+        for java_import in sorted(imports)
+    ]
+
+
+def dependency_boundary_summary(files: list[dict[str, Any]]) -> dict[str, Any]:
+    """Summarize per-file dependency-boundary references for the registry payload."""
+    boundaries = [
+        boundary
+        for file_payload in files
+        for boundary in file_payload.get("dependency_boundaries", [])
+    ]
+    categories = Counter(str(item["category"]) for item in boundaries)
+    origins = Counter(str(item["origin"]) for item in boundaries)
+    handlings = Counter(str(item["handling"]) for item in boundaries)
+    return {
+        "references": len(boundaries),
+        "categories": {category: categories[category] for category in _REFERENCE_CATEGORIES},
+        "origins": {origin: origins[origin] for origin in _REFERENCE_ORIGINS},
+        "handlings": {handling: handlings[handling] for handling in _REFERENCE_HANDLINGS},
+    }
+
+
+def _import_dependency_boundary(
+    java_import: str,
+    *,
+    cfg: TranslationConfig,
+    symbols: dict[str, Any],
+) -> dict[str, Any]:
+    configured_by = _configured_by(java_import, cfg)
+    symbol = symbols.get(java_import)
+    if isinstance(symbol, dict):
+        return _project_import_boundary(
+            java_import,
+            symbol=symbol,
+            configured_by=configured_by,
         )
-    return boundaries
+    wildcard = _project_wildcard_boundary(
+        java_import,
+        symbols=symbols,
+        configured_by=configured_by,
+    )
+    if wildcard is not None:
+        return wildcard
+    return _external_import_boundary(java_import, configured_by=configured_by)
+
+
+def _configured_by(java_import: str, cfg: TranslationConfig) -> list[str]:
+    configured: list[str] = []
+    if java_import in cfg.drop_imports:
+        configured.append("drop_imports")
+    if java_import in cfg.import_map:
+        configured.append("import_map")
+    return configured
+
+
+def _project_import_boundary(
+    java_import: str,
+    *,
+    symbol: dict[str, Any],
+    configured_by: list[str],
+) -> dict[str, Any]:
+    handling = "configured" if configured_by else str(symbol["handling"])
+    reason = (
+        "covered by explicit project configuration"
+        if configured_by
+        else "declared by project Java source"
+    )
+    return {
+        "reference": java_import,
+        "reference_kind": "import",
+        "symbol": java_import,
+        "category": "configured" if configured_by else "project-dependency",
+        "origin": symbol["origin"],
+        "handling": handling,
+        "declared_in": symbol["declared_in"],
+        "module": symbol["module"],
+        "source_set": symbol["source_set"],
+        "configured_by": configured_by,
+        "unresolved": False,
+        "reason": reason,
+    }
+
+
+def _project_wildcard_boundary(
+    java_import: str,
+    *,
+    symbols: dict[str, Any],
+    configured_by: list[str],
+) -> dict[str, Any] | None:
+    package_prefix = java_import[:-2] if java_import.endswith(".*") else java_import
+    matches = [
+        symbol
+        for symbol in symbols.values()
+        if isinstance(symbol, dict) and symbol.get("package") == package_prefix
+    ]
+    if not matches:
+        return None
+    handling = "configured" if configured_by else "needs_policy"
+    return {
+        "reference": java_import,
+        "reference_kind": "import",
+        "symbol": java_import,
+        "category": "configured" if configured_by else "project-wildcard",
+        "origin": "ambiguous_project",
+        "handling": handling,
+        "candidate_symbols": sorted(str(item["symbol"]) for item in matches),
+        "configured_by": configured_by,
+        "unresolved": not configured_by,
+        "reason": (
+            "covered by explicit project configuration"
+            if configured_by
+            else (
+                "wildcard import matches project declarations; use explicit imports "
+                "or scope expansion"
+            )
+        ),
+    }
+
+
+def _external_import_boundary(
+    java_import: str,
+    *,
+    configured_by: list[str],
+) -> dict[str, Any]:
+    category, origin, handling, reason = _external_import_classification(java_import)
+    if configured_by:
+        category = "configured"
+        handling = "configured"
+        reason = "covered by explicit project configuration"
+    return {
+        "reference": java_import,
+        "reference_kind": "import",
+        "symbol": java_import,
+        "category": category,
+        "origin": origin,
+        "handling": handling,
+        "configured_by": configured_by,
+        "unresolved": handling in {"needs_policy", "stub_candidate", "unknown"},
+        "reason": reason,
+    }
+
+
+def _external_import_classification(java_import: str) -> tuple[str, str, str, str]:
+    if java_import.startswith("java."):
+        return (
+            "jdk-lowering",
+            "jdk",
+            "lower_in_core",
+            "covered by core JDK lowering policy",
+        )
+    if java_import.startswith(
+        (
+            "org.springframework.",
+            "jakarta.persistence.",
+            "javax.persistence.",
+            "jakarta.servlet.",
+            "javax.servlet.",
+        )
+    ):
+        return (
+            "framework-boundary",
+            "external",
+            "needs_policy",
+            "requires target-stack policy, annotation map, framework plugin, or stub",
+        )
+    if java_import.startswith(("javax.", "jakarta.")):
+        return (
+            "platform-boundary",
+            "external",
+            "needs_policy",
+            "requires target-stack policy or platform boundary stub",
+        )
+    return (
+        "external-import",
+        "unknown_external",
+        "stub_candidate",
+        "not covered by default drop_imports/import_map or project declarations",
+    )
 
 
 def _project_root(source: Path, selected_files: list[Path]) -> Path:

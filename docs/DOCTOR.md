@@ -202,7 +202,7 @@ keys are:
 |---|---|
 | `summary` | File, class, method, parse-failure, rule-coverage, warning, TODO, risk, legacy readiness, migration-readiness, equivalence-candidate, and unresolved-import counts. |
 | `dependency_graph` | Translation order and dependency graph warnings from existing analyzer output. |
-| `dependency_registry` | Nested `schema_version: 1` project-wide Java symbol index with repo-relative declarations, source-set classification, simple-name ambiguity evidence, and project-owned import handling. |
+| `dependency_registry` | Nested `schema_version: 1` project-wide Java symbol index with repo-relative declarations, source-set classification, simple-name ambiguity evidence, and import boundary counts. |
 | `project_structure` | Detected Maven/Gradle build files, source roots, test roots, generated-source roots, modules, and Java language level when declared. |
 | `annotation_inventory` | Observed Java annotation names and counts. |
 | `unresolved_imports` | Imports not covered by defaults, user config, or project declarations. |
@@ -220,8 +220,9 @@ Each entry under `files` includes:
 - raw Java `imports`;
 - `project_structure` with the detected module, source root, and source-set classification;
 - observed `annotations`;
-- `dependency_boundaries` for project-owned imports, including whether the declaration is
-  in scope or should expand the project translation closure;
+- `dependency_boundaries` for import references, including configured imports,
+  project-owned declarations, JDK lowering, framework/platform boundaries, external
+  imports, and wildcard project ambiguity;
 - per-file `unresolved_imports`;
 - `migration_readiness.bucket`, `risk_score`, `risk_band`, `reasons`, and `next_action`;
 - legacy mirror fields: `risk_score`, `risk_band`, `readiness_bucket`, and `risk_reasons`;

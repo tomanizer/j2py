@@ -13,6 +13,7 @@ from j2py.analyze.symbols import ClassSymbol, FileSymbols, class_kind, extract_s
 from j2py.config.loader import TranslationConfig
 from j2py.doctor.dependency_registry import (
     build_dependency_registry,
+    dependency_boundary_summary,
     import_dependency_boundaries,
 )
 from j2py.doctor.method_signals import class_method_signal_index
@@ -115,7 +116,6 @@ def assess_project(
     parsed_by_path = {path: parse_file(path) for path in java_files}
     symbols_by_path = {path: extract_symbols(parsed) for path, parsed in parsed_by_path.items()}
     dependency_registry = build_dependency_registry(source, java_files)
-    import_owner = set(dependency_registry["symbols"])
     graph = build_dependency_graph(list(symbols_by_path.values()))
     graph_warnings, order = _translation_order(graph)
     source_root = source if source.is_dir() else source.parent
@@ -127,13 +127,13 @@ def assess_project(
             cfg=cfg,
             symbols=symbols_by_path[path],
             parsed=parsed_by_path[path],
-            import_owner=import_owner,
             dependency_registry=dependency_registry,
             include_validation=include_validation,
             project_structure=project_structure,
         )
         for path in java_files
     ]
+    dependency_registry["reference_summary"] = dependency_boundary_summary(files)
 
     payload = {
         "schema_version": DOCTOR_SCHEMA_VERSION,
@@ -163,7 +163,6 @@ def _assess_file(
     cfg: TranslationConfig,
     symbols: FileSymbols,
     parsed: Any,
-    import_owner: set[str],
     dependency_registry: dict[str, Any],
     include_validation: bool,
     project_structure: dict[str, Any],
@@ -171,12 +170,12 @@ def _assess_file(
     result = translate_file(path, cfg=cfg, use_llm=False, validate=include_validation)
     diagnostics = result.diagnostics
     annotations = _annotations(parsed.root, symbols.imports)
-    unresolved = _unresolved_import_candidates(symbols, cfg, import_owner)
     dependency_boundaries = import_dependency_boundaries(
         symbols.imports,
         cfg=cfg,
         dependency_registry=dependency_registry,
     )
+    unresolved = _unresolved_import_candidates(dependency_boundaries)
     parse_ok = not parsed.has_errors
     parse_errors = [_node_payload(item, reason="Java parse error") for item in parsed.errors]
     rule_coverage: float = diagnostics.coverage if diagnostics is not None else 0.0
@@ -312,7 +311,9 @@ def _config_suggestions(
     files: list[dict[str, Any]],
     cfg: TranslationConfig,
 ) -> dict[str, list[dict[str, str]]]:
-    imports = _unresolved_imports(files)
+    imports = [
+        item for item in _unresolved_imports(files) if item["category"] != "project-wildcard"
+    ]
     annotations = _annotation_inventory(files)
     configured_annotations = _configured_annotation_names(cfg)
     annotation_suggestions = [
@@ -775,40 +776,20 @@ def _annotation_name(annotation: JavaNode) -> str | None:
 
 
 def _unresolved_import_candidates(
-    symbols: FileSymbols,
-    cfg: TranslationConfig,
-    import_owner: set[str],
+    dependency_boundaries: list[dict[str, Any]],
 ) -> list[dict[str, str]]:
     candidates: list[dict[str, str]] = []
-    for item in symbols.imports:
-        if item in cfg.drop_imports or item in cfg.import_map:
-            continue
-        if item in import_owner:
+    for item in dependency_boundaries:
+        if item.get("unresolved") is not True:
             continue
         candidates.append(
             {
-                "import": item,
-                "category": _import_category(item),
-                "reason": "not covered by default drop_imports/import_map or project declarations",
+                "import": str(item["reference"]),
+                "category": str(item["category"]),
+                "reason": str(item["reason"]),
             }
         )
     return sorted(candidates, key=lambda item: item["import"])
-
-
-def _import_category(java_import: str) -> str:
-    if java_import.startswith(
-        (
-            "org.springframework.",
-            "jakarta.persistence.",
-            "javax.persistence.",
-            "jakarta.servlet.",
-            "javax.servlet.",
-        )
-    ):
-        return "framework-boundary"
-    if java_import.startswith(("java.", "javax.", "jakarta.")):
-        return "platform-boundary"
-    return "external-import"
 
 
 def _node_payload(node: JavaNode, *, reason: str) -> dict[str, Any]:
