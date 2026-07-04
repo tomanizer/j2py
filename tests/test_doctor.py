@@ -161,6 +161,10 @@ def test_doctor_assessment_reports_core_migration_signals(tmp_path: Path) -> Non
     assert controller["annotations"][0]["full_name"] == (
         "org.springframework.web.bind.annotation.RestController"
     )
+    assert {item["category"] for item in controller["dependency_boundaries"]} == {
+        "external-import",
+        "framework-boundary",
+    }
     assert {item["import"] for item in controller["unresolved_imports"]} == {
         "com.external.PaymentClient",
         "org.springframework.web.bind.annotation.RestController",
@@ -540,15 +544,93 @@ def test_doctor_dependency_registry_indexes_project_symbols_outside_assessment_r
             "reference": "com.acme.shared.Money",
             "reference_kind": "import",
             "symbol": "com.acme.shared.Money",
+            "category": "project-dependency",
             "origin": "project_main",
             "handling": "expand_closure",
             "declared_in": "shared/src/main/java/com/acme/shared/Money.java",
             "module": "shared",
             "source_set": "main",
+            "configured_by": [],
+            "unresolved": False,
+            "reason": "declared by project Java source",
         }
     ]
+    assert registry["reference_summary"]["references"] == 1
+    assert registry["reference_summary"]["categories"]["project-dependency"] == 1
+    assert registry["reference_summary"]["handlings"]["expand_closure"] == 1
     assert app_file["unresolved_imports"] == []
     assert payload["config_suggestions"]["import_map"] == []
+
+
+def test_doctor_dependency_boundaries_classify_import_handling(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "src"
+    app_root = source / "com" / "acme" / "app"
+    shared_root = source / "com" / "acme" / "shared"
+    app_root.mkdir(parents=True)
+    shared_root.mkdir(parents=True)
+    (shared_root / "Helper.java").write_text("package com.acme.shared; public class Helper {}")
+    (app_root / "UsesImports.java").write_text(
+        """
+        package com.acme.app;
+        import com.acme.shared.*;
+        import com.configured.Client;
+        import com.external.PaymentClient;
+        import java.time.Instant;
+        import javax.jms.Message;
+        import org.springframework.stereotype.Service;
+        public class UsesImports {
+            Instant instant;
+            Message message;
+            PaymentClient paymentClient;
+        }
+        """,
+    )
+    cfg = (
+        ConfigLoader()
+        .add_mapping({"import_map": {"com.configured.Client": "configured.Client"}})
+        .build()
+    )
+
+    payload = assess_project(source, cfg=cfg).payload
+
+    uses_imports = next(
+        item for item in payload["files"] if item["path"].endswith("UsesImports.java")
+    )
+    boundaries = {item["reference"]: item for item in uses_imports["dependency_boundaries"]}
+    assert boundaries["com.configured.Client"]["category"] == "configured"
+    assert boundaries["com.configured.Client"]["handling"] == "configured"
+    assert boundaries["com.configured.Client"]["unresolved"] is False
+    assert boundaries["com.acme.shared"]["category"] == "project-wildcard"
+    assert boundaries["com.acme.shared"]["origin"] == "ambiguous_project"
+    assert boundaries["com.acme.shared"]["candidate_symbols"] == ["com.acme.shared.Helper"]
+    assert boundaries["java.time.Instant"]["category"] == "jdk-lowering"
+    assert boundaries["java.time.Instant"]["handling"] == "lower_in_core"
+    assert boundaries["javax.jms.Message"]["category"] == "platform-boundary"
+    assert boundaries["org.springframework.stereotype.Service"]["category"] == "framework-boundary"
+    assert boundaries["com.external.PaymentClient"]["category"] == "external-import"
+
+    assert {item["category"] for item in uses_imports["unresolved_imports"]} == {
+        "external-import",
+        "framework-boundary",
+        "platform-boundary",
+        "project-wildcard",
+    }
+    assert {item["java_import"] for item in payload["config_suggestions"]["import_map"]} == {
+        "com.external.PaymentClient",
+        "javax.jms.Message",
+        "org.springframework.stereotype.Service",
+    }
+    assert payload["dependency_registry"]["reference_summary"]["categories"] == {
+        "configured": 1,
+        "project-dependency": 0,
+        "project-wildcard": 1,
+        "jdk-lowering": 1,
+        "framework-boundary": 1,
+        "platform-boundary": 1,
+        "external-import": 1,
+    }
 
 
 def test_doctor_assessment_reports_source_only_project_structure(tmp_path: Path) -> None:
