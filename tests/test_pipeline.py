@@ -1306,14 +1306,14 @@ def test_translate_directory_incremental_retranslates_missing_state_entry(
     source = tmp_path / "src"
     output = tmp_path / "out"
     source.mkdir()
-    (source / "A.java").write_text("package com.example; public class A {}")
-    (source / "B.java").write_text("package com.example; public class B {}")
+    (source / "A.java").write_text("package com.example; public class A {}", encoding="utf-8")
+    (source / "B.java").write_text("package com.example; public class B {}", encoding="utf-8")
 
     first = translate_directory(source, output, cfg=CFG, use_llm=False, validate=False)
     for result in first.files:
         assert result.output_path is not None
         result.output_path.parent.mkdir(parents=True, exist_ok=True)
-        result.output_path.write_text(result.python_source)
+        result.output_path.write_text(result.python_source, encoding="utf-8")
     entries = {
         source_key(result.source_path, source): entry_from_result(
             result,
@@ -1351,13 +1351,16 @@ def test_incremental_state_round_trips_skipped_confidence_and_llm(
     source = tmp_path / "src"
     output = tmp_path / "out"
     source.mkdir()
-    (source / "Known.java").write_text("package com.example; public class Known {}")
+    (source / "Known.java").write_text(
+        "package com.example; public class Known {}",
+        encoding="utf-8",
+    )
 
     first = translate_directory(source, output, cfg=CFG, use_llm=False, validate=False)
     only = first.files[0]
     assert only.output_path is not None
     only.output_path.parent.mkdir(parents=True, exist_ok=True)
-    only.output_path.write_text(only.python_source)
+    only.output_path.write_text(only.python_source, encoding="utf-8")
     entry = replace(
         entry_from_result(only, source_root=source, output_root=output),
         confidence=0.37,
