@@ -33,26 +33,26 @@ _DIAGNOSTIC_CLUSTER_MIN_COUNT = 2
 _CLUSTER_CATEGORY_HINTS: dict[str, list[str]] = {
     "missing_receiver_type": [
         "j2py/translate/name_resolution.py",
-        "j2py/translate/expr_collection_calls.py",
+        "j2py/translate/expr/collection_calls.py",
     ],
     "opaque_receiver_shape": [
         "j2py/translate/name_resolution.py",
-        "j2py/translate/expr_collection_calls.py",
+        "j2py/translate/expr/collection_calls.py",
     ],
     "wildcard_static_import_unresolved": [
         "j2py/translate/skeleton.py",
-        "j2py/translate/expr_calls.py",
-        "j2py/translate/expr_static_calls.py",
+        "j2py/translate/expr/calls.py",
+        "j2py/translate/expr/static_calls.py",
     ],
     "overload_erasure_collision": [
-        "j2py/translate/expr_calls.py",
-        "j2py/translate/overload_dispatch.py",
-        "j2py/translate/overloads.py",
+        "j2py/translate/expr/calls.py",
+        "j2py/translate/overload/dispatch.py",
+        "j2py/translate/overload/__init__.py",
     ],
-    "jdbc-boundary": ["j2py/translate/expr_jdbc_calls.py"],
-    "spring-jdbc-row-mapper": ["j2py/translate/expr_jdbc_calls.py"],
-    "spring-jdbc-sqlalchemy": ["j2py/translate/expr_jdbc_calls.py"],
-    "spring-jdbc-sqlalchemy-todo": ["j2py/translate/expr_jdbc_calls.py"],
+    "jdbc-boundary": ["j2py/translate/expr/jdbc_calls.py"],
+    "spring-jdbc-row-mapper": ["j2py/translate/expr/jdbc_calls.py"],
+    "spring-jdbc-sqlalchemy": ["j2py/translate/expr/jdbc_calls.py"],
+    "spring-jdbc-sqlalchemy-todo": ["j2py/translate/expr/jdbc_calls.py"],
 }
 
 _CLUSTER_REASON_PATTERNS: tuple[tuple[str, re.Pattern[str], str | None, list[str]], ...] = (
@@ -63,14 +63,14 @@ _CLUSTER_REASON_PATTERNS: tuple[tuple[str, re.Pattern[str], str | None, list[str
             r"integer division translated with floor division; verify truncation semantics"
         ),
         "division requires numeric type certainty",
-        ["j2py/translate/expr_binary.py"],
+        ["j2py/translate/expr/binary.py"],
     ),
     (
         "ambiguous-collection-get",
         re.compile(r"ambiguous get invocation requires receiver collection type"),
         "ambiguous get invocation requires receiver collection type",
         [
-            "j2py/translate/expr_collection_calls.py",
+            "j2py/translate/expr/collection_calls.py",
             "j2py/translate/name_resolution.py",
         ],
     ),
@@ -78,19 +78,19 @@ _CLUSTER_REASON_PATTERNS: tuple[tuple[str, re.Pattern[str], str | None, list[str
         "unknown-static-import",
         re.compile(r"^unknown static import "),
         "wildcard static import unresolved",
-        ["j2py/translate/expr_static_calls.py", "j2py/translate/skeleton.py"],
+        ["j2py/translate/expr/static_calls.py", "j2py/translate/skeleton.py"],
     ),
     (
         "unsupported-annotation-member",
         re.compile(r"^unsupported annotation member"),
         "unsupported annotation member",
-        ["j2py/translate/class_annotations.py", "j2py/translate/class_fields.py"],
+        ["j2py/translate/classes/annotations.py", "j2py/translate/classes/fields.py"],
     ),
     (
         "overload-call-mixed-args",
         re.compile(r"overload call .+ lacks source Java argument types"),
         "overload call missing argument-type facts",
-        ["j2py/translate/expr_calls.py", "j2py/translate/overloads.py"],
+        ["j2py/translate/expr/calls.py", "j2py/translate/overload/__init__.py"],
     ),
 )
 _CLUSTER_OWNER_FALLBACK = ["j2py/translate"]

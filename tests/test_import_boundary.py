@@ -33,6 +33,21 @@ WIRE_PKG = "j2py.wire"
 CONTRACT_MODULE = "j2py.wiring_contract"
 PLUGINS_PKG = "j2py.framework_plugins"
 
+TRANSLATE_ROOT = PKG_ROOT / "translate"
+TRANSLATE_DOMAIN_ROOT_MODULES = {
+    "classes.py",
+    "expressions.py",
+    "overloads.py",
+    "statements.py",
+}
+TRANSLATE_DOMAIN_PREFIXES = (
+    "class_",
+    "expr_",
+    "overload_",
+    "stmt_",
+    "stream_",
+)
+
 
 def _module_name(path: Path) -> str:
     rel = path.relative_to(REPO_ROOT).with_suffix("")
@@ -97,6 +112,32 @@ def test_doctor_subsystem_uses_package_namespace() -> None:
     root_modules = sorted(path.name for path in PKG_ROOT.glob("doctor_*.py"))
     assert not root_modules, (
         "doctor implementation modules belong under j2py/doctor/: " + ", ".join(root_modules)
+    )
+
+
+def test_translate_domain_modules_use_package_namespaces() -> None:
+    expected_packages = ("classes", "expr", "overload", "stmt", "stream")
+    missing = [
+        f"{package}/__init__.py"
+        for package in expected_packages
+        if not (TRANSLATE_ROOT / package / "__init__.py").exists()
+    ]
+    missing.extend(
+        f"{package}/facade.py"
+        for package in expected_packages
+        if not (TRANSLATE_ROOT / package / "facade.py").exists()
+    )
+    assert not missing, "expected translate domain packages: " + ", ".join(missing)
+
+    root_domain_modules = sorted(
+        path.name
+        for path in TRANSLATE_ROOT.glob("*.py")
+        if path.name in TRANSLATE_DOMAIN_ROOT_MODULES
+        or path.name.startswith(TRANSLATE_DOMAIN_PREFIXES)
+    )
+    assert not root_domain_modules, (
+        "translate domain modules belong under "
+        "j2py/translate/{classes,expr,overload,stmt,stream}/: " + ", ".join(root_domain_modules)
     )
 
 

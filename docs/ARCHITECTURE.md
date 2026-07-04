@@ -24,44 +24,45 @@ Java source file(s)
 │   ├── rules/types.py   Java type → Python type hint   │
 │   ├── rules/naming.py  camelCase → snake_case          │
 │   ├── rules/literals.py null/true/false/chars         │
-│   ├── classes.py           Class declaration facade / router
-│   ├── class_enums.py       Enum emission
-│   ├── class_interfaces.py  Protocol (interface) emission
-│   ├── class_annotations.py Annotation type emission
+│   ├── classes/             Class declaration facade and class-body modules
+│   │   ├── facade.py        Class declaration routing implementation
+│   │   ├── enums.py         Enum emission
+│   │   ├── interfaces.py    Protocol (interface) emission
+│   │   ├── annotations.py   Annotation type emission
+│   │   ├── members.py       Member index, Javadoc, static dispatch
+│   │   ├── methods.py       Method/constructor emission
+│   │   ├── nested.py        Nested type emission
+│   │   ├── fields.py        Field extraction/emission
+│   │   └── model.py         Shared dataclasses
 │   ├── framework_annotations.py Config-driven annotation_map lowering
-│   ├── class_members.py     Member index, Javadoc, static dispatch
-│   ├── class_methods.py     Method/constructor emission
-│   ├── overload_guards.py   Overload runtime guard helpers
-│   ├── overload_equivalence.py Overload branch equivalence helpers
-│   ├── class_nested.py      Nested type emission
-│   ├── class_fields.py      Field extraction/emission
-│   ├── class_model.py       Shared dataclasses
+│   ├── overload/            Overload facade and dispatch helpers
+│   │   ├── facade.py        Overload routing implementation
+│   │   ├── guards.py        Overload runtime guard helpers
+│   │   └── equivalence.py   Overload branch equivalence helpers
 │   ├── name_resolution.py   Deterministic partial name binding
 │   ├── member_resolution.py Static import/member binding helpers
-│   ├── statements.py        Statement facade / router
-│   ├── stmt_control.py      if/for/while/do control-flow lowering
-│   ├── stmt_exceptions.py   try/catch/throw and try-with-resources lowering
-│   ├── stmt_switch.py       switch statement lowering and fall-through diagnostics
-│   ├── stmt_sync.py         synchronized block lowering
-│   ├── expressions.py       Expression facade / router
-│   ├── expr_access.py       Identifiers, fields, arrays, casts, instanceof
-│   ├── expr_calls.py        Method invocation facade / router
-│   ├── expr_collection_calls.py Collection-like add/get call lowering
-│   ├── expr_jdk_calls.py    JDK/platform static and instance call shims
-│   ├── expr_static_calls.py Static and static-import call dispatch
-│   ├── expr_lambdas.py      Lambdas and method references
-│   ├── expr_objects.py      Object and anonymous-class creation
-│   ├── expr_ops.py          Operator/conditional facade / router
-│   ├── expr_assignments.py  Assignment expression lowering
-│   ├── expr_binary.py       Binary operator lowering
-│   ├── expr_conditionals.py Ternary expression lowering
-│   ├── expr_switch.py       Switch expression lowering
-│   ├── expr_unary.py        Unary and update expression lowering
-│   ├── expr_streams.py      Stream pipeline facade / router
-│   ├── stream_sources.py    Stream source chains and item naming
-│   ├── stream_ops.py        Stream intermediate operations and state
-│   ├── stream_collectors.py Stream terminal collector lowering
-│   └── expr_types.py        Best-effort expression type helpers
+│   ├── stmt/                Statement facade and statement-family modules
+│   │   ├── facade.py        Statement routing implementation
+│   │   ├── control.py       if/for/while/do control-flow lowering
+│   │   ├── exceptions.py    try/catch/throw and try-with-resources lowering
+│   │   ├── switch.py        switch statement lowering and fall-through diagnostics
+│   │   └── sync.py          synchronized block lowering
+│   ├── expr/                Expression facade and expression-family modules
+│   │   ├── facade.py        Expression routing implementation
+│   │   ├── access.py        Identifiers, fields, arrays, casts, instanceof
+│   │   ├── calls.py         Method invocation facade / router
+│   │   ├── collection_calls.py Collection-like add/get call lowering
+│   │   ├── jdk_calls.py     JDK/platform static and instance call shims
+│   │   ├── static_calls.py  Static and static-import call dispatch
+│   │   ├── lambdas.py       Lambdas and method references
+│   │   ├── objects.py       Object and anonymous-class creation
+│   │   ├── ops.py           Operator/conditional facade / router
+│   │   └── types.py         Best-effort expression type helpers
+│   └── stream/              Stream pipeline facade and lowering modules
+│       ├── facade.py        Stream pipeline routing implementation
+│       ├── sources.py       Stream source chains and item naming
+│       ├── ops.py           Stream intermediate operations and state
+│       └── collectors.py    Stream terminal collector lowering
 │                                                       │
 │   Returns source, diagnostics, and coverage           │
 └───────┬───────────────────────────────────────────────┘
@@ -107,45 +108,49 @@ Java source file(s)
 - `skeleton.py`: orchestrates the rule layer; returns source, diagnostics, and coverage
   - `coverage = 1.0` means the rule layer handled everything; LLM is skipped
   - Also exposes structured diagnostics via `translate_skeleton_with_diagnostics`
-- `classes.py` is the class-declaration facade; `class_enums.py`, `class_interfaces.py`,
-  `class_annotations.py`, `class_members.py`, `class_methods.py`, and `class_nested.py`
-  hold declaration-kind emitters and shared helpers.
-- Overload translation (ADR 0006/0009/0013) lives in the `overloads.py` facade plus the
-  focused `overload_classification.py`, `overload_merge.py`, `overload_dispatch.py`,
-  `overload_signatures.py`, `overload_guards.py`, and `overload_equivalence.py` modules;
-  `class_methods.py` routes overloaded method groups through it. Smaller shared helpers
+- `classes/` is the class-declaration package. Its lazy `__init__.py` exposes
+  `facade.py`, which routes to
+  `enums.py`, `interfaces.py`, `annotations.py`, `members.py`, `methods.py`,
+  `fields.py`, and `nested.py`; shared class dataclasses live in `model.py`.
+- Overload translation (ADR 0006/0009/0013) lives in the `overload/` package
+  `facade.py` plus the focused `classification.py`, `merge.py`, `dispatch.py`, `signatures.py`,
+  `guards.py`, and `equivalence.py` modules; `classes/methods.py` routes overloaded
+  method groups through it. Smaller shared helpers
   include `annotation_emit.py`, `comments.py`, `node_utils.py`, and `diagnostics.py`.
 - `framework_annotations.py` owns opt-in `annotation_map` lowering: configured Java
   annotations can emit Python decorators, base classes, field comments, constructor
   injection parameters, imports, and mapped diagnostics. Unmapped annotations keep the
   Tier 1 visibility behavior.
-- `statements.py` is the statement facade/router. It owns simple statement forms
+- `stmt/` is the statement package. Its lazy `__init__.py` exposes `facade.py`, which
+  owns simple statement forms
   directly (for example returns, local variables, `break`, `continue`, and nested type
   declarations) and delegates larger families to focused modules:
-  - `stmt_control.py`: enhanced/classic `for`, `if`, `while`, and `do-while`
-  - `stmt_exceptions.py`: `try`, `try`-with-resources, `catch`, and `throw`
-  - `stmt_switch.py`: switch statements, fall-through lowering, and explicit switch
+  - `control.py`: enhanced/classic `for`, `if`, `while`, and `do-while`
+  - `exceptions.py`: `try`, `try`-with-resources, `catch`, and `throw`
+  - `switch.py`: switch statements, fall-through lowering, and explicit switch
     diagnostics
-  - `stmt_sync.py`: synchronized-block lowering
-- `expressions.py` is the expression facade/router. It owns literals, simple names for
+  - `sync.py`: synchronized-block lowering
+- `expr/` is the expression package. Its lazy `__init__.py` exposes `facade.py`, which
+  owns literals, simple names for
   built-in Java node forms, and unsupported-expression TODO sentinels; focused families
   live in:
-  - `expr_access.py`: identifiers, field/array access, array creation, casts, class
+  - `access.py`: identifiers, field/array access, array creation, casts, class
     literals, and `instanceof`
-  - `expr_calls.py`: method invocation routing. Collection-like receiver calls live in
-    `expr_collection_calls.py`, JDK/platform static and instance call shims live in
-    `expr_jdk_calls.py`, and static/static-import dispatch lives in
-    `expr_static_calls.py`.
-  - `expr_lambdas.py`: lambdas and method references
-  - `expr_objects.py`: object construction and anonymous classes
-  - `expr_ops.py`: operator and conditional routing. Assignments live in
-    `expr_assignments.py`, binary operators in `expr_binary.py`, ternaries in
-    `expr_conditionals.py`, switch expressions in `expr_switch.py`, and unary/update
-    expressions in `expr_unary.py`.
-  - `expr_streams.py`: stream pipeline routing. Source-chain discovery and item naming
-    live in `stream_sources.py`, intermediate operation state and lowering live in
-    `stream_ops.py`, and terminal collector lowering lives in `stream_collectors.py`.
-  - `expr_types.py`: best-effort expression type inference helpers
+  - `calls.py`: method invocation routing. Collection-like receiver calls live in
+    `collection_calls.py`, JDK/platform static and instance call shims live in
+    `jdk_calls.py`, JDBC call scaffolds live in `jdbc_calls.py`, and
+    static/static-import dispatch lives in `static_calls.py`.
+  - `lambdas.py`: lambdas and method references
+  - `objects.py`: object construction and anonymous classes
+  - `ops.py`: operator and conditional routing. Assignments live in `assignments.py`,
+    binary operators in `binary.py`, ternaries in `conditionals.py`, switch expressions
+    in `switch.py`, and unary/update expressions in `unary.py`.
+  - `types.py`: best-effort expression type inference helpers
+- `stream/` is the stream pipeline package. Its lazy `__init__.py` exposes `facade.py`,
+  which routes pipelines;
+  source-chain discovery and item naming live in `sources.py`, intermediate operation
+  state and lowering live in `ops.py`, and terminal collector lowering lives in
+  `collectors.py`.
 - Contributor import rule: route new statement and expression node kinds through the
   facade (`translate_statement` / `translate_expression`) so callers have one stable
   entry point and diagnostics/import side effects remain centralized. Add implementation
@@ -159,7 +164,7 @@ Java source file(s)
   identifiers, while `member_resolution.py` owns static import/member binding helpers
   used by call lowering. `skeleton.py` builds file-level `FileNameBindings` from the
   current file, config import maps, package name, compilation-unit types, and static
-  imports; `TranslationContext` carries a `NameResolver`; `expr_access.py` asks the
+  imports; `TranslationContext` carries a `NameResolver`; `expr/access.py` asks the
   resolver for each identifier and records required generated imports through
   `TranslationDiagnostics.imports` only when a referenced binding is emitted.
   This is intentionally not a full Java compiler resolver: it does not expand

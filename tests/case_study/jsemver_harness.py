@@ -35,14 +35,14 @@ from j2py.analyze.symbols import extract_symbols
 from j2py.config.loader import ConfigLoader
 from j2py.parse.java_ast import parse_source
 from j2py.pipeline import translate_file
-from j2py.translate.class_members import (
+from j2py.translate.classes import collect_file_class_static_methods
+from j2py.translate.classes.members import (
     collect_file_class_declarations,
     collect_file_class_static_instance_aliases,
     merge_class_declaration_indexes,
     merge_class_static_instance_alias_indexes,
     merge_class_static_method_indexes,
 )
-from j2py.translate.classes import collect_file_class_static_methods
 from j2py.translate.skeleton import translate_skeleton_with_diagnostics
 
 # Translated files emit ``from j2py_runtime import overloaded``; register the module

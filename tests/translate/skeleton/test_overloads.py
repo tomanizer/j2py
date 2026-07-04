@@ -2115,7 +2115,7 @@ def test_static_instance_collision_module_index_merges_parent_from_other_unit() 
     from j2py.analyze.symbols import extract_symbols
     from j2py.config.loader import ConfigLoader
     from j2py.parse.java_ast import parse_source
-    from j2py.translate.class_members import (
+    from j2py.translate.classes.members import (
         collect_file_class_declarations,
         collect_file_class_static_instance_aliases,
         collect_file_class_static_methods,
@@ -2179,7 +2179,7 @@ def test_class_qualified_static_instance_collision_uses_module_alias() -> None:
     from j2py.analyze.symbols import extract_symbols
     from j2py.config.loader import ConfigLoader
     from j2py.parse.java_ast import parse_source
-    from j2py.translate.class_members import (
+    from j2py.translate.classes.members import (
         collect_file_class_declarations,
         collect_file_class_static_instance_aliases,
         collect_file_class_static_methods,

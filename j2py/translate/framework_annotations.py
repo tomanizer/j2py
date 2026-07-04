@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from j2py.config.loader import AnnotationMapEntry, TranslationConfig
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_emit import annotation_nodes
-from j2py.translate.class_model import FieldInfo, ParameterInfo
+from j2py.translate.classes.model import FieldInfo, ParameterInfo
 from j2py.translate.diagnostics import TranslationDiagnostics
 from j2py.translate.node_utils import first_child_by_type
 

@@ -8,19 +8,19 @@ from dataclasses import dataclass
 from j2py.analyze.symbols import FileSymbols
 from j2py.config.loader import TranslationConfig
 from j2py.parse.java_ast import JavaNode, ParsedFile
-from j2py.translate.class_environment import ClassTranslationEnvironment
-from j2py.translate.class_fields import (
+from j2py.translate.classes.environment import ClassTranslationEnvironment
+from j2py.translate.classes.facade import collect_file_class_static_methods, translate_class
+from j2py.translate.classes.fields import (
     _collect_declared_type_fields,
     _collect_declared_type_java_fields,
 )
-from j2py.translate.class_interfaces import interface_type_var_plan
-from j2py.translate.class_members import (
+from j2py.translate.classes.interfaces import interface_type_var_plan
+from j2py.translate.classes.members import (
     collect_file_class_declarations,
     collect_file_class_static_instance_aliases,
 )
-from j2py.translate.class_methods import collect_declared_type_method_return_types
-from j2py.translate.class_model import TYPE_DECLARATION_NODES
-from j2py.translate.classes import collect_file_class_static_methods, translate_class
+from j2py.translate.classes.methods import collect_declared_type_method_return_types
+from j2py.translate.classes.model import TYPE_DECLARATION_NODES
 from j2py.translate.comments import is_comment, is_javadoc_comment
 from j2py.translate.diagnostics import TranslationDiagnostics
 from j2py.translate.member_resolution import (

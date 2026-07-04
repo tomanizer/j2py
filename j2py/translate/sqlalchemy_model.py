@@ -8,7 +8,7 @@ from j2py.config.loader import TranslationConfig
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_emit import annotation_nodes
 from j2py.translate.bean_validation import is_required_field
-from j2py.translate.class_model import FieldInfo
+from j2py.translate.classes.model import FieldInfo
 from j2py.translate.diagnostics import TranslationDiagnostics
 from j2py.translate.framework_annotations import (
     annotation_map_entry,

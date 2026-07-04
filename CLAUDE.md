@@ -35,8 +35,8 @@ Java source
     │
     ▼
 [translate/]  ① Rule-based skeleton (translate/skeleton.py) — target ~70% coverage
-              ② Direct visitors: classes.py facade, class_* modules, statements.py,
-                 expressions.py facade, expr_* modules
+              ② Direct visitors: classes/ facade, stmt/ facade, expr/ facade,
+                 overload/ modules, stream/ modules
               ③ Rules/helpers: name_resolution.py, types, naming, literals
     │
     ▼
@@ -51,20 +51,20 @@ Python output
 ```
 
 The rule layer (`translate/skeleton.py`) is implemented and handles many common Java
-structures, but it remains incomplete. New deterministic translation work belongs in the
-split class modules (`class_members.py`, `class_methods.py`, `class_enums.py`, etc.),
-`statements.py`, the split expression modules (`expr_access.py`, `expr_calls.py`,
-`expr_lambdas.py`, `expr_objects.py`, `expr_ops.py`, `expr_streams.py`,
-`expr_types.py`), or pure helpers under `translate/rules/`. For method calls,
-`expr_calls.py` is the router; collection-like calls live in
-`expr_collection_calls.py`, JDK/platform calls in `expr_jdk_calls.py`, and
-static/static-import calls in `expr_static_calls.py`. For operators and conditionals,
-`expr_ops.py` is the router; assignments, binary operators, ternaries, switch expressions,
-and unary/update expressions live in `expr_assignments.py`, `expr_binary.py`,
-`expr_conditionals.py`, `expr_switch.py`, and `expr_unary.py`. For streams,
-`expr_streams.py` routes pipelines while `stream_sources.py`, `stream_ops.py`, and
-`stream_collectors.py` own source-chain, intermediate-operation, and terminal-collector
-lowering.
+structures, but it remains incomplete. New deterministic translation work belongs in
+`translate/classes/`, `translate/stmt/`, `translate/expr/`, `translate/stream/`, or pure
+helpers under `translate/rules/`. For method calls, `translate/expr/calls.py` is the
+router; collection-like calls live in `translate/expr/collection_calls.py`, JDK/platform
+calls in `translate/expr/jdk_calls.py`, JDBC call scaffolds in `translate/expr/jdbc_calls.py`,
+and static/static-import calls in `translate/expr/static_calls.py`. For operators and
+conditionals, `translate/expr/ops.py` is the router; assignments, binary operators,
+ternaries, switch expressions, and unary/update expressions live in
+`translate/expr/assignments.py`, `translate/expr/binary.py`,
+`translate/expr/conditionals.py`, `translate/expr/switch.py`, and
+`translate/expr/unary.py`. For streams, `translate/stream/__init__.py` routes pipelines
+while `translate/stream/sources.py`, `translate/stream/ops.py`, and
+`translate/stream/collectors.py` own source-chain, intermediate-operation, and
+terminal-collector lowering.
 Deterministic name-binding work belongs in `translate/name_resolution.py`. The earlier
 selector/transform prototype has been removed. See
 [ADR 0003](docs/decisions/0003-layered-translation-pipeline.md),

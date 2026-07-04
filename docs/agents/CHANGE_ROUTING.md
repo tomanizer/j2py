@@ -12,10 +12,10 @@ Read:
 
 Edit:
 
-- `j2py/translate/class_*` for class constructs
-- `j2py/translate/statements.py`, `j2py/translate/stmt_*` for statements
-- `j2py/translate/expressions.py`, `j2py/translate/expr_*` for expressions
-- `j2py/translate/stream_*`, `j2py/translate/expr_streams.py` for streams
+- `j2py/translate/classes/` for class constructs
+- `j2py/translate/stmt/` for statements
+- `j2py/translate/expr/` for expressions
+- `j2py/translate/stream/` for streams
 - `j2py/translate/rules/` for pure helpers
 - `j2py/translate/runtime/j2py_runtime.py` for emitted runtime helpers
 - `tests/fixtures/java/`, `tests/fixtures/python/`

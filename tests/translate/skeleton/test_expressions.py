@@ -8,7 +8,7 @@ import j2py.translate.runtime.j2py_runtime as _j2py_runtime_module
 from j2py.analyze.symbols import extract_symbols
 from j2py.parse.java_ast import parse_file, parse_source
 from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
-from j2py.translate.expr_types import infer_expression_py_type
+from j2py.translate.expr.types import infer_expression_py_type
 from j2py.translate.skeleton import translate_skeleton_with_diagnostics
 from tests.translate.skeleton.helpers import (
     CFG,

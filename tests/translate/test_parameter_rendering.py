@@ -1,6 +1,6 @@
 from j2py.config.loader import TranslationConfig
-from j2py.translate.class_methods import render_parameter_list
-from j2py.translate.class_model import ParameterInfo
+from j2py.translate.classes.methods import render_parameter_list
+from j2py.translate.classes.model import ParameterInfo
 from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
 
 

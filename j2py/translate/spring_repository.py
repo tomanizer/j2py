@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from j2py.config.loader import TranslationConfig
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_emit import annotation_nodes
-from j2py.translate.class_environment import ClassTranslationEnvironment
-from j2py.translate.class_methods import parameter_infos, return_type, signature
+from j2py.translate.classes.environment import ClassTranslationEnvironment
+from j2py.translate.classes.methods import parameter_infos, return_type, signature
 from j2py.translate.diagnostics import TranslationDiagnostics
 from j2py.translate.framework_annotations import (
     annotation_simple_name,

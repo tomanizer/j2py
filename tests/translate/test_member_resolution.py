@@ -3,8 +3,8 @@
 from j2py.config.loader import MemberMapEntry
 from j2py.parse.java_ast import parse_source
 from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
-from j2py.translate.expr_static_calls import translate_static_imported_method
-from j2py.translate.expr_types import infer_expression_py_type
+from j2py.translate.expr.static_calls import translate_static_imported_method
+from j2py.translate.expr.types import infer_expression_py_type
 from j2py.translate.member_resolution import (
     configured_member_binding,
     java_type_shape,

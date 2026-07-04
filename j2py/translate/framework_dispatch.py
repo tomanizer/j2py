@@ -16,7 +16,7 @@ from j2py.framework import (
 )
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_emit import annotation_nodes
-from j2py.translate.class_model import FieldInfo, ParameterInfo
+from j2py.translate.classes.model import FieldInfo, ParameterInfo
 from j2py.translate.diagnostics import TranslationDiagnostics
 from j2py.translate.framework_annotations import (
     annotation_full_name,
@@ -101,7 +101,7 @@ def resolve_method(
     py_name: str,
     indent: str,
 ) -> FrameworkTransformResult:
-    from j2py.translate.class_methods import parameter_infos, return_type
+    from j2py.translate.classes.methods import parameter_infos, return_type
 
     params = tuple(_framework_param(param) for param in parameter_infos(node, cfg))
     type_node = node.child_by_field("type")
