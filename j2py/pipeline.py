@@ -22,7 +22,12 @@ from j2py.llm.review import LlmReviewFinding
 from j2py.parse.java_ast import ParsedFile, parse_file
 from j2py.state import StateEntry
 from j2py.translate.diagnostics import TranslationDiagnostics
-from j2py.validate.checks import ValidationResult, validate_directory, validate_source
+from j2py.validate.checks import (
+    ValidationResult,
+    ValidationTier,
+    validate_directory,
+    validate_source,
+)
 from j2py.verify.structure import StructuralVerificationResult, verify_structure
 from j2py.wiring_contract import (
     WIRING_METADATA_SCHEMA_VERSION,
@@ -33,7 +38,6 @@ from j2py.wiring_contract import (
 
 PARSE_ERROR_LLM_SKIP_MSG = "Java parse errors detected; skipping LLM completion"
 LLM_REPAIR_RETRY_LIMIT = 2
-LlmPrevalidationMode = Literal["full", "syntax"]
 LLMProvider = Literal["anthropic", "gemini", "openai"]
 LlmReviewScope = Literal["all", "warnings", "low-confidence"]
 SEMANTIC_WARNING_CONFIDENCE_CAP = 0.99
@@ -130,6 +134,8 @@ def translate_file(
     llm_review: bool = False,
     llm_review_scope: LlmReviewScope = "all",
     validate: bool = True,
+    validation_tier: ValidationTier = "full",
+    validation_use_mypy_daemon: bool | None = None,
 ) -> TranslationResult:
     """Full pipeline: parse → analyse → rule-translate → (optionally) LLM-complete."""
     parsed = parse_file(path)
@@ -146,6 +152,11 @@ def translate_file(
         llm_review=llm_review,
         llm_review_scope=llm_review_scope,
         validate=validate,
+        validation_tier=validation_tier,
+        validation_use_mypy_daemon=_effective_validation_daemon(
+            cfg,
+            validation_use_mypy_daemon,
+        ),
         validation_path=path.with_suffix(".py"),
     )
 
@@ -162,10 +173,12 @@ def _translate_parsed_file(
     llm_review: bool,
     llm_review_scope: LlmReviewScope,
     validate: bool,
+    validation_tier: ValidationTier,
+    validation_use_mypy_daemon: bool | None,
     validation_path: Path,
     sibling_signatures: dict[str, str] | None = None,
     llm_semaphore: threading.Semaphore | None = None,
-    llm_prevalidation: LlmPrevalidationMode = "full",
+    llm_prevalidation: ValidationTier = "full",
 ) -> TranslationResult:
     """Translate a file using already-parsed AST and symbols."""
     parse_ok = not parsed.has_errors
@@ -190,13 +203,23 @@ def _translate_parsed_file(
         if coverage < 1.0:
             should_use_llm = True
             skeleton_pre_validation = (
-                validate_source(skeleton, path.with_suffix(".py"))
+                validate_source(
+                    skeleton,
+                    path.with_suffix(".py"),
+                    tier=llm_prevalidation,
+                    use_mypy_daemon=validation_use_mypy_daemon,
+                )
                 if llm_prevalidation == "full"
                 else None
             )
         else:
             if llm_prevalidation == "full":
-                pre = validate_source(skeleton, path.with_suffix(".py"))
+                pre = validate_source(
+                    skeleton,
+                    path.with_suffix(".py"),
+                    tier=llm_prevalidation,
+                    use_mypy_daemon=validation_use_mypy_daemon,
+                )
                 skeleton_pre_validation = pre
                 if not (pre.syntax_ok and pre.mypy_ok):
                     should_use_llm = True
@@ -233,7 +256,16 @@ def _translate_parsed_file(
                 base_url=cfg.llm_base_url,
             )
             used_llm = True
-            validation = validate_source(python_source, validation_path) if validate else None
+            validation = (
+                validate_source(
+                    python_source,
+                    validation_path,
+                    tier=validation_tier,
+                    use_mypy_daemon=validation_use_mypy_daemon,
+                )
+                if validate
+                else None
+            )
             structural_verification = verify_structure(symbols, python_source)
             for _ in range(LLM_REPAIR_RETRY_LIMIT):
                 feedback = _post_llm_feedback(validation, structural_verification)
@@ -254,7 +286,16 @@ def _translate_parsed_file(
                     provider=llm_provider,
                     base_url=cfg.llm_base_url,
                 )
-                validation = validate_source(python_source, validation_path) if validate else None
+                validation = (
+                    validate_source(
+                        python_source,
+                        validation_path,
+                        tier=validation_tier,
+                        use_mypy_daemon=validation_use_mypy_daemon,
+                    )
+                    if validate
+                    else None
+                )
                 structural_verification = verify_structure(symbols, python_source)
         finally:
             reset_usage_source_path(usage_token)
@@ -275,7 +316,16 @@ def _translate_parsed_file(
     else:
         python_source = skeleton
         used_llm = False
-        validation = validate_source(python_source, validation_path) if validate else None
+        validation = (
+            validate_source(
+                python_source,
+                validation_path,
+                tier=validation_tier,
+                use_mypy_daemon=validation_use_mypy_daemon,
+            )
+            if validate
+            else None
+        )
         structural_verification = None
 
     confidence = _surface_confidence(
@@ -415,6 +465,8 @@ def _surface_confidence(
     if validation is not None and not validation.syntax_ok:
         # Syntactically invalid Python is never reviewable — confidence must be 0.
         return 0.0
+    if validation is not None and validation.skipped_by_tier:
+        confidence = min(confidence, REVIEW_REQUIRED_CONFIDENCE_CAP)
     if validation is not None and not validation.ok:
         confidence = min(confidence, REVIEW_REQUIRED_CONFIDENCE_CAP)
     if structural_verification is not None and not structural_verification.ok:
@@ -513,12 +565,18 @@ def translate_directory(
     llm_review: bool = False,
     llm_review_scope: LlmReviewScope = "all",
     validate: bool = True,
+    validation_tier: ValidationTier = "full",
+    validation_use_mypy_daemon: bool | None = None,
     workers: int | None = None,
     llm_concurrency: int | None = None,
     incremental: bool = False,
 ) -> DirectoryTranslationResult:
     """Translate a directory using dependency order and package-relative outputs."""
     effective_model, effective_provider = _resolve_llm_runtime(cfg, model, llm_provider)
+    effective_validation_use_mypy_daemon = _effective_validation_daemon(
+        cfg,
+        validation_use_mypy_daemon,
+    )
     java_files = sorted(source_root.rglob("*.java"))
     parsed_files = [parse_file(path) for path in java_files]
     parsed_by_path = dict(zip(java_files, parsed_files, strict=True))
@@ -544,8 +602,8 @@ def translate_directory(
         from j2py.state import load_state
 
         previous_state = load_state(output_root)
-    skip_paths = (
-        _incremental_skip_paths(
+    skip_entries = (
+        _incremental_skip_entries(
             java_files,
             source_root=source_root,
             output_root=output_root,
@@ -554,7 +612,7 @@ def translate_directory(
             previous=previous_state,
         )
         if incremental
-        else set()
+        else {}
     )
 
     results: list[TranslationResult] = []
@@ -568,7 +626,7 @@ def translate_directory(
 
         translated = _translate_ready_paths(
             ready,
-            skip_paths=skip_paths,
+            skip_entries=skip_entries,
             source_root=source_root,
             output_root=output_root,
             symbols_by_path=symbols_by_path,
@@ -580,10 +638,10 @@ def translate_directory(
             llm_review=llm_review,
             llm_review_scope=llm_review_scope,
             validate_for_review=validate and llm_review,
+            validation_use_mypy_daemon=effective_validation_use_mypy_daemon,
             sibling_signatures=sibling_signatures,
             workers=effective_workers,
             llm_semaphore=llm_semaphore,
-            previous_state=previous_state,
         )
         for result in translated:
             results.append(result)
@@ -600,7 +658,9 @@ def translate_directory(
                 result.output_path: result.python_source
                 for result in results
                 if result.output_path is not None and not result.skipped
-            }
+            },
+            tier=validation_tier,
+            use_mypy_daemon=effective_validation_use_mypy_daemon,
         )
         for result in results:
             if result.output_path is not None and result.output_path in validation_results:
@@ -635,10 +695,19 @@ def _resolve_llm_runtime(
     return effective_model, provider
 
 
+def _effective_validation_daemon(
+    cfg: TranslationConfig,
+    override: bool | None,
+) -> bool | None:
+    if override is not None:
+        return override
+    return True if cfg.validation_use_mypy_daemon else None
+
+
 def _translate_ready_paths(
     paths: list[Path],
     *,
-    skip_paths: set[Path],
+    skip_entries: dict[Path, StateEntry],
     source_root: Path,
     output_root: Path,
     symbols_by_path: dict[Path, FileSymbols],
@@ -650,25 +719,23 @@ def _translate_ready_paths(
     llm_review: bool,
     llm_review_scope: LlmReviewScope,
     validate_for_review: bool,
+    validation_use_mypy_daemon: bool | None,
     sibling_signatures: dict[str, dict[str, str]],
     workers: int,
     llm_semaphore: threading.Semaphore,
-    previous_state: dict[str, StateEntry],
 ) -> list[TranslationResult]:
-    from j2py.state import source_key
-
     ordered_results: dict[Path, TranslationResult] = {}
     to_translate: list[Path] = []
     for path in paths:
         symbols = symbols_by_path[path]
         output_path = output_root / _output_relative_path(path, symbols.package, source_root)
-        if path in skip_paths:
-            entry = previous_state.get(source_key(path, source_root))
+        entry = skip_entries.get(path)
+        if entry is not None:
             ordered_results[path] = TranslationResult(
                 source_path=path,
                 python_source=output_path.read_text(),
-                used_llm=entry.used_llm if entry is not None else False,
-                confidence=entry.confidence if entry is not None else 1.0,
+                used_llm=entry.used_llm,
+                confidence=entry.confidence,
                 output_path=output_path,
                 skipped=True,
             )
@@ -690,6 +757,8 @@ def _translate_ready_paths(
             llm_review=llm_review,
             llm_review_scope=llm_review_scope,
             validate=validate_for_review,
+            validation_tier="full",
+            validation_use_mypy_daemon=validation_use_mypy_daemon,
             validation_path=output_path,
             sibling_signatures=direct_sibling_signatures,
             llm_semaphore=llm_semaphore,
@@ -716,7 +785,7 @@ def _dependencies_for(path: Path, graph: nx.DiGraph) -> set[Path]:
     return {Path(item) for item in graph.successors(str(path))}
 
 
-def _incremental_skip_paths(
+def _incremental_skip_entries(
     java_files: list[Path],
     *,
     source_root: Path,
@@ -724,10 +793,10 @@ def _incremental_skip_paths(
     symbols_by_path: dict[Path, FileSymbols],
     graph: nx.DiGraph,
     previous: dict[str, StateEntry],
-) -> set[Path]:
+) -> dict[Path, StateEntry]:
     from j2py.state import sha256_file, source_key
 
-    unchanged: set[Path] = set()
+    unchanged: dict[Path, StateEntry] = {}
     for path in java_files:
         symbols = symbols_by_path[path]
         output_path = output_root / _output_relative_path(path, symbols.package, source_root)
@@ -735,13 +804,13 @@ def _incremental_skip_paths(
         if entry is None or not output_path.exists():
             continue
         if entry.sha256 == sha256_file(path):
-            unchanged.add(path)
-    changed = set(java_files) - unchanged
+            unchanged[path] = entry
+    changed = set(java_files) - set(unchanged)
     invalidated = set(changed)
     for path in changed:
         if str(path) in graph:
             invalidated.update(Path(item) for item in nx.ancestors(graph, str(path)))
-    return set(java_files) - invalidated
+    return {path: entry for path, entry in unchanged.items() if path not in invalidated}
 
 
 def _output_relative_path(path: Path, package: str, source_root: Path) -> Path:
