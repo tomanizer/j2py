@@ -7,6 +7,11 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ## Unreleased
 
+### Added
+- A reproducible `make perf-baseline` harness now generates performance baseline JSON
+  and Markdown from committed fixtures, with quick-mode smoke coverage in the release
+  baseline tests (#801).
+
 ## 0.8.1 - 2026-06-29
 
 0.8.1 is a patch beta release after 0.8.0. It ships correctness fixes and
