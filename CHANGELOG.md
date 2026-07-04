@@ -7,6 +7,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ## Unreleased
 
+### Added
+- Output validation now supports explicit `syntax`, `lint`, and `full` tiers plus opt-in
+  `dmypy` usage through `validation_use_mypy_daemon` or `J2PY_VALIDATE_DAEMON=1` (#802).
+
 ### Changed
 - Directory translation now uses dependency-counting scheduling and parallel
   parse/symbol extraction, letting independent subtrees progress without waiting for a

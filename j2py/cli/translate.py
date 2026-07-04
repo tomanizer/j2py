@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import typer
 from rich.progress import Progress, SpinnerColumn, TextColumn
@@ -25,6 +25,7 @@ from j2py.cli.output import (
     result_has_blocking_issues,
     result_payload,
 )
+from j2py.validate.checks import ValidationTier
 
 if TYPE_CHECKING:
     from j2py.config.loader import TranslationConfig
@@ -76,6 +77,11 @@ def translate(
     validate: bool = typer.Option(
         True, "--validate/--no-validate", help="Run mypy + ruff on output."
     ),
+    validation_tier: str | None = typer.Option(
+        None,
+        "--validation-tier",
+        help="Validation tier when --validate is enabled: syntax, lint, or full.",
+    ),
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Print translated output, do not write files."
     ),
@@ -122,6 +128,7 @@ def translate(
         cfg = cfg.model_copy(update={"llm_base_url": llm_base_url})
     provider, effective_model = resolve_llm_options(cfg, llm_provider, model)
     effective_review_scope = normalize_llm_review_scope(llm_review_scope)
+    effective_validation_tier = resolve_validation_tier(validation_tier, cfg, default="full")
 
     if source.is_dir():
         _translate_dir(
@@ -134,6 +141,7 @@ def translate(
             llm_review,
             effective_review_scope,
             validate,
+            effective_validation_tier,
             dry_run,
             report,
             dashboard,
@@ -154,11 +162,25 @@ def translate(
             llm_review,
             effective_review_scope,
             validate,
+            effective_validation_tier,
             dry_run,
             report,
             review_report,
             json_output,
         )
+
+
+def resolve_validation_tier(
+    value: str | None,
+    cfg: TranslationConfig,
+    *,
+    default: ValidationTier,
+) -> ValidationTier:
+    raw = value or cfg.validation_tier or default
+    normalized = raw.lower().replace("_", "-")
+    if normalized not in {"syntax", "lint", "full"}:
+        raise typer.BadParameter("validation tier must be one of: syntax, lint, full")
+    return cast("ValidationTier", normalized)
 
 
 def _translate_single(
@@ -171,6 +193,7 @@ def _translate_single(
     llm_review: bool,
     llm_review_scope: LlmReviewScope,
     validate: bool,
+    validation_tier: ValidationTier,
     dry_run: bool,
     report: Path | None,
     review_report: Path | None,
@@ -189,6 +212,8 @@ def _translate_single(
         llm_review=llm_review,
         llm_review_scope=llm_review_scope,
         validate=validate,
+        validation_tier=validation_tier,
+        validation_use_mypy_daemon=True if cfg.validation_use_mypy_daemon else None,
     )
     if json_output:
         typer.echo(json.dumps(result_payload(result), indent=2, sort_keys=True))
@@ -319,6 +344,7 @@ def _translate_dir(
     llm_review: bool,
     llm_review_scope: LlmReviewScope,
     validate: bool,
+    validation_tier: ValidationTier,
     dry_run: bool,
     report: Path | None,
     dashboard: Path | None,
@@ -345,6 +371,8 @@ def _translate_dir(
         llm_review=llm_review,
         llm_review_scope=llm_review_scope,
         validate=validate,
+        validation_tier=validation_tier,
+        validation_use_mypy_daemon=True if cfg.validation_use_mypy_daemon else None,
         workers=workers or cfg.workers,
         llm_concurrency=llm_concurrency or cfg.llm_concurrency,
         incremental=incremental,
