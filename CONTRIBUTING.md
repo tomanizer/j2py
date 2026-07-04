@@ -63,6 +63,13 @@ fix: preserve Optional<T> in nested generic types
 adr: document choice of tree-sitter over javalang (ADR 0002)
 ```
 
+### Changelog discipline
+
+Update `CHANGELOG.md` under `## Unreleased` when a PR changes user-visible behavior or
+project workflow. CI enforces this for `feat:` and `fix:` PR titles that touch `j2py/**`.
+Use the `skip-changelog` label only when the change is internal, mechanical, or already
+covered by a companion changelog PR.
+
 ## Adding a translation rule
 
 Every new Java construct translation needs:
