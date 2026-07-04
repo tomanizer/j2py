@@ -25,7 +25,8 @@ Common options:
 | `--llm-provider` | `anthropic`, `gemini`, or `openai`; overrides config. |
 | `--llm-base-url` | Base URL for OpenAI-compatible providers; overrides config and `OPENAI_BASE_URL`. |
 | `--model`, `-m` | Provider model ID; overrides config/default. |
-| `--validate` / `--no-validate` | Run Python syntax, ruff, and mypy validation when available. |
+| `--validate` / `--no-validate` | Run Python validation. |
+| `--validation-tier syntax\|lint\|full` | Validation depth: syntax only, syntax + ruff, or syntax + ruff + mypy. Default: `full`. |
 | `--dry-run` | Print translated output and do not write files. |
 | `--report PATH` | Write a self-contained side-by-side HTML report. |
 | `--dashboard PATH` | Write a directory dashboard from this translation run. |
@@ -50,6 +51,12 @@ j2py translate src/main/java --output translated_py --no-llm --llm-review --revi
 Exit status is non-zero when validation or structural verification finds blocking issues.
 Rule-layer TODOs and semantic warnings are surfaced in diagnostics, but they are not the
 same as Python validation failures.
+
+Validation tiers let fast loops skip slower checks without pretending they passed. A
+syntax or lint tier marks skipped checks in JSON output and caps confidence below full
+trust. Set `J2PY_VALIDATE_DAEMON=1` or `validation_use_mypy_daemon = true` to try
+`dmypy run` for full-tier mypy checks; j2py falls back to plain mypy if the daemon is not
+available or fails without normal diagnostics.
 
 LLM review is a second-opinion audit pass, not a repair pass. It can run even when
 translation used `--no-llm`, and it can review full-confidence files. Review findings are
@@ -130,6 +137,7 @@ Options:
 | `--llm-base-url` | Base URL for OpenAI-compatible providers; overrides config and `OPENAI_BASE_URL`. |
 | `--model`, `-m` | Provider model ID. |
 | `--validate` / `--no-validate` | Run validation on output. |
+| `--validation-tier syntax\|lint\|full` | Validation depth. Default: `lint` for watch mode. |
 | `--poll-interval` | Polling interval in seconds. Default: `0.5`. |
 
 The current implementation polls file hashes and does not require the `watch` extra.
