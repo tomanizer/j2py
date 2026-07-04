@@ -25,6 +25,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   at `j2py.doctor`, reducing root-package sprawl without changing the CLI surface (#810).
 - Corpus validation docs now distinguish fast local checks, dense corpus checks, and
   committed baseline policy more explicitly for contributors (#785).
+- `j2py-wire` subcommands now share one exit-code contract: `0` for clean runs, `1` for
+  warnings only, and `2` for errors. `list`, `ingest`, `generate`, and `validate` all
+  report loader, ingest, and validation diagnostics through that scheme (#797).
 
 ### Fixed
 - Defaultless Java switch expressions now lower deterministically instead of leaving a
