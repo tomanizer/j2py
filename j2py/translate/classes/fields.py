@@ -32,6 +32,16 @@ from j2py.translate.sqlalchemy_model import sqlalchemy_model_field_lines
 from j2py.translate.stmt.facade import translate_body
 
 _T = TypeVar("_T")
+_SUPPORTED_FIELD_CONTAINER_MEMBERS = frozenset(
+    {
+        "field_declaration",
+        "constructor_declaration",
+        "method_declaration",
+        "static_initializer",
+        "block",
+        *TYPE_DECLARATION_NODES,
+    }
+)
 
 
 def _class_fields(class_node: JavaNode, cfg: TranslationConfig) -> list[FieldInfo]:
@@ -193,123 +203,213 @@ def _translate_fields(
     type_fields = declared_type_fields or {}
     type_java_fields = declared_type_java_fields or {}
     resolver = name_resolver or NameResolver.empty()
-    static_ctx = TranslationContext(
+    static_ctx, instance_ctx = _field_translation_contexts(
         cfg=cfg,
         diagnostics=diagnostics,
-        class_fields=instance_field_names,
-        class_field_types=_class_field_types(fields),
-        class_field_java_types=_class_field_java_types(fields),
+        fields=fields,
+        instance_field_names=instance_field_names,
         declared_type_fields=type_fields,
         declared_type_java_fields=type_java_fields,
         class_static_methods=class_static_methods or set(),
         containing_class_name=containing_class_name,
         enclosing_static_dispatch=enclosing_static_dispatch or {},
         name_resolver=resolver,
+    )
+    transforms = _resolved_field_transforms(fields, cfg, diagnostics, field_transforms)
+    transform_index = 0
+    body_children = body.named_children
+    deferred_static_fields: set[str] = set()
+    for index, child in enumerate(body_children):
+        if child.type == "field_declaration":
+            transform_index = _append_field_declaration(
+                child,
+                transform_index,
+                transforms,
+                static_lines,
+                instance_init_lines,
+                assigned_fields,
+                static_ctx,
+                instance_ctx,
+                diagnostics,
+                cfg,
+                deferred_static_fields,
+                pydantic_model=pydantic_model,
+                sqlalchemy_model=sqlalchemy_model,
+                sqlalchemy_entity_table_names=sqlalchemy_entity_table_names or {},
+            )
+            continue
+        _append_non_field_member(
+            child,
+            index,
+            body_children,
+            static_lines,
+            instance_init_lines,
+            static_ctx,
+            instance_ctx,
+            cfg,
+            diagnostics,
+        )
+
+    return static_lines, instance_init_lines
+
+
+def _field_translation_contexts(
+    *,
+    cfg: TranslationConfig,
+    diagnostics: TranslationDiagnostics,
+    fields: list[FieldInfo],
+    instance_field_names: set[str],
+    declared_type_fields: dict[str, dict[str, str]],
+    declared_type_java_fields: dict[str, dict[str, str]],
+    class_static_methods: set[str],
+    containing_class_name: str | None,
+    enclosing_static_dispatch: dict[str, str],
+    name_resolver: NameResolver,
+) -> tuple[TranslationContext, TranslationContext]:
+    class_field_types = _class_field_types(fields)
+    class_field_java_types = _class_field_java_types(fields)
+    static_ctx = TranslationContext(
+        cfg=cfg,
+        diagnostics=diagnostics,
+        class_fields=instance_field_names,
+        class_field_types=class_field_types,
+        class_field_java_types=class_field_java_types,
+        declared_type_fields=declared_type_fields,
+        declared_type_java_fields=declared_type_java_fields,
+        class_static_methods=class_static_methods,
+        containing_class_name=containing_class_name,
+        enclosing_static_dispatch=enclosing_static_dispatch,
+        name_resolver=name_resolver,
         allow_local_helpers=True,
     )
     instance_ctx = TranslationContext(
         cfg=cfg,
         diagnostics=diagnostics,
         class_fields=instance_field_names,
-        class_field_types=_class_field_types(fields),
-        class_field_java_types=_class_field_java_types(fields),
-        declared_type_fields=type_fields,
-        declared_type_java_fields=type_java_fields,
-        class_static_methods=class_static_methods or set(),
+        class_field_types=class_field_types,
+        class_field_java_types=class_field_java_types,
+        declared_type_fields=declared_type_fields,
+        declared_type_java_fields=declared_type_java_fields,
+        class_static_methods=class_static_methods,
         containing_class_name=containing_class_name,
-        enclosing_static_dispatch=enclosing_static_dispatch or {},
-        name_resolver=resolver,
+        enclosing_static_dispatch=enclosing_static_dispatch,
+        name_resolver=name_resolver,
         in_instance_method=True,
         allow_local_helpers=True,
     )
+    return static_ctx, instance_ctx
 
-    transforms = (
-        field_transforms
-        if field_transforms is not None
-        else [
-            resolve_field(field, cfg, diagnostics, indent="    " if field.is_static else "        ")
-            for field in fields
-        ]
-    )
-    transform_index = 0
-    supported_members = {
-        "field_declaration",
-        "constructor_declaration",
-        "method_declaration",
-        "static_initializer",
-        "block",
-        *TYPE_DECLARATION_NODES,
-    }
-    body_children = body.named_children
-    deferred_static_fields: set[str] = set()
-    for index, child in enumerate(body_children):
-        if child.type == "field_declaration":
-            for field in field_infos_from_declaration(child, cfg):
-                transform = transforms[transform_index]
-                transform_index += 1
-                if field.is_static:
-                    static_lines.extend(
-                        _translate_static_field(
-                            field,
-                            static_ctx,
-                            diagnostics,
-                            transform,
-                            deferred_static_fields,
-                        )
-                    )
-                elif pydantic_model:
-                    static_lines.extend(
-                        _translate_pydantic_model_field(
-                            field,
-                            static_ctx,
-                            diagnostics,
-                            transform,
-                        )
-                    )
-                elif sqlalchemy_model:
-                    static_lines.extend(
-                        sqlalchemy_model_field_lines(
-                            field,
-                            diagnostics,
-                            entity_table_names=sqlalchemy_entity_table_names or {},
-                        )
-                    )
-                else:
-                    instance_init_lines.extend(
-                        _translate_instance_field(
-                            field,
-                            assigned_fields,
-                            instance_ctx,
-                            diagnostics,
-                            transform,
-                        ),
-                    )
-            continue
-        if child.type == "static_initializer":
-            static_lines.extend(_translate_static_initializer(child, static_ctx, diagnostics))
-            continue
-        if child.type == "block":
-            instance_init_lines.extend(
-                _translate_instance_initializer(child, instance_ctx, diagnostics),
+
+def _resolved_field_transforms(
+    fields: list[FieldInfo],
+    cfg: TranslationConfig,
+    diagnostics: TranslationDiagnostics,
+    field_transforms: list[FrameworkTransformResult] | None,
+) -> list[FrameworkTransformResult]:
+    if field_transforms is not None:
+        return field_transforms
+    return [
+        resolve_field(field, cfg, diagnostics, indent="    " if field.is_static else "        ")
+        for field in fields
+    ]
+
+
+def _append_field_declaration(
+    declaration: JavaNode,
+    transform_index: int,
+    transforms: list[FrameworkTransformResult],
+    static_lines: list[str],
+    instance_init_lines: list[str],
+    assigned_fields: set[str],
+    static_ctx: TranslationContext,
+    instance_ctx: TranslationContext,
+    diagnostics: TranslationDiagnostics,
+    cfg: TranslationConfig,
+    deferred_static_fields: set[str],
+    *,
+    pydantic_model: bool,
+    sqlalchemy_model: bool,
+    sqlalchemy_entity_table_names: dict[str, str],
+) -> int:
+    for field in field_infos_from_declaration(declaration, cfg):
+        transform = transforms[transform_index]
+        transform_index += 1
+        if field.is_static:
+            static_lines.extend(
+                _translate_static_field(
+                    field,
+                    static_ctx,
+                    diagnostics,
+                    transform,
+                    deferred_static_fields,
+                )
             )
-            continue
-        if child.type in supported_members:
-            continue
-        if is_comment(child):
-            diagnostics.warn(child, reason="preserved comment")
-            if is_javadoc_comment(child) and _javadoc_is_consumed_by_declaration(
-                body_children,
-                index,
-            ):
-                continue
-            if not cfg.emit_line_comments:
-                continue
-            static_lines.extend(translate_comment(child, indent="    "))
-            continue
-        diagnostics.record(child, supported=False, reason=f"unsupported class member {child.type}")
-        static_lines.append(f"    # TODO(j2py): unsupported class member {child.type}")
+        elif pydantic_model:
+            static_lines.extend(
+                _translate_pydantic_model_field(field, static_ctx, diagnostics, transform)
+            )
+        elif sqlalchemy_model:
+            static_lines.extend(
+                sqlalchemy_model_field_lines(
+                    field,
+                    diagnostics,
+                    entity_table_names=sqlalchemy_entity_table_names,
+                )
+            )
+        else:
+            instance_init_lines.extend(
+                _translate_instance_field(
+                    field,
+                    assigned_fields,
+                    instance_ctx,
+                    diagnostics,
+                    transform,
+                ),
+            )
+    return transform_index
 
-    return static_lines, instance_init_lines
+
+def _append_non_field_member(
+    child: JavaNode,
+    index: int,
+    body_children: list[JavaNode],
+    static_lines: list[str],
+    instance_init_lines: list[str],
+    static_ctx: TranslationContext,
+    instance_ctx: TranslationContext,
+    cfg: TranslationConfig,
+    diagnostics: TranslationDiagnostics,
+) -> None:
+    if child.type == "static_initializer":
+        static_lines.extend(_translate_static_initializer(child, static_ctx, diagnostics))
+        return
+    if child.type == "block":
+        instance_init_lines.extend(
+            _translate_instance_initializer(child, instance_ctx, diagnostics),
+        )
+        return
+    if child.type in _SUPPORTED_FIELD_CONTAINER_MEMBERS:
+        return
+    if is_comment(child):
+        _append_field_member_comment(child, index, body_children, static_lines, cfg, diagnostics)
+        return
+    diagnostics.record(child, supported=False, reason=f"unsupported class member {child.type}")
+    static_lines.append(f"    # TODO(j2py): unsupported class member {child.type}")
+
+
+def _append_field_member_comment(
+    child: JavaNode,
+    index: int,
+    body_children: list[JavaNode],
+    static_lines: list[str],
+    cfg: TranslationConfig,
+    diagnostics: TranslationDiagnostics,
+) -> None:
+    diagnostics.warn(child, reason="preserved comment")
+    if is_javadoc_comment(child) and _javadoc_is_consumed_by_declaration(body_children, index):
+        return
+    if cfg.emit_line_comments:
+        static_lines.extend(translate_comment(child, indent="    "))
 
 
 def _emit_field_annotation_comments(

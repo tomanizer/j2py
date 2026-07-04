@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_types import translate_type_annotation
 from j2py.translate.comments import is_comment, translate_comment
@@ -20,6 +22,7 @@ TYPE_DECLARATION_NODES = {
 }
 
 INSTANCE_LOCK_ATTR = "_j2py_lock"
+_StatementHandler = Callable[[JavaNode, TranslationContext, str], list[str]]
 
 
 def lock_expression_is_this(lock_node: JavaNode) -> bool:
@@ -117,156 +120,210 @@ def translate_statement(node: JavaNode, ctx: TranslationContext, *, indent: str)
             return []
         return translate_comment(node, indent=indent)
 
-    if node.type == "expression_statement":
-        ctx.diagnostics.record(node, supported=True, reason="translated expression statement")
-        expr = node.named_children[0] if node.named_children else node
-        line = _with_expression_comments(f"{indent}{translate_expression(expr, ctx)}", ctx)
-        # Nested assignment/update inside a complex LHS (e.g. arr[i+=1] = v)
-        # may have deposited hoisted mutations; emit them first.
-        pre = _flush_hoisted_pre_stmts(ctx, indent)
-        return pre + [line]
-
-    if node.type == "return_statement":
-        ctx.diagnostics.record(node, supported=True, reason="translated return statement")
-        if not node.named_children:
-            return [f"{indent}return"]
-        val_node = node.named_children[0]
-        inner = unwrap_parens(val_node)
-        if inner.type in {"assignment_expression", "update_expression"}:
-            from j2py.translate.expr.ops import _desugar_embedded_assign
-
-            value_expr = _desugar_embedded_assign(inner, ctx)
-        else:
-            value_expr = translate_expression(val_node, ctx)
-        # Flush hoisted stmts from any assign/update nested inside expressions
-        # (ternary branches, binary operands, etc.) regardless of where they arose.
-        pre = _flush_hoisted_pre_stmts(ctx, indent)
-        return pre + [_with_expression_comments(f"{indent}return {value_expr}", ctx)]
-
-    if node.type == "assert_statement":
-        return _translate_assert_statement(node, ctx, indent=indent)
-
-    if node.type == "labeled_statement":
-        return _translate_labeled_statement(node, ctx, indent=indent)
-
-    if node.type == "local_variable_declaration":
-        return _translate_local_variable_declaration(node, ctx, indent=indent)
-
-    # Control-flow and resource statements are emitted by the split stmt_* modules.
-    # Those modules import translate_statement/translate_body from here, so the
-    # imports stay local to break the import cycle (see also the inline imports for
-    # expr_ops and classes below).
-    if node.type == "enhanced_for_statement":
-        from j2py.translate.stmt.control import _translate_enhanced_for
-
-        return _translate_enhanced_for(node, ctx, indent=indent)
-
-    if node.type == "if_statement":
-        from j2py.translate.stmt.control import _translate_if
-
-        return _translate_if(node, ctx, indent=indent)
-
-    if node.type == "for_statement":
-        from j2py.translate.stmt.control import _translate_for
-
-        return _translate_for(node, ctx, indent=indent)
-
-    if node.type == "while_statement":
-        from j2py.translate.stmt.control import _translate_while
-
-        return _translate_while(node, ctx, indent=indent)
-
-    if node.type == "do_statement":
-        from j2py.translate.stmt.control import _translate_do_while
-
-        return _translate_do_while(node, ctx, indent=indent)
-
-    if node.type == "try_statement":
-        from j2py.translate.stmt.exceptions import _translate_try
-
-        return _translate_try(node, ctx, indent=indent)
-
-    if node.type == "try_with_resources_statement":
-        from j2py.translate.stmt.exceptions import _translate_try_with_resources
-
-        return _translate_try_with_resources(node, ctx, indent=indent)
-
-    if node.type == "synchronized_statement":
-        from j2py.translate.stmt.sync import _translate_synchronized
-
-        return _translate_synchronized(node, ctx, indent=indent)
-
-    if node.type == "switch_expression":
-        # In tree-sitter-java the node type for both traditional colon switch
-        # *statements* and arrow switch *expressions* is "switch_expression".
-        # When it appears directly as a block child (not wrapped in
-        # expression_statement), it is the statement form and must be translated
-        # with the control-flow version (_translate_switch builds if/elif chains
-        # or the fallthrough diagnostic). Value-producing arrow switches used in
-        # expression position (or as expression_statement) are handled via
-        # translate_expression -> _translate_switch_expression.
-        from j2py.translate.stmt.switch import _translate_switch
-
-        return _translate_switch(node, ctx, indent=indent)
-
-    if node.type == "explicit_constructor_invocation":
-        return _translate_explicit_constructor_invocation(node, ctx, indent=indent)
-
-    if node.type == "throw_statement":
-        from j2py.translate.stmt.exceptions import _translate_throw
-
-        return _translate_throw(node, ctx, indent=indent)
-
-    if node.type == "break_statement":
-        ctx.diagnostics.record(node, supported=True, reason="translated break statement")
-        return [f"{indent}break"]
-
-    if node.type == "continue_statement":
-        ctx.diagnostics.record(node, supported=True, reason="translated continue statement")
-        return [f"{indent}continue"]
-
-    if node.type in TYPE_DECLARATION_NODES:
-        from j2py.translate.classes.environment import ClassTranslationEnvironment
-        from j2py.translate.classes.facade import translate_class
-        from j2py.translate.classes.members import type_name_of, uses_qualified_this
-
-        type_name = type_name_of(node=node)
-        requires_outer_self = (
-            node.type == "class_declaration"
-            and type_name is not None
-            and ctx.in_instance_method
-            and uses_qualified_this(node)
-        )
-        if requires_outer_self and type_name is not None:
-            ctx.local_class_names_requiring_outer.add(type_name)
-
-        return [
-            f"{indent}{line}" if line else line
-            for line in translate_class(
-                node,
-                ctx.cfg,
-                ctx.diagnostics,
-                env=ClassTranslationEnvironment(
-                    inherited_class_field_types=ctx.class_field_types,
-                    inherited_class_field_java_types=ctx.class_field_java_types,
-                    inherited_declared_type_fields=ctx.declared_type_fields,
-                    inherited_declared_type_java_fields=ctx.declared_type_java_fields,
-                    inherited_declared_type_method_return_types=(
-                        ctx.declared_type_method_return_types
-                    ),
-                    static_field_aliases=ctx.static_field_aliases,
-                    static_method_imports=ctx.static_method_imports,
-                    static_member_bindings=ctx.static_member_bindings,
-                    name_resolver=ctx.name_resolver,
-                    outer_self_alias="self._outer_self" if requires_outer_self else None,
-                    requires_outer_self=requires_outer_self,
-                    enclosing_static_dispatch=ctx.enclosing_static_dispatch,
-                ),
-            )
-        ]
-
+    handler = _STATEMENT_HANDLERS.get(node.type)
+    if handler is not None:
+        return handler(node, ctx, indent)
     ctx.diagnostics.record(node, supported=False, reason=f"unsupported statement {node.type}")
     return [f"{indent}# TODO(j2py): unsupported {node.type}", f"{indent}pass"]
+
+
+def _translate_expression_statement(
+    node: JavaNode,
+    ctx: TranslationContext,
+    indent: str,
+) -> list[str]:
+    ctx.diagnostics.record(node, supported=True, reason="translated expression statement")
+    expr = node.named_children[0] if node.named_children else node
+    line = _with_expression_comments(f"{indent}{translate_expression(expr, ctx)}", ctx)
+    pre = _flush_hoisted_pre_stmts(ctx, indent)
+    return pre + [line]
+
+
+def _translate_return_statement(
+    node: JavaNode,
+    ctx: TranslationContext,
+    indent: str,
+) -> list[str]:
+    ctx.diagnostics.record(node, supported=True, reason="translated return statement")
+    if not node.named_children:
+        return [f"{indent}return"]
+    value_expr = _return_value_expression(node.named_children[0], ctx)
+    pre = _flush_hoisted_pre_stmts(ctx, indent)
+    return pre + [_with_expression_comments(f"{indent}return {value_expr}", ctx)]
+
+
+def _return_value_expression(node: JavaNode, ctx: TranslationContext) -> str:
+    inner = unwrap_parens(node)
+    if inner.type in {"assignment_expression", "update_expression"}:
+        from j2py.translate.expr.ops import _desugar_embedded_assign
+
+        return _desugar_embedded_assign(inner, ctx)
+    return translate_expression(node, ctx)
+
+
+def _translate_enhanced_for_statement(
+    node: JavaNode,
+    ctx: TranslationContext,
+    indent: str,
+) -> list[str]:
+    from j2py.translate.stmt.control import _translate_enhanced_for
+
+    return _translate_enhanced_for(node, ctx, indent=indent)
+
+
+def _translate_if_statement(node: JavaNode, ctx: TranslationContext, indent: str) -> list[str]:
+    from j2py.translate.stmt.control import _translate_if
+
+    return _translate_if(node, ctx, indent=indent)
+
+
+def _translate_for_statement(node: JavaNode, ctx: TranslationContext, indent: str) -> list[str]:
+    from j2py.translate.stmt.control import _translate_for
+
+    return _translate_for(node, ctx, indent=indent)
+
+
+def _translate_while_statement(node: JavaNode, ctx: TranslationContext, indent: str) -> list[str]:
+    from j2py.translate.stmt.control import _translate_while
+
+    return _translate_while(node, ctx, indent=indent)
+
+
+def _translate_do_statement(node: JavaNode, ctx: TranslationContext, indent: str) -> list[str]:
+    from j2py.translate.stmt.control import _translate_do_while
+
+    return _translate_do_while(node, ctx, indent=indent)
+
+
+def _translate_try_statement(node: JavaNode, ctx: TranslationContext, indent: str) -> list[str]:
+    from j2py.translate.stmt.exceptions import _translate_try
+
+    return _translate_try(node, ctx, indent=indent)
+
+
+def _translate_try_with_resources_statement(
+    node: JavaNode,
+    ctx: TranslationContext,
+    indent: str,
+) -> list[str]:
+    from j2py.translate.stmt.exceptions import _translate_try_with_resources
+
+    return _translate_try_with_resources(node, ctx, indent=indent)
+
+
+def _translate_synchronized_statement(
+    node: JavaNode,
+    ctx: TranslationContext,
+    indent: str,
+) -> list[str]:
+    from j2py.translate.stmt.sync import _translate_synchronized
+
+    return _translate_synchronized(node, ctx, indent=indent)
+
+
+def _translate_switch_statement(node: JavaNode, ctx: TranslationContext, indent: str) -> list[str]:
+    from j2py.translate.stmt.switch import _translate_switch
+
+    return _translate_switch(node, ctx, indent=indent)
+
+
+def _translate_throw_statement(node: JavaNode, ctx: TranslationContext, indent: str) -> list[str]:
+    from j2py.translate.stmt.exceptions import _translate_throw
+
+    return _translate_throw(node, ctx, indent=indent)
+
+
+def _translate_break_statement(
+    node: JavaNode,
+    ctx: TranslationContext,
+    indent: str,
+) -> list[str]:
+    ctx.diagnostics.record(node, supported=True, reason="translated break statement")
+    return [f"{indent}break"]
+
+
+def _translate_continue_statement(
+    node: JavaNode,
+    ctx: TranslationContext,
+    indent: str,
+) -> list[str]:
+    ctx.diagnostics.record(node, supported=True, reason="translated continue statement")
+    return [f"{indent}continue"]
+
+
+def _translate_type_declaration_statement(
+    node: JavaNode,
+    ctx: TranslationContext,
+    indent: str,
+) -> list[str]:
+    from j2py.translate.classes.environment import ClassTranslationEnvironment
+    from j2py.translate.classes.facade import translate_class
+    from j2py.translate.classes.members import type_name_of, uses_qualified_this
+
+    type_name = type_name_of(node=node)
+    requires_outer_self = (
+        node.type == "class_declaration"
+        and type_name is not None
+        and ctx.in_instance_method
+        and uses_qualified_this(node)
+    )
+    if requires_outer_self and type_name is not None:
+        ctx.local_class_names_requiring_outer.add(type_name)
+    env = ClassTranslationEnvironment(
+        inherited_class_field_types=ctx.class_field_types,
+        inherited_class_field_java_types=ctx.class_field_java_types,
+        inherited_declared_type_fields=ctx.declared_type_fields,
+        inherited_declared_type_java_fields=ctx.declared_type_java_fields,
+        inherited_declared_type_method_return_types=ctx.declared_type_method_return_types,
+        static_field_aliases=ctx.static_field_aliases,
+        static_method_imports=ctx.static_method_imports,
+        static_member_bindings=ctx.static_member_bindings,
+        name_resolver=ctx.name_resolver,
+        outer_self_alias="self._outer_self" if requires_outer_self else None,
+        requires_outer_self=requires_outer_self,
+        enclosing_static_dispatch=ctx.enclosing_static_dispatch,
+    )
+    return [
+        f"{indent}{line}" if line else line
+        for line in translate_class(node, ctx.cfg, ctx.diagnostics, env=env)
+    ]
+
+
+_STATEMENT_HANDLERS: dict[str, _StatementHandler] = {
+    **dict.fromkeys(TYPE_DECLARATION_NODES, _translate_type_declaration_statement),
+    "expression_statement": _translate_expression_statement,
+    "return_statement": _translate_return_statement,
+    "assert_statement": lambda node, ctx, indent: _translate_assert_statement(
+        node,
+        ctx,
+        indent=indent,
+    ),
+    "labeled_statement": lambda node, ctx, indent: _translate_labeled_statement(
+        node,
+        ctx,
+        indent=indent,
+    ),
+    "local_variable_declaration": lambda node, ctx, indent: _translate_local_variable_declaration(
+        node,
+        ctx,
+        indent=indent,
+    ),
+    "enhanced_for_statement": _translate_enhanced_for_statement,
+    "if_statement": _translate_if_statement,
+    "for_statement": _translate_for_statement,
+    "while_statement": _translate_while_statement,
+    "do_statement": _translate_do_statement,
+    "try_statement": _translate_try_statement,
+    "try_with_resources_statement": _translate_try_with_resources_statement,
+    "synchronized_statement": _translate_synchronized_statement,
+    "switch_expression": _translate_switch_statement,
+    "explicit_constructor_invocation": lambda node, ctx, indent: (
+        _translate_explicit_constructor_invocation(node, ctx, indent=indent)
+    ),
+    "throw_statement": _translate_throw_statement,
+    "break_statement": _translate_break_statement,
+    "continue_statement": _translate_continue_statement,
+}
 
 
 def _translate_labeled_statement(

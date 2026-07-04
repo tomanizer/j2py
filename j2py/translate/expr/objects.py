@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_types import bind_annotation_type_names
 from j2py.translate.classes.members import references_enclosing_instance_fields, uses_qualified_this
-from j2py.translate.classes.model import FieldInfo
+from j2py.translate.classes.model import FieldInfo, ParameterInfo
 from j2py.translate.comments import is_comment, translate_comment
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.access import request_type_import
@@ -17,6 +18,57 @@ from j2py.translate.java_types import java_expression_type, java_type_simple_nam
 from j2py.translate.node_utils import first_child_by_type, reindent_helper_lines, unwrap_parens
 from j2py.translate.rules.naming import translate_class_name, translate_method_name
 from j2py.translate.rules.types import java_default_value
+
+
+@dataclass(frozen=True)
+class _AnonymousOuterSelfPlan:
+    alias: str | None
+    bind_alias: bool
+
+
+@dataclass
+class _AnonymousMembers:
+    instance_fields: list[FieldInfo]
+    static_fields: list[FieldInfo]
+    init_members: list[FieldInfo | JavaNode]
+    methods: list[JavaNode]
+
+
+@dataclass(frozen=True)
+class _AnonymousFieldScope:
+    instance_field_names: set[str]
+    instance_field_types: dict[str, str]
+    instance_field_java_types: dict[str, str]
+    enclosing_field_names: set[str]
+    enclosing_field_types: dict[str, str]
+    enclosing_field_java_types: dict[str, str]
+
+
+@dataclass(frozen=True)
+class _AnonymousMethodHeader:
+    params: list[ParameterInfo]
+    is_static: bool
+    lines: list[str]
+
+
+@dataclass(frozen=True)
+class _AnonymousMethodContextSnapshot:
+    param_names: set[str]
+    local_names: set[str]
+    spread_param_names: set[str]
+    variable_types: dict[str, str]
+    variable_java_types: dict[str, str]
+    class_fields: set[str]
+    class_field_types: dict[str, str]
+    class_field_java_types: dict[str, str]
+    enclosing_class_fields: set[str]
+    enclosing_class_field_types: dict[str, str]
+    enclosing_class_field_java_types: dict[str, str]
+    in_instance_method: bool
+    in_method: bool
+    allow_local_helpers: bool
+    outer_self_alias: str | None
+    map_like_receiver_names: set[str]
 
 
 def _request_constructor_import(class_name: str, ctx: TranslationContext) -> None:
@@ -58,23 +110,24 @@ def _translate_object_creation(node: JavaNode, ctx: TranslationContext) -> str:
     if body_node is not None:
         return _translate_anonymous_class(node, body_node, base_type, args, ctx)
 
+    return _translate_regular_object_creation(node, base_type, args, args_node, ctx)
+
+
+def _translate_regular_object_creation(
+    node: JavaNode,
+    base_type: str,
+    args: str,
+    args_node: JavaNode | None,
+    ctx: TranslationContext,
+) -> str:
     py_base_type = translate_class_name(base_type)
     _request_constructor_import(base_type, ctx)
-    if py_base_type in ctx.local_class_names_requiring_outer:
-        if ctx.in_instance_method:
-            constructor_args = f"self, {args}" if args else "self"
-            return f"{py_base_type}({constructor_args})"
-        ctx.diagnostics.record(
-            node,
-            supported=False,
-            reason="qualified outer this in static context requires manual capture",
-        )
-        return f"__j2py_todo__({node.text!r})"
-    if ctx.containing_class_name and py_base_type in ctx.nested_class_names:
-        if ctx.in_instance_method and py_base_type in ctx.inner_class_names_requiring_outer:
-            constructor_args = f"self, {args}" if args else "self"
-            return f"self.{py_base_type}({constructor_args})"
-        return f"{ctx.containing_class_name}.{py_base_type}({args})"
+    local_inner = _translate_local_inner_constructor(node, py_base_type, args, ctx)
+    if local_inner is not None:
+        return local_inner
+    nested = _translate_nested_constructor(py_base_type, args, ctx)
+    if nested is not None:
+        return nested
 
     # Bare java.lang.Object → Python object(). This is the canonical dedicated-lock
     # idiom (`private final Object lock = new Object();`); `Object` has no Python
@@ -83,91 +136,144 @@ def _translate_object_creation(node: JavaNode, ctx: TranslationContext) -> str:
         return "object()"
 
     if base_type in {"String", "java.lang.String"}:
-        arg_nodes = (
-            [child for child in args_node.named_children if not is_comment(child)]
-            if args_node is not None
-            else []
-        )
-        if len(arg_nodes) == 1:
-            value = translate_expression(arg_nodes[0], ctx)
-            if _is_char_array_expression(arg_nodes[0], ctx):
-                return f'"".join({value})'
-            ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_from_value")
-            return f"_j2py_string_from_value({value})"
-        if len(arg_nodes) == 2:
-            value = translate_expression(arg_nodes[0], ctx)
-            charset = translate_expression(arg_nodes[1], ctx)
-            ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_from_value")
-            return f"_j2py_string_from_value({value}, {charset})"
-        # String(char[]/int[]/byte[] value, int offset, int count) — a length-bounded
-        # slice of the source array. The element type decides the per-element meaning;
-        # int[] holds code points while byte[] holds raw bytes, which are indistinguishable
-        # once both become Python list[int], so resolve the array kind at translate time.
-        if len(arg_nodes) == 3:
-            value = translate_expression(arg_nodes[0], ctx)
-            offset = translate_expression(arg_nodes[1], ctx)
-            count = translate_expression(arg_nodes[2], ctx)
-            window = f"{value}[{offset}:{offset} + {count}]"
-            element_kind = _array_element_kind(arg_nodes[0], ctx)
-            if element_kind == "char":
-                return f'"".join({window})'
-            if element_kind == "int":
-                return f'"".join([chr(_cp) for _cp in {window}])'
-            ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_from_value")
-            return f"_j2py_string_from_value({window})"
-        return "str()"
+        return _translate_string_constructor(args_node, ctx)
 
     if base_type in {"StringBuilder", "java.lang.StringBuilder"}:
         ctx.diagnostics.imports.need_line("from j2py_runtime import StringBuilder")
         return f"StringBuilder({args})"
 
-    collection_literals = {
-        "ArrayList": "[]",
-        "LinkedList": "[]",
-        "Vector": "[]",
-        "HashMap": "{}",
-        "LinkedHashMap": "{}",
-        "TreeMap": "{}",
-        "Hashtable": "{}",
-        "HashSet": "set()",
-        "LinkedHashSet": "set()",
-        "TreeSet": "set()",
-    }
-    collection_copy_constructors = {
-        "ArrayList": "list",
-        "LinkedList": "list",
-        "Vector": "list",
-        "HashMap": "dict",
-        "LinkedHashMap": "dict",
-        "TreeMap": "dict",
-        "Hashtable": "dict",
-        "HashSet": "set",
-        "LinkedHashSet": "set",
-        "TreeSet": "set",
-    }
-    if base_type in collection_literals:
-        arg_nodes = (
-            [child for child in args_node.named_children if not is_comment(child)]
-            if args_node is not None
-            else []
-        )
-        literal = collection_literals[base_type]
-        if not arg_nodes:
-            return literal
-        if _is_collection_allocation_hint_constructor(base_type, arg_nodes, ctx):
-            _warn_collection_allocation_hints_ignored(base_type, arg_nodes, ctx)
-            return literal
-        if len(arg_nodes) == 1:
-            copied = translate_expression(arg_nodes[0], ctx)
-            return f"{collection_copy_constructors[base_type]}({copied})"
-        ctx.diagnostics.record(
-            node,
-            supported=False,
-            reason="non-empty collection constructor requires LLM completion",
-        )
-        return f"__j2py_todo__({node.text!r})"
+    collection_constructor = _translate_collection_constructor(node, base_type, args_node, ctx)
+    if collection_constructor is not None:
+        return collection_constructor
 
     return f"{py_base_type}({args})"
+
+
+def _translate_local_inner_constructor(
+    node: JavaNode,
+    py_base_type: str,
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    if py_base_type not in ctx.local_class_names_requiring_outer:
+        return None
+    if ctx.in_instance_method:
+        constructor_args = f"self, {args}" if args else "self"
+        return f"{py_base_type}({constructor_args})"
+    ctx.diagnostics.record(
+        node,
+        supported=False,
+        reason="qualified outer this in static context requires manual capture",
+    )
+    return f"__j2py_todo__({node.text!r})"
+
+
+def _translate_nested_constructor(
+    py_base_type: str,
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    if not ctx.containing_class_name or py_base_type not in ctx.nested_class_names:
+        return None
+    if ctx.in_instance_method and py_base_type in ctx.inner_class_names_requiring_outer:
+        constructor_args = f"self, {args}" if args else "self"
+        return f"self.{py_base_type}({constructor_args})"
+    return f"{ctx.containing_class_name}.{py_base_type}({args})"
+
+
+def _constructor_arg_nodes(args_node: JavaNode | None) -> list[JavaNode]:
+    return (
+        [child for child in args_node.named_children if not is_comment(child)]
+        if args_node is not None
+        else []
+    )
+
+
+def _translate_string_constructor(args_node: JavaNode | None, ctx: TranslationContext) -> str:
+    arg_nodes = _constructor_arg_nodes(args_node)
+    if len(arg_nodes) == 1:
+        value = translate_expression(arg_nodes[0], ctx)
+        if _is_char_array_expression(arg_nodes[0], ctx):
+            return f'"".join({value})'
+        ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_from_value")
+        return f"_j2py_string_from_value({value})"
+    if len(arg_nodes) == 2:
+        value = translate_expression(arg_nodes[0], ctx)
+        charset = translate_expression(arg_nodes[1], ctx)
+        ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_from_value")
+        return f"_j2py_string_from_value({value}, {charset})"
+    if len(arg_nodes) == 3:
+        return _translate_string_slice_constructor(arg_nodes, ctx)
+    return "str()"
+
+
+def _translate_string_slice_constructor(
+    arg_nodes: list[JavaNode],
+    ctx: TranslationContext,
+) -> str:
+    value = translate_expression(arg_nodes[0], ctx)
+    offset = translate_expression(arg_nodes[1], ctx)
+    count = translate_expression(arg_nodes[2], ctx)
+    window = f"{value}[{offset}:{offset} + {count}]"
+    element_kind = _array_element_kind(arg_nodes[0], ctx)
+    if element_kind == "char":
+        return f'"".join({window})'
+    if element_kind == "int":
+        return f'"".join([chr(_cp) for _cp in {window}])'
+    ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_from_value")
+    return f"_j2py_string_from_value({window})"
+
+
+_COLLECTION_LITERALS = {
+    "ArrayList": "[]",
+    "LinkedList": "[]",
+    "Vector": "[]",
+    "HashMap": "{}",
+    "LinkedHashMap": "{}",
+    "TreeMap": "{}",
+    "Hashtable": "{}",
+    "HashSet": "set()",
+    "LinkedHashSet": "set()",
+    "TreeSet": "set()",
+}
+_COLLECTION_COPY_CONSTRUCTORS = {
+    "ArrayList": "list",
+    "LinkedList": "list",
+    "Vector": "list",
+    "HashMap": "dict",
+    "LinkedHashMap": "dict",
+    "TreeMap": "dict",
+    "Hashtable": "dict",
+    "HashSet": "set",
+    "LinkedHashSet": "set",
+    "TreeSet": "set",
+}
+
+
+def _translate_collection_constructor(
+    node: JavaNode,
+    base_type: str,
+    args_node: JavaNode | None,
+    ctx: TranslationContext,
+) -> str | None:
+    if base_type not in _COLLECTION_LITERALS:
+        return None
+    arg_nodes = _constructor_arg_nodes(args_node)
+    literal = _COLLECTION_LITERALS[base_type]
+    if not arg_nodes:
+        return literal
+    if _is_collection_allocation_hint_constructor(base_type, arg_nodes, ctx):
+        _warn_collection_allocation_hints_ignored(base_type, arg_nodes, ctx)
+        return literal
+    if len(arg_nodes) == 1:
+        copied = translate_expression(arg_nodes[0], ctx)
+        return f"{_COLLECTION_COPY_CONSTRUCTORS[base_type]}({copied})"
+    ctx.diagnostics.record(
+        node,
+        supported=False,
+        reason="non-empty collection constructor requires LLM completion",
+    )
+    return f"__j2py_todo__({node.text!r})"
 
 
 def _is_collection_allocation_hint_constructor(
@@ -340,12 +446,6 @@ def _translate_anonymous_class(
     args: str,
     ctx: TranslationContext,
 ) -> str:
-    from j2py.translate.classes.fields import (
-        _instance_field_names,
-        _instance_field_types,
-        field_infos_from_declaration,
-    )
-
     if not ctx.allow_local_helpers:
         ctx.diagnostics.record(
             node,
@@ -359,26 +459,8 @@ def _translate_anonymous_class(
     base_name = translate_class_name(base_type)
     bound_base_name = bind_annotation_type_names(base_name, ctx)
     base_clause = "" if bound_base_name in {"Comparator", "Object"} else f"({bound_base_name})"
-    current_field_reference = references_enclosing_instance_fields(
-        body_node,
-        ctx.class_fields,
-    )
-    inherited_field_reference = references_enclosing_instance_fields(
-        body_node,
-        ctx.enclosing_class_fields,
-    )
-    needs_outer_self = (
-        uses_qualified_this(body_node) or current_field_reference or inherited_field_reference
-    )
-    reuse_outer_self_alias = inherited_field_reference and not current_field_reference
-    outer_self_alias: str | None
-    if needs_outer_self and reuse_outer_self_alias and ctx.outer_self_alias is not None:
-        outer_self_alias = ctx.outer_self_alias
-        bind_outer_self_alias = False
-    else:
-        outer_self_alias = "_outer_self" if needs_outer_self and ctx.in_instance_method else None
-        bind_outer_self_alias = outer_self_alias is not None
-    if needs_outer_self and outer_self_alias is None:
+    outer_self = _anonymous_outer_self_plan(body_node, ctx)
+    if outer_self is None:
         ctx.diagnostics.record(
             node,
             supported=False,
@@ -387,141 +469,34 @@ def _translate_anonymous_class(
         return f"__j2py_todo__({node.text!r})"
 
     helper_lines: list[str] = []
-    if bind_outer_self_alias:
-        helper_lines.extend([f"        {outer_self_alias} = self", ""])
+    if outer_self.bind_alias:
+        helper_lines.extend([f"        {outer_self.alias} = self", ""])
     helper_lines.append(f"        class {helper_name}{base_clause}:")
 
-    instance_fields: list[FieldInfo] = []
-    static_fields: list[FieldInfo] = []
-    init_members: list[FieldInfo | JavaNode] = []
-    methods: list[JavaNode] = []
-    for member in body_node.named_children:
-        if is_comment(member):
-            ctx.diagnostics.warn(member, reason="preserved comment")
-            if ctx.cfg.emit_line_comments:
-                helper_lines.extend(translate_comment(member, indent="            "))
-            continue
-        if member.type == "field_declaration":
-            for field in field_infos_from_declaration(member, ctx.cfg):
-                if field.is_static:
-                    ctx.diagnostics.record(
-                        member,
-                        supported=True,
-                        reason="translated anonymous class static field",
-                    )
-                    static_fields.append(field)
-                    continue
-                ctx.diagnostics.record(
-                    member,
-                    supported=True,
-                    reason="translated anonymous class instance field",
-                )
-                instance_fields.append(field)
-                init_members.append(field)
-            continue
-        if member.type == "block":
-            ctx.diagnostics.record(
-                member,
-                supported=True,
-                reason="translated anonymous class member block",
-            )
-            init_members.append(member)
-            continue
-        if member.type == "method_declaration":
-            methods.append(member)
-            continue
-        ctx.diagnostics.record(
-            member,
-            supported=False,
-            reason=f"unsupported anonymous class member {member.type}",
-        )
-        helper_lines.append(
-            f"            # TODO(j2py): unsupported anonymous class member {member.type}",
-        )
-
-    instance_field_names = _instance_field_names(instance_fields)
-    instance_field_types = _instance_field_types(instance_fields)
-    instance_field_java_types = {field.name: field.java_type for field in instance_fields}
-    enclosing_field_names = (ctx.class_fields | ctx.enclosing_class_fields) - instance_field_names
-    enclosing_field_types = {
-        name: py_type
-        for name, py_type in {**ctx.enclosing_class_field_types, **ctx.class_field_types}.items()
-        if name in enclosing_field_names
-    }
-    enclosing_field_java_types = {
-        name: java_type
-        for name, java_type in {
-            **ctx.enclosing_class_field_java_types,
-            **ctx.class_field_java_types,
-        }.items()
-        if name in enclosing_field_names
-    }
+    members = _anonymous_members(body_node, ctx, helper_lines)
+    field_scope = _anonymous_field_scope(members.instance_fields, ctx)
     from j2py.translate.classes.methods import class_method_return_types
 
     previous_return_types = dict(ctx.class_method_return_types)
-    ctx.class_method_return_types = class_method_return_types(methods, ctx.cfg)
-    wrote_member = False
-    if static_fields:
-        for field in static_fields:
-            helper_lines.extend(_anonymous_static_field_lines(field, ctx, helper_name))
-        wrote_member = True
-
-    if init_members:
-        if wrote_member:
-            helper_lines.append("")
-        helper_lines.extend(
-            _anonymous_helper_init_lines(
-                instance_fields,
-                ctx,
-                init_members=init_members,
-                extra_self_dispatch_methods=_receiverless_method_invocation_names(
-                    init_members, ctx
-                ),
-                enclosing_field_names=enclosing_field_names,
-                enclosing_field_types=enclosing_field_types,
-                enclosing_field_java_types=enclosing_field_java_types,
-                outer_self_alias=outer_self_alias,
-            ),
+    ctx.class_method_return_types = class_method_return_types(members.methods, ctx.cfg)
+    try:
+        wrote_member = _append_anonymous_class_members(
+            helper_lines,
+            members,
+            field_scope,
+            helper_name,
+            ctx,
+            outer_self.alias,
         )
-        wrote_member = True
-
-    for method in methods:
-        if wrote_member:
-            helper_lines.append("")
-        helper_lines.extend(
-            _anonymous_method_lines(
-                method,
-                ctx,
-                instance_field_names=instance_field_names,
-                instance_field_types=instance_field_types,
-                instance_field_java_types=instance_field_java_types,
-                enclosing_field_names=enclosing_field_names,
-                enclosing_field_types=enclosing_field_types,
-                enclosing_field_java_types=enclosing_field_java_types,
-                outer_self_alias=outer_self_alias,
-            ),
+        wrote_member = _append_anonymous_iterator_protocol(
+            helper_lines,
+            members.methods,
+            base_name,
+            ctx,
+            wrote_member,
         )
-        wrote_member = True
-
-    method_names: set[str] = set()
-    for method in methods:
-        name_node = method.child_by_field("name")
-        if name_node is not None:
-            method_names.add(
-                translate_method_name(
-                    name_node.text,
-                    snake_case=ctx.cfg.snake_case_methods,
-                ),
-            )
-    has_next_name = translate_method_name("hasNext", snake_case=ctx.cfg.snake_case_methods)
-    next_name = translate_method_name("next", snake_case=ctx.cfg.snake_case_methods)
-    if base_name == "Iterator" and {has_next_name, next_name} <= method_names:
-        if wrote_member:
-            helper_lines.append("")
-        helper_lines.extend(_anonymous_iterator_protocol_lines(has_next_name, next_name))
-        wrote_member = True
-
-    ctx.class_method_return_types = previous_return_types
+    finally:
+        ctx.class_method_return_types = previous_return_types
 
     if not wrote_member:
         helper_lines.append("            pass")
@@ -533,6 +508,239 @@ def _translate_anonymous_class(
         reason="translated anonymous class as local helper class",
     )
     return f"{helper_name}({args})"
+
+
+def _anonymous_outer_self_plan(
+    body_node: JavaNode,
+    ctx: TranslationContext,
+) -> _AnonymousOuterSelfPlan | None:
+    current_field_reference = references_enclosing_instance_fields(body_node, ctx.class_fields)
+    inherited_field_reference = references_enclosing_instance_fields(
+        body_node,
+        ctx.enclosing_class_fields,
+    )
+    needs_outer_self = (
+        uses_qualified_this(body_node) or current_field_reference or inherited_field_reference
+    )
+    reuse_outer_self_alias = inherited_field_reference and not current_field_reference
+    if needs_outer_self and reuse_outer_self_alias and ctx.outer_self_alias is not None:
+        return _AnonymousOuterSelfPlan(alias=ctx.outer_self_alias, bind_alias=False)
+    alias = "_outer_self" if needs_outer_self and ctx.in_instance_method else None
+    if needs_outer_self and alias is None:
+        return None
+    return _AnonymousOuterSelfPlan(alias=alias, bind_alias=alias is not None)
+
+
+def _anonymous_members(
+    body_node: JavaNode,
+    ctx: TranslationContext,
+    helper_lines: list[str],
+) -> _AnonymousMembers:
+    members = _AnonymousMembers(
+        instance_fields=[],
+        static_fields=[],
+        init_members=[],
+        methods=[],
+    )
+    for member in body_node.named_children:
+        if is_comment(member):
+            ctx.diagnostics.warn(member, reason="preserved comment")
+            if ctx.cfg.emit_line_comments:
+                helper_lines.extend(translate_comment(member, indent="            "))
+            continue
+        if member.type == "field_declaration":
+            _append_anonymous_field_members(member, members, ctx)
+            continue
+        if member.type == "block":
+            ctx.diagnostics.record(
+                member,
+                supported=True,
+                reason="translated anonymous class member block",
+            )
+            members.init_members.append(member)
+            continue
+        if member.type == "method_declaration":
+            members.methods.append(member)
+            continue
+        ctx.diagnostics.record(
+            member,
+            supported=False,
+            reason=f"unsupported anonymous class member {member.type}",
+        )
+        helper_lines.append(
+            f"            # TODO(j2py): unsupported anonymous class member {member.type}",
+        )
+    return members
+
+
+def _append_anonymous_field_members(
+    member: JavaNode,
+    members: _AnonymousMembers,
+    ctx: TranslationContext,
+) -> None:
+    from j2py.translate.classes.fields import field_infos_from_declaration
+
+    for field in field_infos_from_declaration(member, ctx.cfg):
+        if field.is_static:
+            ctx.diagnostics.record(
+                member,
+                supported=True,
+                reason="translated anonymous class static field",
+            )
+            members.static_fields.append(field)
+            continue
+        ctx.diagnostics.record(
+            member,
+            supported=True,
+            reason="translated anonymous class instance field",
+        )
+        members.instance_fields.append(field)
+        members.init_members.append(field)
+
+
+def _anonymous_field_scope(
+    instance_fields: list[FieldInfo],
+    ctx: TranslationContext,
+) -> _AnonymousFieldScope:
+    from j2py.translate.classes.fields import _instance_field_names, _instance_field_types
+
+    instance_field_names = _instance_field_names(instance_fields)
+    enclosing_field_names = (ctx.class_fields | ctx.enclosing_class_fields) - instance_field_names
+    return _AnonymousFieldScope(
+        instance_field_names=instance_field_names,
+        instance_field_types=_instance_field_types(instance_fields),
+        instance_field_java_types={field.name: field.java_type for field in instance_fields},
+        enclosing_field_names=enclosing_field_names,
+        enclosing_field_types={
+            name: py_type
+            for name, py_type in {
+                **ctx.enclosing_class_field_types,
+                **ctx.class_field_types,
+            }.items()
+            if name in enclosing_field_names
+        },
+        enclosing_field_java_types={
+            name: java_type
+            for name, java_type in {
+                **ctx.enclosing_class_field_java_types,
+                **ctx.class_field_java_types,
+            }.items()
+            if name in enclosing_field_names
+        },
+    )
+
+
+def _append_anonymous_class_members(
+    helper_lines: list[str],
+    members: _AnonymousMembers,
+    field_scope: _AnonymousFieldScope,
+    helper_name: str,
+    ctx: TranslationContext,
+    outer_self_alias: str | None,
+) -> bool:
+    wrote_member = _append_anonymous_static_fields(
+        helper_lines,
+        members.static_fields,
+        ctx,
+        helper_name,
+    )
+    if members.init_members:
+        if wrote_member:
+            helper_lines.append("")
+        helper_lines.extend(
+            _anonymous_helper_init_lines(
+                members.instance_fields,
+                ctx,
+                init_members=members.init_members,
+                extra_self_dispatch_methods=_receiverless_method_invocation_names(
+                    members.init_members, ctx
+                ),
+                enclosing_field_names=field_scope.enclosing_field_names,
+                enclosing_field_types=field_scope.enclosing_field_types,
+                enclosing_field_java_types=field_scope.enclosing_field_java_types,
+                outer_self_alias=outer_self_alias,
+            ),
+        )
+        wrote_member = True
+    return _append_anonymous_methods(
+        helper_lines,
+        members.methods,
+        field_scope,
+        ctx,
+        outer_self_alias,
+        wrote_member,
+    )
+
+
+def _append_anonymous_static_fields(
+    helper_lines: list[str],
+    static_fields: list[FieldInfo],
+    ctx: TranslationContext,
+    helper_name: str,
+) -> bool:
+    for field in static_fields:
+        helper_lines.extend(_anonymous_static_field_lines(field, ctx, helper_name))
+    return bool(static_fields)
+
+
+def _append_anonymous_methods(
+    helper_lines: list[str],
+    methods: list[JavaNode],
+    field_scope: _AnonymousFieldScope,
+    ctx: TranslationContext,
+    outer_self_alias: str | None,
+    wrote_member: bool,
+) -> bool:
+    for method in methods:
+        if wrote_member:
+            helper_lines.append("")
+        helper_lines.extend(
+            _anonymous_method_lines(
+                method,
+                ctx,
+                instance_field_names=field_scope.instance_field_names,
+                instance_field_types=field_scope.instance_field_types,
+                instance_field_java_types=field_scope.instance_field_java_types,
+                enclosing_field_names=field_scope.enclosing_field_names,
+                enclosing_field_types=field_scope.enclosing_field_types,
+                enclosing_field_java_types=field_scope.enclosing_field_java_types,
+                outer_self_alias=outer_self_alias,
+            ),
+        )
+        wrote_member = True
+    return wrote_member
+
+
+def _append_anonymous_iterator_protocol(
+    helper_lines: list[str],
+    methods: list[JavaNode],
+    base_name: str,
+    ctx: TranslationContext,
+    wrote_member: bool,
+) -> bool:
+    method_names = _anonymous_method_names(methods, ctx)
+    has_next_name = translate_method_name("hasNext", snake_case=ctx.cfg.snake_case_methods)
+    next_name = translate_method_name("next", snake_case=ctx.cfg.snake_case_methods)
+    if base_name != "Iterator" or not {has_next_name, next_name} <= method_names:
+        return wrote_member
+    if wrote_member:
+        helper_lines.append("")
+    helper_lines.extend(_anonymous_iterator_protocol_lines(has_next_name, next_name))
+    return True
+
+
+def _anonymous_method_names(methods: list[JavaNode], ctx: TranslationContext) -> set[str]:
+    names: set[str] = set()
+    for method in methods:
+        name_node = method.child_by_field("name")
+        if name_node is not None:
+            names.add(
+                translate_method_name(
+                    name_node.text,
+                    snake_case=ctx.cfg.snake_case_methods,
+                ),
+            )
+    return names
 
 
 def _anonymous_iterator_protocol_lines(
@@ -694,18 +902,54 @@ def _anonymous_method_lines(
     nested_helper_indent: str = "        ",
     supported_reason: str = "translated anonymous class method",
 ) -> list[str]:
+    header = _anonymous_method_header(
+        method,
+        ctx,
+        member_indent=member_indent,
+        supported_reason=supported_reason,
+    )
+    lines = list(header.lines)
+    snapshot = _anonymous_method_context_snapshot(ctx)
+    _enter_anonymous_method_context(
+        ctx,
+        header,
+        instance_field_names=instance_field_names,
+        instance_field_types=instance_field_types,
+        instance_field_java_types=instance_field_java_types,
+        enclosing_field_names=enclosing_field_names,
+        enclosing_field_types=enclosing_field_types,
+        enclosing_field_java_types=enclosing_field_java_types,
+        outer_self_alias=outer_self_alias,
+    )
+    start_index = len(ctx.pending_local_helpers)
+    try:
+        _append_anonymous_method_body(
+            lines,
+            method,
+            ctx,
+            start_index=start_index,
+            body_indent=body_indent,
+            nested_helper_indent=nested_helper_indent,
+        )
+    finally:
+        _restore_anonymous_method_context(ctx, snapshot)
+
+    return lines
+
+
+def _anonymous_method_header(
+    method: JavaNode,
+    ctx: TranslationContext,
+    *,
+    member_indent: str,
+    supported_reason: str,
+) -> _AnonymousMethodHeader:
     from j2py.translate.annotation_emit import (
         annotation_comment_lines,
         record_annotation_diagnostics,
     )
-    from j2py.translate.annotation_types import bind_annotation_type_names
-    from j2py.translate.classes.methods import (
-        method_body,
-        parameter_infos,
-        return_type,
-    )
+    from j2py.translate.classes.methods import parameter_infos, return_type
     from j2py.translate.classes.model import _modifiers
-    from j2py.translate.stmt.facade import translate_body
 
     name_node = method.child_by_field("name")
     raw_name = name_node.text if name_node is not None else "unknown"
@@ -717,25 +961,10 @@ def _anonymous_method_lines(
         target_kind="method",
         target_name=py_name,
     )
-    ctx.diagnostics.record(
-        method,
-        supported=True,
-        reason=supported_reason,
-    )
+    ctx.diagnostics.record(method, supported=True, reason=supported_reason)
 
     is_static = "static" in _modifiers(method)
-    params = parameter_infos(method, ctx.cfg)
-    params = [
-        type(param)(
-            raw_name=param.raw_name,
-            py_name=param.py_name,
-            py_type=bind_annotation_type_names(param.py_type, ctx),
-            java_type=param.java_type,
-            is_spread=param.is_spread,
-            py_annotations=param.py_annotations,
-        )
-        for param in params
-    ]
+    params = [_bind_anonymous_param_type(param, ctx) for param in parameter_infos(method, ctx.cfg)]
     rendered_params = [
         f"{param.py_name}: {param.py_type}" if ctx.cfg.emit_type_hints else param.py_name
         for param in params
@@ -743,33 +972,67 @@ def _anonymous_method_lines(
     if not is_static:
         rendered_params.insert(0, "self")
     returns = f" -> {return_type(method, ctx.cfg)}" if ctx.cfg.emit_type_hints else ""
-    lines: list[str] = []
-    lines.extend(annotation_comment_lines(method, ctx.cfg, indent=member_indent))
+    lines = annotation_comment_lines(method, ctx.cfg, indent=member_indent)
     if is_static:
         lines.append(f"{member_indent}@staticmethod")
     lines.append(f"{member_indent}def {py_name}({', '.join(rendered_params)}){returns}:")
+    return _AnonymousMethodHeader(params=params, is_static=is_static, lines=lines)
 
-    previous_param_names = set(ctx.param_names)
-    previous_local_names = set(ctx.local_names)
-    previous_spread_param_names = set(ctx.spread_param_names)
-    previous_types = dict(ctx.variable_types)
-    previous_java_types = dict(ctx.variable_java_types)
-    previous_class_fields = set(ctx.class_fields)
-    previous_class_field_types = dict(ctx.class_field_types)
-    previous_class_field_java_types = dict(ctx.class_field_java_types)
-    previous_enclosing_class_fields = set(ctx.enclosing_class_fields)
-    previous_enclosing_class_field_types = dict(ctx.enclosing_class_field_types)
-    previous_enclosing_class_field_java_types = dict(ctx.enclosing_class_field_java_types)
-    previous_in_instance_method = ctx.in_instance_method
-    previous_in_method = ctx.in_method
-    previous_allow_helpers = ctx.allow_local_helpers
-    previous_outer_self_alias = ctx.outer_self_alias
-    previous_map_like_receiver_names = set(ctx.map_like_receiver_names)
+
+def _bind_anonymous_param_type(
+    param: ParameterInfo,
+    ctx: TranslationContext,
+) -> ParameterInfo:
+    return type(param)(
+        raw_name=param.raw_name,
+        py_name=param.py_name,
+        py_type=bind_annotation_type_names(param.py_type, ctx),
+        java_type=param.java_type,
+        is_spread=param.is_spread,
+        py_annotations=param.py_annotations,
+    )
+
+
+def _anonymous_method_context_snapshot(
+    ctx: TranslationContext,
+) -> _AnonymousMethodContextSnapshot:
+    return _AnonymousMethodContextSnapshot(
+        param_names=set(ctx.param_names),
+        local_names=set(ctx.local_names),
+        spread_param_names=set(ctx.spread_param_names),
+        variable_types=dict(ctx.variable_types),
+        variable_java_types=dict(ctx.variable_java_types),
+        class_fields=set(ctx.class_fields),
+        class_field_types=dict(ctx.class_field_types),
+        class_field_java_types=dict(ctx.class_field_java_types),
+        enclosing_class_fields=set(ctx.enclosing_class_fields),
+        enclosing_class_field_types=dict(ctx.enclosing_class_field_types),
+        enclosing_class_field_java_types=dict(ctx.enclosing_class_field_java_types),
+        in_instance_method=ctx.in_instance_method,
+        in_method=ctx.in_method,
+        allow_local_helpers=ctx.allow_local_helpers,
+        outer_self_alias=ctx.outer_self_alias,
+        map_like_receiver_names=set(ctx.map_like_receiver_names),
+    )
+
+
+def _enter_anonymous_method_context(
+    ctx: TranslationContext,
+    header: _AnonymousMethodHeader,
+    *,
+    instance_field_names: set[str],
+    instance_field_types: dict[str, str],
+    instance_field_java_types: dict[str, str],
+    enclosing_field_names: set[str],
+    enclosing_field_types: dict[str, str],
+    enclosing_field_java_types: dict[str, str],
+    outer_self_alias: str | None,
+) -> None:
     ctx.local_names = set()
     ctx.param_names = set()
     ctx.spread_param_names = set()
     ctx.map_like_receiver_names = set()
-    for param in params:
+    for param in header.params:
         ctx.param_names.add(param.raw_name)
         if param.is_spread:
             ctx.spread_param_names.add(param.raw_name)
@@ -781,38 +1044,51 @@ def _anonymous_method_lines(
     ctx.enclosing_class_fields = enclosing_field_names
     ctx.enclosing_class_field_types = enclosing_field_types
     ctx.enclosing_class_field_java_types = enclosing_field_java_types
-    ctx.in_instance_method = not is_static
+    ctx.in_instance_method = not header.is_static
     ctx.in_method = True
     ctx.allow_local_helpers = True
     ctx.outer_self_alias = outer_self_alias
-    start_index = len(ctx.pending_local_helpers)
-    try:
-        body = method_body(method)
-        body_lines = (
-            translate_body(body, ctx, indent=body_indent) if body else [f"{body_indent}pass"]
-        )
-        nested_helpers = ctx.pending_local_helpers[start_index:]
-        del ctx.pending_local_helpers[start_index:]
-        for helper in nested_helpers:
-            lines.append("")
-            lines.extend(f"{nested_helper_indent}{line}" if line else line for line in helper)
-        lines.extend(body_lines)
-    finally:
-        ctx.param_names = previous_param_names
-        ctx.local_names = previous_local_names
-        ctx.spread_param_names = previous_spread_param_names
-        ctx.variable_types = previous_types
-        ctx.variable_java_types = previous_java_types
-        ctx.class_fields = previous_class_fields
-        ctx.class_field_types = previous_class_field_types
-        ctx.class_field_java_types = previous_class_field_java_types
-        ctx.enclosing_class_fields = previous_enclosing_class_fields
-        ctx.enclosing_class_field_types = previous_enclosing_class_field_types
-        ctx.enclosing_class_field_java_types = previous_enclosing_class_field_java_types
-        ctx.in_instance_method = previous_in_instance_method
-        ctx.in_method = previous_in_method
-        ctx.allow_local_helpers = previous_allow_helpers
-        ctx.outer_self_alias = previous_outer_self_alias
-        ctx.map_like_receiver_names = previous_map_like_receiver_names
 
-    return lines
+
+def _append_anonymous_method_body(
+    lines: list[str],
+    method: JavaNode,
+    ctx: TranslationContext,
+    *,
+    start_index: int,
+    body_indent: str,
+    nested_helper_indent: str,
+) -> None:
+    from j2py.translate.classes.methods import method_body
+    from j2py.translate.stmt.facade import translate_body
+
+    body = method_body(method)
+    body_lines = translate_body(body, ctx, indent=body_indent) if body else [f"{body_indent}pass"]
+    nested_helpers = ctx.pending_local_helpers[start_index:]
+    del ctx.pending_local_helpers[start_index:]
+    for helper in nested_helpers:
+        lines.append("")
+        lines.extend(f"{nested_helper_indent}{line}" if line else line for line in helper)
+    lines.extend(body_lines)
+
+
+def _restore_anonymous_method_context(
+    ctx: TranslationContext,
+    snapshot: _AnonymousMethodContextSnapshot,
+) -> None:
+    ctx.param_names = snapshot.param_names
+    ctx.local_names = snapshot.local_names
+    ctx.spread_param_names = snapshot.spread_param_names
+    ctx.variable_types = snapshot.variable_types
+    ctx.variable_java_types = snapshot.variable_java_types
+    ctx.class_fields = snapshot.class_fields
+    ctx.class_field_types = snapshot.class_field_types
+    ctx.class_field_java_types = snapshot.class_field_java_types
+    ctx.enclosing_class_fields = snapshot.enclosing_class_fields
+    ctx.enclosing_class_field_types = snapshot.enclosing_class_field_types
+    ctx.enclosing_class_field_java_types = snapshot.enclosing_class_field_java_types
+    ctx.in_instance_method = snapshot.in_instance_method
+    ctx.in_method = snapshot.in_method
+    ctx.allow_local_helpers = snapshot.allow_local_helpers
+    ctx.outer_self_alias = snapshot.outer_self_alias
+    ctx.map_like_receiver_names = snapshot.map_like_receiver_names
