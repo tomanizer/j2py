@@ -35,10 +35,13 @@ def result_payload(result: TranslationResult) -> dict[str, object]:
         "validation": None
         if validation is None
         else {
+            "tier": validation.tier,
             "syntax": validation.syntax_ok,
             "ruff": validation.ruff_ok,
             "mypy": validation.mypy_ok,
             "ok": validation.ok,
+            "skipped": validation.skipped_checks,
+            "skipped_by_tier": validation.skipped_by_tier,
             "errors": validation.syntax_errors + validation.ruff_errors + validation.mypy_errors,
         },
         "structural_verification": None
@@ -108,12 +111,18 @@ def print_result_summary(result: TranslationResult) -> None:
 
 
 def print_validation(validation: ValidationResult) -> None:
-    skipped = validation.skipped_checks
-    if skipped:
-        tools = ", ".join(skipped)
+    unavailable = validation.skipped_unavailable
+    if unavailable:
+        tools = ", ".join(unavailable)
         console.print(
             f"[dim]Validation: {tools} not installed — skipped "
             f"(pip install 'j2py-converter[validate]')[/dim]"
+        )
+    tier_skipped = validation.skipped_by_tier
+    if tier_skipped:
+        tools = ", ".join(tier_skipped)
+        console.print(
+            f"[dim]Validation: {tools} skipped by {validation.tier!r} validation tier[/dim]"
         )
     if validation.ok:
         console.print("[green]Validation passed[/green]")

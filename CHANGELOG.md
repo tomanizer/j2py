@@ -11,6 +11,8 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 - A reproducible `make perf-baseline` harness now generates performance baseline JSON
   and Markdown from committed fixtures, with quick-mode smoke coverage in the release
   baseline tests (#801).
+- Output validation now supports explicit `syntax`, `lint`, and `full` tiers plus opt-in
+  `dmypy` usage through `validation_use_mypy_daemon` or `J2PY_VALIDATE_DAEMON=1` (#802).
 
 ## 0.8.1 - 2026-06-29
 
