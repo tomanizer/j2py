@@ -25,6 +25,7 @@ from j2py.cli.output import (
     result_has_blocking_issues,
     result_payload,
 )
+from j2py.llm.client import MODEL_HELP
 
 if TYPE_CHECKING:
     from j2py.config.loader import TranslationConfig
@@ -71,10 +72,7 @@ def translate(
         None,
         "--model",
         "-m",
-        help=(
-            "LLM model ID. Defaults: anthropic=claude-sonnet-5, "
-            "gemini=gemini-3.5-flash; openai requires an explicit model."
-        ),
+        help=MODEL_HELP,
     ),
     validate: bool = typer.Option(
         True, "--validate/--no-validate", help="Run mypy + ruff on output."

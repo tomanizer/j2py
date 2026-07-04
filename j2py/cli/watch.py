@@ -16,6 +16,7 @@ from j2py.cli.translate import (
     write_directory_translation_results,
     write_translation_result,
 )
+from j2py.llm.client import MODEL_HELP
 
 if TYPE_CHECKING:
     from j2py.config.loader import TranslationConfig
@@ -46,10 +47,7 @@ def watch(
         None,
         "--model",
         "-m",
-        help=(
-            "LLM model ID. Defaults: anthropic=claude-sonnet-5, "
-            "gemini=gemini-3.5-flash; openai requires an explicit model."
-        ),
+        help=MODEL_HELP,
     ),
     validate: bool = typer.Option(
         True, "--validate/--no-validate", help="Run mypy + ruff on output."

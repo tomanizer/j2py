@@ -12,6 +12,7 @@ import typer
 from j2py.cli.config import load_config, resolve_llm_options
 from j2py.cli.output import console, print_result_summary
 from j2py.cli.translate import emit_runtime_module, write_translation_result
+from j2py.llm.client import MODEL_HELP
 
 
 def compare(
@@ -44,10 +45,7 @@ def compare(
         None,
         "--model",
         "-m",
-        help=(
-            "LLM model ID. Defaults: anthropic=claude-sonnet-5, "
-            "gemini=gemini-3.5-flash; openai requires an explicit model."
-        ),
+        help=MODEL_HELP,
     ),
     editor: str = typer.Option(
         "code",

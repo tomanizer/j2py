@@ -9,7 +9,6 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
 
-import anthropic
 import diskcache
 from tenacity import (
     retry,
@@ -59,7 +58,7 @@ class OpenAIClient(Protocol):
     chat: OpenAIChat
 
 
-_client: anthropic.Anthropic | None = None
+_client: Any | None = None
 _gemini_client: GeminiClient | None = None
 _openai_clients: dict[str | None, OpenAIClient] = {}
 
@@ -68,6 +67,10 @@ DEFAULT_MODELS: dict[Literal["anthropic", "gemini"], str] = {
     "anthropic": "claude-sonnet-5",
     "gemini": "gemini-3.5-flash",
 }
+MODEL_HELP = (
+    f"LLM model ID. Defaults: anthropic={DEFAULT_MODELS['anthropic']}, "
+    f"gemini={DEFAULT_MODELS['gemini']}; openai requires an explicit model."
+)
 
 
 class LLMTruncationError(RuntimeError):
@@ -87,13 +90,20 @@ class MissingOpenAIExtraError(RuntimeError):
     """Raised when OpenAI-compatible support is selected without the optional SDK."""
 
 
-def get_client() -> anthropic.Anthropic:
+def _import_anthropic() -> Any:
+    import anthropic
+
+    return anthropic
+
+
+def get_client() -> Any:
     global _client
     load_repo_dotenv()
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     if not api_key:
         raise RuntimeError("ANTHROPIC_API_KEY is required for LLM translation")
     if _client is None:
+        anthropic = _import_anthropic()
         _client = anthropic.Anthropic(api_key=api_key)
     return _client
 
@@ -198,11 +208,13 @@ def resolve_model(provider: LLMProvider, model: str | None) -> str:
         return model
     if provider in ("anthropic", "gemini"):
         return DEFAULT_MODELS[provider]
-    raise ValueError(
-        "OpenAI-compatible LLM provider requires an explicit --model value because "
-        "endpoint model IDs are deployment-specific; set model in config or pass "
-        "--model provider-model-id"
-    )
+    if provider == "openai":
+        raise ValueError(
+            "OpenAI-compatible LLM provider requires an explicit --model value because "
+            "endpoint model IDs are deployment-specific; set model in config or pass "
+            "--model provider-model-id"
+        )
+    raise ValueError(f"Unsupported LLM provider: {provider}")
 
 
 def cache_endpoint_identity(provider: LLMProvider, base_url: str | None = None) -> str | None:
@@ -579,14 +591,15 @@ def _translate_with_anthropic(
     system: list[TextPromptBlock],
     messages: list[dict[str, object]],
 ) -> str:
+    anthropic = _import_anthropic()
     # Stream the response: at MAX_OUTPUT_TOKENS the SDK refuses a non-streaming
     # request (estimated >10 min → ValueError). get_final_message() still yields the
     # full Message, including stop_reason, once the stream completes.
     with get_client().messages.stream(
         model=model,
         max_tokens=MAX_OUTPUT_TOKENS,
-        system=cast(Iterable[anthropic.types.TextBlockParam], system),
-        messages=messages,  # type: ignore[arg-type]
+        system=cast(Iterable[Any], system),
+        messages=messages,
     ) as stream:
         response = stream.get_final_message()
 

@@ -11,6 +11,7 @@ from tenacity import RetryError
 from j2py.cli.config import load_config, resolve_llm_options
 from j2py.cli.output import console
 from j2py.doctor import DoctorAssessment
+from j2py.llm.client import MODEL_HELP
 
 doctor_app = typer.Typer(help="Assess projects and produce migration advice.")
 
@@ -331,10 +332,7 @@ def advise(
         None,
         "--model",
         "-m",
-        help=(
-            "LLM model ID. Defaults: anthropic=claude-sonnet-5, "
-            "gemini=gemini-3.5-flash; openai requires an explicit model."
-        ),
+        help=MODEL_HELP,
     ),
     llm_base_url: str | None = typer.Option(
         None,

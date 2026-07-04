@@ -277,6 +277,12 @@ def test_resolve_model_requires_explicit_openai_model() -> None:
     assert "--model provider-model-id" in message
     assert client_mod.resolve_model("openai", "provider-model") == "provider-model"
 
+    with pytest.raises(ValueError, match="Unsupported LLM provider"):
+        client_mod.resolve_model(
+            "invalid-provider",
+            None,  # type: ignore[arg-type]  # Exercise runtime guard.
+        )
+
 
 def test_translate_with_llm_cache_key_includes_config_fingerprint(monkeypatch) -> None:
     cache = FakeCache()
