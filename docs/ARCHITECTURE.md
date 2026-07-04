@@ -229,9 +229,9 @@ Java source file(s)
   generates one through the normal file pipeline, then opens an editor diff command
 - `doctor` reuses parse/analyze/rule-only translation to emit JSON/HTML migration
   assessment reports, conservative config suggestions, gate results, and assessment diffs
-  without live LLM calls; `j2py/doctor.py` is the public facade over
-  `doctor_assessment.py`, `doctor_gate.py`, `doctor_diff.py`, `doctor_io.py`,
-  `doctor_models.py`, and `doctor_renderers.py`.
+  without live LLM calls; `j2py/doctor/__init__.py` is the public facade over
+  `j2py/doctor/assessment.py`, `j2py/doctor/gate.py`, `j2py/doctor/diff.py`,
+  `j2py/doctor/io.py`, `j2py/doctor/models.py`, and `j2py/doctor/renderers.py`.
   See [DOCTOR.md](DOCTOR.md)
 - `sarif` converts doctor assessment JSON into SARIF 2.1.0 for GitHub code scanning,
   CI artifacts, and review tooling; see [SARIF.md](SARIF.md)

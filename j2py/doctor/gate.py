@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from j2py.doctor_models import DoctorAssessment, DoctorGateResult
+from j2py.doctor.models import DoctorAssessment, DoctorGateResult
 
 DOCTOR_GATE_SCHEMA_VERSION = 1
 DOCTOR_GATE_PROFILES: tuple[str, ...] = (

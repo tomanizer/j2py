@@ -15,7 +15,7 @@ what was not translated, and what still needs human attention.
 | Generated TODO markers | translation modules and runtime TODO sentinel | generated Python, VS Code diagnostics |
 | Python validation | `j2py/validate/checks.py` | CLI/API result, doctor, SARIF |
 | Structural verification | `j2py/verify/` | CLI/API result, confidence cap |
-| Doctor assessment | `j2py/doctor_assessment.py` | `j2py doctor` JSON/HTML/text |
+| Doctor assessment | `j2py/doctor/assessment.py` | `j2py doctor` JSON/HTML/text |
 | SARIF export | `j2py/sarif.py` | code-scanning tools |
 | Wiring validation | `j2py/wire/validation.py` | `j2py-wire validate` |
 
@@ -75,7 +75,7 @@ markers stable unless the extension is updated in the same change.
 Doctor reports should aggregate diagnostics without hiding source facts. If adding a new
 diagnostic family, check whether it should appear in:
 
-- file-level translation payloads in `j2py/doctor_assessment.py`;
+- file-level translation payloads in `j2py/doctor/assessment.py`;
 - hotspot summaries;
 - config suggestions;
 - doctor diff output;

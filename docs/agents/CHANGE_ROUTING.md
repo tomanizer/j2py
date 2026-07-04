@@ -139,7 +139,7 @@ Edit:
 - `j2py/translate/diagnostics.py`
 - `j2py/pipeline.py`
 - `j2py/validate/`
-- `j2py/doctor*.py`
+- `j2py/doctor/`
 - `j2py/sarif.py`
 - relevant tests
 
@@ -192,7 +192,7 @@ Edit:
 
 - `j2py/cli/`
 - `j2py/pipeline.py`
-- public facade modules such as `j2py/doctor.py`
+- public facade modules such as `j2py/doctor/__init__.py`
 - `docs/API_REFERENCE.md`
 - `tests/cli/test_main.py`
 - `tests/test_pipeline.py`

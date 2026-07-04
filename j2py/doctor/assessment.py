@@ -11,10 +11,10 @@ from typing import Any
 from j2py.analyze.graph import build_dependency_graph, translation_order
 from j2py.analyze.symbols import ClassSymbol, FileSymbols, class_kind, extract_symbols
 from j2py.config.loader import TranslationConfig
-from j2py.doctor_method_signals import class_method_signal_index
-from j2py.doctor_models import DOCTOR_SCHEMA_VERSION, DoctorAssessment
-from j2py.doctor_project_structure import detect_project_structure, file_project_structure
-from j2py.doctor_readiness import (
+from j2py.doctor.method_signals import class_method_signal_index
+from j2py.doctor.models import DOCTOR_SCHEMA_VERSION, DoctorAssessment
+from j2py.doctor.project_structure import detect_project_structure, file_project_structure
+from j2py.doctor.readiness import (
     LEGACY_READINESS_BUCKETS,
     READINESS_BUCKETS,
     legacy_readiness_bucket,

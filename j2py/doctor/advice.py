@@ -7,7 +7,7 @@ import json
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from j2py.doctor_models import DoctorAssessment
+from j2py.doctor.models import DoctorAssessment
 from j2py.llm.prompts import ADVICE_PROMPT_VERSION
 
 AdviceOutputFormat = Literal["json", "markdown"]

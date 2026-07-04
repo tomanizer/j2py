@@ -91,6 +91,14 @@ def _python_files() -> list[Path]:
     return sorted(PKG_ROOT.rglob("*.py"))
 
 
+def test_doctor_subsystem_uses_package_namespace() -> None:
+    assert (PKG_ROOT / "doctor" / "__init__.py").exists(), "expected j2py.doctor facade package"
+    root_modules = sorted(path.name for path in PKG_ROOT.glob("doctor_*.py"))
+    assert not root_modules, (
+        "doctor implementation modules belong under j2py/doctor/: " + ", ".join(root_modules)
+    )
+
+
 def test_core_does_not_import_wire() -> None:
     offenders: list[str] = []
     for path in _python_files():

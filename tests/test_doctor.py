@@ -32,8 +32,8 @@ from j2py.doctor import (
     write_doctor_diff_json,
     write_doctor_gate_json,
 )
-from j2py.doctor_assessment import _file_risk_profile
-from j2py.doctor_readiness import migration_readiness_profile
+from j2py.doctor.assessment import _file_risk_profile
+from j2py.doctor.readiness import migration_readiness_profile
 
 CFG = ConfigLoader().add_defaults().build()
 

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from j2py.doctor_assessment import assess_project
-from j2py.doctor_diff import diff_assessments
-from j2py.doctor_gate import (
+from j2py.doctor.assessment import assess_project
+from j2py.doctor.diff import diff_assessments
+from j2py.doctor.gate import (
     DOCTOR_GATE_PROFILES,
     DOCTOR_GATE_SCHEMA_VERSION,
     DoctorGateThresholds,
@@ -12,7 +12,7 @@ from j2py.doctor_gate import (
     evaluate_doctor_gate,
     render_doctor_gate_text,
 )
-from j2py.doctor_io import (
+from j2py.doctor.io import (
     load_assessment_json,
     write_assessment_html,
     write_assessment_json,
@@ -20,13 +20,13 @@ from j2py.doctor_io import (
     write_doctor_diff_json,
     write_doctor_gate_json,
 )
-from j2py.doctor_models import (
+from j2py.doctor.models import (
     DOCTOR_SCHEMA_VERSION,
     DoctorAssessment,
     DoctorDiff,
     DoctorGateResult,
 )
-from j2py.doctor_renderers import (
+from j2py.doctor.renderers import (
     render_assessment_html,
     render_config_suggestions,
     render_doctor_diff_text,
