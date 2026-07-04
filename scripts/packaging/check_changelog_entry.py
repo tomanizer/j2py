@@ -121,12 +121,18 @@ def _event_labels(event: dict[str, Any]) -> tuple[str, ...]:
 
 
 def _changed_files(base: str, head: str) -> list[str]:
-    completed = subprocess.run(
-        ["git", "diff", "--name-only", f"{base}...{head}"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        completed = subprocess.run(
+            ["git", "diff", "--name-only", f"{base}...{head}"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        stderr = (exc.stderr or "").strip()
+        suffix = f": {stderr}" if stderr else ""
+        print(f"git diff failed{suffix}", file=sys.stderr)
+        raise
     return [line for line in completed.stdout.splitlines() if line]
 
 

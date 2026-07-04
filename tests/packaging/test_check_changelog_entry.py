@@ -2,20 +2,17 @@
 
 from __future__ import annotations
 
-import importlib.util
 import sys
 from pathlib import Path
 
 
 def _load_module():
-    path = Path(__file__).resolve().parents[2] / "scripts/packaging/check_changelog_entry.py"
-    spec = importlib.util.spec_from_file_location("check_changelog_entry", path)
-    assert spec is not None
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    scripts_dir = str(Path(__file__).resolve().parents[2] / "scripts/packaging")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import check_changelog_entry
+
+    return check_changelog_entry
 
 
 def test_feat_pr_touching_j2py_requires_changelog() -> None:
@@ -88,3 +85,25 @@ def test_non_feat_fix_title_does_not_require_changelog() -> None:
     )
 
     assert errors == []
+
+
+def test_changed_files_reports_git_diff_stderr(monkeypatch, capsys) -> None:
+    module = _load_module()
+
+    def fail_git_diff(*_args, **_kwargs) -> None:
+        raise module.subprocess.CalledProcessError(
+            128,
+            ["git", "diff"],
+            stderr="fatal: bad revision 'origin/main...HEAD'\n",
+        )
+
+    monkeypatch.setattr(module.subprocess, "run", fail_git_diff)
+
+    try:
+        module._changed_files("origin/main", "HEAD")
+    except module.subprocess.CalledProcessError:
+        pass
+    else:  # pragma: no cover - defensive assertion for unexpected success
+        raise AssertionError("expected git diff failure")
+
+    assert "git diff failed: fatal: bad revision" in capsys.readouterr().err
