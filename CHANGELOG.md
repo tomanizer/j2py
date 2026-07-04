@@ -8,6 +8,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 ## Unreleased
 
 ### Added
+- A reproducible `make perf-baseline` harness now generates performance baseline JSON
+  and Markdown from committed fixtures, with quick-mode smoke coverage in the release
+  baseline tests (#801).
 - `j2py doctor` now reports richer migration-triage data: diagnostic clusters,
   readiness payloads, project-structure detection, method-level assessment signals,
   deterministic gate profiles, before/after risk and readiness deltas, and a

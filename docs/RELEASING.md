@@ -24,6 +24,14 @@ harvest workflows.
 3. Create or update `docs/releases/<version>/` for the version being published. Use the
    fixed release-evidence filenames documented in [Release records](releases/README.md),
    then make sure the release notes do not claim more than the release gates prove.
+   Regenerate performance evidence with:
+
+   ```bash
+   make perf-baseline
+   ```
+
+   Copy the generated `corpus-reports/perf/PERFORMANCE_BASELINE.md` into the release
+   directory after reviewing the local environment block and timings.
 4. Audit release-facing docs, comments, examples, and generated-output snippets for
    obvious LLM artifacts, inflated marketing language, unexplained generated boilerplate,
    and other wording that does not match maintainer-owned evidence.
