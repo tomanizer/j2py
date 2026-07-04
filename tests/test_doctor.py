@@ -718,6 +718,54 @@ def test_doctor_config_suggestions_honor_full_name_annotation_map(tmp_path: Path
     assert payload["config_suggestions"]["annotation_map"] == []
 
 
+def test_doctor_unresolved_imports_do_not_suppress_external_simple_name_collisions(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "src"
+    project_foo = source / "a" / "b"
+    other_project_foo = source / "x" / "y"
+    app = source / "app"
+    project_foo.mkdir(parents=True)
+    other_project_foo.mkdir(parents=True)
+    app.mkdir(parents=True)
+    (project_foo / "Foo.java").write_text("package a.b; public class Foo {}")
+    (other_project_foo / "Foo.java").write_text("package x.y; public class Foo {}")
+    (app / "UsesFoo.java").write_text(
+        """
+        package app;
+        import a.b.Foo;
+        import c.d.Foo;
+        public class UsesFoo {
+            private Foo projectFoo;
+            private c.d.Foo externalFoo;
+        }
+        """,
+    )
+
+    first_payload = assess_project(source, cfg=CFG).payload
+    second_payload = assess_project(source, cfg=CFG).payload
+
+    assert first_payload["unresolved_imports"] == second_payload["unresolved_imports"]
+    uses_foo = next(
+        item for item in first_payload["files"] if item["path"].endswith("UsesFoo.java")
+    )
+    assert uses_foo["unresolved_imports"] == [
+        {
+            "import": "c.d.Foo",
+            "category": "external-import",
+            "reason": "not covered by default drop_imports/import_map or project declarations",
+        }
+    ]
+    assert first_payload["summary"]["unresolved_imports"] == 1
+    assert first_payload["config_suggestions"]["import_map"] == [
+        {
+            "java_import": "c.d.Foo",
+            "confidence": "low",
+            "reason": "external-import needs project-owned mapping or stub",
+        }
+    ]
+
+
 def test_doctor_assessment_reports_repeated_diagnostic_clusters(tmp_path: Path) -> None:
     source = tmp_path / "src"
     source.mkdir()
