@@ -1,5 +1,6 @@
 """Tests for translated Python validation checks."""
 
+import subprocess
 from pathlib import Path
 
 import j2py.validate.checks as checks
@@ -283,3 +284,20 @@ def test_run_mypy_falls_back_when_dmypy_has_no_normal_diagnostics(monkeypatch) -
     assert ok
     assert errors == []
     assert calls == ["sample.py"]
+
+
+def test_run_dmypy_filters_daemon_errors(monkeypatch) -> None:
+    def fake_run(*_args, **_kwargs) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            args=["dmypy"],
+            returncode=2,
+            stdout="",
+            stderr="dmypy: error: failed to connect to daemon\n",
+        )
+
+    monkeypatch.setattr(checks.subprocess, "run", fake_run)
+
+    ok, errors = checks._run_dmypy(Path("sample.py"))
+
+    assert not ok
+    assert errors == []

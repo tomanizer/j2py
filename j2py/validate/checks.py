@@ -186,7 +186,12 @@ def validate_file(
     tier: ValidationTier = "full",
     use_mypy_daemon: bool | None = None,
 ) -> ValidationResult:
-    return validate_source(path.read_text(), path, tier=tier, use_mypy_daemon=use_mypy_daemon)
+    return validate_source(
+        path.read_text(encoding="utf-8"),
+        path,
+        tier=tier,
+        use_mypy_daemon=use_mypy_daemon,
+    )
 
 
 def _syntax_validation_result(source: str, path: Path, *, tier: ValidationTier) -> ValidationResult:
@@ -298,5 +303,7 @@ def _run_dmypy(path: Path) -> tuple[bool, list[str]]:
         text=True,
     )
     output = proc.stdout + proc.stderr
-    errors = [line for line in output.splitlines() if ": error:" in line]
+    errors = [
+        line for line in output.splitlines() if ": error:" in line and not line.startswith("dmypy:")
+    ]
     return proc.returncode == 0, errors
