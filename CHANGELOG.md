@@ -7,6 +7,11 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ## Unreleased
 
+### Changed
+- `j2py-wire` validation now uses AST-based function and assignment checks for generated
+  wiring modules, shares consumed marker strings with target generators, and reports a
+  single clear syntax error for unparseable generated modules (#795).
+
 ## 0.8.1 - 2026-06-29
 
 0.8.1 is a patch beta release after 0.8.0. It ships correctness fixes and
