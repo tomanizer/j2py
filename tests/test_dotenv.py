@@ -37,3 +37,37 @@ def test_load_repo_dotenv_falls_back_to_j2py_corpus_root(tmp_path, monkeypatch) 
 
     assert os.environ["J2PY_DOTENV_PROBE"] == "from-main"
     dotenv._LOADED = False
+
+
+def test_load_repo_dotenv_supported_syntax_subset(tmp_path, monkeypatch) -> None:
+    dotenv._LOADED = False
+    for key in [
+        "COMMENTED",
+        "EXPORTED",
+        "SINGLE_QUOTED",
+        "DOUBLE_QUOTED",
+        "CRLF_VALUE",
+    ]:
+        monkeypatch.delenv(key, raising=False)
+    (tmp_path / ".env").write_bytes(
+        b"\r\n".join(
+            [
+                b"# comment",
+                b"COMMENTED=kept",
+                b"export EXPORTED=from-export",
+                b"SINGLE_QUOTED='single value'",
+                b'DOUBLE_QUOTED="double value"',
+                b"CRLF_VALUE=windows",
+            ]
+        )
+        + b"\r\n",
+    )
+
+    dotenv.load_repo_dotenv(repo_root=tmp_path)
+
+    assert os.environ["COMMENTED"] == "kept"
+    assert os.environ["EXPORTED"] == "from-export"
+    assert os.environ["SINGLE_QUOTED"] == "single value"
+    assert os.environ["DOUBLE_QUOTED"] == "double value"
+    assert os.environ["CRLF_VALUE"] == "windows"
+    dotenv._LOADED = False

@@ -141,6 +141,31 @@ def test_translate_domain_modules_use_package_namespaces() -> None:
     )
 
 
+def test_reporting_modules_use_package_namespace() -> None:
+    assert (PKG_ROOT / "reporting" / "__init__.py").exists(), "expected j2py.reporting package"
+    root_modules = sorted(
+        path.name
+        for path in (PKG_ROOT / name for name in ("report.py", "sarif.py"))
+        if path.exists()
+    )
+    assert not root_modules, (
+        "reporting implementation modules belong under j2py/reporting/: " + ", ".join(root_modules)
+    )
+
+
+def test_reporting_public_compatibility_imports() -> None:
+    from j2py.report import write_translation_report
+    from j2py.sarif import assessment_to_sarif
+
+    from j2py.reporting.report import render_dashboard
+    from j2py.reporting.sarif import SARIF_VERSION
+
+    assert callable(write_translation_report)
+    assert callable(render_dashboard)
+    assert callable(assessment_to_sarif)
+    assert SARIF_VERSION == "2.1.0"
+
+
 def test_core_does_not_import_wire() -> None:
     offenders: list[str] = []
     for path in _python_files():

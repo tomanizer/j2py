@@ -7,6 +7,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ## Unreleased
 
+### Changed
+- Report and SARIF implementation modules now live under `j2py.reporting`, while the
+  existing `j2py.report` and `j2py.sarif` public imports remain compatible (#806).
+
 ## 0.8.1 - 2026-06-29
 
 0.8.1 is a patch beta release after 0.8.0. It ships correctness fixes and

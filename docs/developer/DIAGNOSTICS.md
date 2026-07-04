@@ -16,7 +16,7 @@ what was not translated, and what still needs human attention.
 | Python validation | `j2py/validate/checks.py` | CLI/API result, doctor, SARIF |
 | Structural verification | `j2py/verify/` | CLI/API result, confidence cap |
 | Doctor assessment | `j2py/doctor/assessment.py` | `j2py doctor` JSON/HTML/text |
-| SARIF export | `j2py/sarif.py` | code-scanning tools |
+| SARIF export | `j2py/reporting/sarif.py` | code-scanning tools |
 | Wiring validation | `j2py/wire/validation.py` | `j2py-wire validate` |
 
 ## Rule-Layer Records
@@ -79,7 +79,7 @@ diagnostic family, check whether it should appear in:
 - hotspot summaries;
 - config suggestions;
 - doctor diff output;
-- SARIF rules in `j2py/sarif.py`.
+- SARIF rules in `j2py/reporting/sarif.py`.
 
 SARIF rule IDs should be stable and namespaced under `j2py.*`. Use specific IDs when a
 tool can act differently on the result, such as `j2py.validation.syntax` versus

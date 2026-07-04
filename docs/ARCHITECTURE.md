@@ -205,6 +205,12 @@ Java source file(s)
 - Returns `ValidationResult`; never raises; errors are collected, not thrown
 - Exposed on `TranslationResult` by default; callers can pass `validate=False`
 
+### `reporting/` — HTML reports and SARIF export
+- `report.py`: translation reports and dashboard rendering
+- `sarif.py`: SARIF export for doctor/diagnostic artifacts
+- Public compatibility aliases keep documented imports such as `j2py.report` and
+  `j2py.sarif` working while implementation code lives under `j2py.reporting`.
+
 ### `config/` — Layered configuration
 - `default.py`: canonical type, collection, exception, import, and literal maps
 - `loader.py`: `ConfigLoader` stacks multiple config files (later layers override earlier

@@ -1,3 +1,42 @@
 """j2py — Java to Python source converter."""
 
+from __future__ import annotations
+
+import importlib
+import sys
+import types
+
 __version__ = "0.8.1"
+
+
+class _LazyModuleAlias(types.ModuleType):
+    """Lazy compatibility submodule that forwards to a relocated implementation."""
+
+    def __init__(self, public_name: str, target_name: str) -> None:
+        super().__init__(public_name)
+        self.__dict__["_target_name"] = target_name
+
+    def _target(self) -> types.ModuleType:
+        target = importlib.import_module(self.__dict__["_target_name"])
+        self.__dict__.update(target.__dict__)
+        sys.modules[self.__name__] = target
+        return target
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._target(), name)
+
+    def __dir__(self) -> list[str]:
+        return sorted(set(super().__dir__()) | set(dir(self._target())))
+
+
+def _install_lazy_module_alias(public_name: str, target_name: str) -> None:
+    sys.modules.setdefault(
+        public_name,
+        _LazyModuleAlias(public_name, target_name),
+    )
+
+
+# Backward-compatible public module aliases. The implementations live under
+# ``j2py.reporting`` so the package root stays focused on core entry points.
+_install_lazy_module_alias(f"{__name__}.report", "j2py.reporting.report")
+_install_lazy_module_alias(f"{__name__}.sarif", "j2py.reporting.sarif")

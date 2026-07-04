@@ -210,7 +210,7 @@ def _translate_single(
         console.print(f"[green]Written:[/green] {dest}")
     emit_runtime_module(dest.parent, [result.python_source], quiet=json_output)
     if report is not None:
-        from j2py.report import write_translation_report
+        from j2py.reporting.report import write_translation_report
 
         write_translation_report(report, [result])
         if not json_output:
@@ -392,13 +392,13 @@ def _translate_dir(
         )
         refresh_directory_state(batch, source_root=source, output_root=output)
         if report is not None:
-            from j2py.report import write_translation_report
+            from j2py.reporting.report import write_translation_report
 
             write_translation_report(report, batch.files)
             if not json_output:
                 console.print(f"[green]Report:[/green] {report}")
         if dashboard is not None:
-            from j2py.report import write_dashboard_for_results
+            from j2py.reporting.report import write_dashboard_for_results
 
             write_dashboard_for_results(
                 dashboard,
