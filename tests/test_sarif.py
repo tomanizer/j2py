@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from j2py.doctor import DoctorAssessment
-from j2py.sarif import SARIF_VERSION, assessment_to_sarif, write_sarif
+from j2py.reporting.sarif import SARIF_VERSION, assessment_to_sarif, write_sarif
 
 
 def test_assessment_to_sarif_maps_doctor_diagnostics() -> None:

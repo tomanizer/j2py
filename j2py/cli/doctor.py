@@ -475,7 +475,7 @@ def dashboard(
     ),
 ) -> None:
     """Regenerate a dashboard from an existing translation state file."""
-    from j2py.report import write_dashboard_from_state
+    from j2py.reporting.report import write_dashboard_from_state
 
     if not output_root.exists():
         console.print(f"[red]Error:[/red] output directory not found: {output_root}")
@@ -498,7 +498,7 @@ def sarif(
     output: Path = typer.Option(..., "--output", "-o", help="SARIF output path."),
 ) -> None:
     """Export doctor assessment diagnostics as SARIF 2.1.0."""
-    from j2py.sarif import assessment_to_sarif, load_sarif_assessment, write_sarif
+    from j2py.reporting.sarif import assessment_to_sarif, load_sarif_assessment, write_sarif
 
     try:
         report = assessment_to_sarif(load_sarif_assessment(assessment))

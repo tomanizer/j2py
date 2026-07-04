@@ -232,6 +232,8 @@ treated as translation failures.
 Module: `j2py.report`
 
 Stability: Public, with the CLI remaining the preferred stable interface for reports.
+Implementation lives in `j2py.reporting.report`; `j2py.report` remains a compatibility
+facade.
 
 ```python
 def write_translation_report(
@@ -331,6 +333,8 @@ schema interpretation and workflows.
 Module: `j2py.sarif`
 
 Stability: Public.
+Implementation lives in `j2py.reporting.sarif`; `j2py.sarif` remains a compatibility
+facade.
 
 ```python
 SARIF_VERSION = "2.1.0"

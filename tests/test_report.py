@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from j2py.llm.review import LlmReviewFinding
-from j2py.report import ReportInput, render_translation_report
+from j2py.reporting.report import ReportInput, render_translation_report
 
 
 def test_report_marks_todo_lines_with_expandable_diagnostics() -> None:

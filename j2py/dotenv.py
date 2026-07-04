@@ -1,4 +1,12 @@
-"""Load a repo-root ``.env`` file into ``os.environ`` (without extra dependencies)."""
+"""Load a repo-root ``.env`` file into ``os.environ`` without extra dependencies.
+
+j2py deliberately vendors this small parser instead of depending on ``python-dotenv`` so
+the default install stays lean for translation-only users. Supported syntax is the subset
+j2py needs for local API-key discovery: blank lines, full-line comments, ``export ``
+prefixes, simple ``KEY=value`` pairs, single- or double-quoted values, and CRLF line
+endings. Inline comments, multiline values, variable interpolation, and escape-sequence
+processing are intentionally unsupported.
+"""
 
 from __future__ import annotations
 

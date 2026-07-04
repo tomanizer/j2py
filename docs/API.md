@@ -143,7 +143,7 @@ pip install --pre "j2py-converter[validate]"
 ## Writing Reports
 
 The CLI is the stable path for reports and dashboards. Programmatic helpers exist in
-`j2py.report`:
+`j2py.report` (a compatibility facade over `j2py.reporting.report`):
 
 ```python
 from pathlib import Path

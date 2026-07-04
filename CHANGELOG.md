@@ -35,6 +35,8 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   endpoint model ID. The default-model review policy is recorded in ADR 0026 (#798).
 - Doctor internals now live under the `j2py.doctor` package with the public facade kept
   at `j2py.doctor`, reducing root-package sprawl without changing the CLI surface (#810).
+- Report and SARIF implementation modules now live under `j2py.reporting`, while the
+  existing `j2py.report` and `j2py.sarif` public imports remain compatible (#806).
 - Corpus validation docs now distinguish fast local checks, dense corpus checks, and
   committed baseline policy more explicitly for contributors (#785).
 - `j2py-wire` subcommands now share one exit-code contract: `0` for clean runs, `1` for

@@ -7,7 +7,7 @@ import pytest
 
 from j2py.llm.prompts import build_review_prompt
 from j2py.llm.review import LlmReviewFinding, parse_review_findings, review_findings_payload
-from j2py.report import ReportInput, render_dashboard, render_translation_report
+from j2py.reporting.report import ReportInput, render_dashboard, render_translation_report
 from j2py.state import StateEntry
 
 
