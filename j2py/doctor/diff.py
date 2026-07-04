@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from j2py.doctor_models import DOCTOR_SCHEMA_VERSION, DoctorAssessment, DoctorDiff
+from j2py.doctor.models import DOCTOR_SCHEMA_VERSION, DoctorAssessment, DoctorDiff
 
 _MIGRATION_BUCKET_RANK = {
     "ready_to_translate": 0,

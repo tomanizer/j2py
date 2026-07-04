@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from j2py.doctor_models import (
+from j2py.doctor.models import (
     DOCTOR_SCHEMA_VERSION,
     DoctorAssessment,
     DoctorDiff,
     DoctorGateResult,
 )
-from j2py.doctor_renderers import render_assessment_html, render_config_suggestions
+from j2py.doctor.renderers import render_assessment_html, render_config_suggestions
 
 
 def write_assessment_json(path: Path, assessment: DoctorAssessment) -> None:

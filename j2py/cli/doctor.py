@@ -362,7 +362,7 @@ def advise(
     ),
 ) -> None:
     """Generate migration advice from a deterministic doctor assessment."""
-    from j2py.doctor_advice import (
+    from j2py.doctor.advice import (
         build_doctor_advice_context,
         render_doctor_advice_json,
     )

@@ -6,7 +6,7 @@ import json
 from html import escape
 from typing import Any
 
-from j2py.doctor_models import DoctorAssessment, DoctorDiff
+from j2py.doctor.models import DoctorAssessment, DoctorDiff
 
 
 def render_assessment_html(assessment: DoctorAssessment) -> str:

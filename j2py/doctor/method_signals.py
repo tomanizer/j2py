@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from j2py.doctor_readiness import migration_readiness_profile
+from j2py.doctor.readiness import migration_readiness_profile
 from j2py.parse.java_ast import JavaNode
 
 _CLASS_DECLARATION_TYPES = frozenset(
