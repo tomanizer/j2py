@@ -60,8 +60,7 @@ Java source file(s)
 │   │   ├── ops.py           Operator/conditional facade / router
 │   │   └── types.py         Best-effort expression type helpers
 │   └── stream/              Stream pipeline facade and lowering modules
-│       ├── facade.py        Stream pipeline routing implementation
-│       ├── sources.py       Stream source chains and item naming
+│       ├── facade.py        Stream routing, source chains, and item naming
 │       ├── ops.py           Stream intermediate operations and state
 │       └── collectors.py    Stream terminal collector lowering
 │                                                       │
@@ -145,15 +144,14 @@ Java source file(s)
     `static_calls.py`.
   - `lambdas.py`: lambdas and method references
   - `objects.py`: object construction and anonymous classes
-  - `ops.py`: operator and conditional routing. Assignments live in `assignments.py`,
-    binary operators in `binary.py`, ternaries in `conditionals.py`, switch expressions
-    in `switch.py`, and unary/update expressions in `unary.py`.
+  - `ops.py`: operator and conditional routing. It owns ternary and unary expression
+    lowering directly; assignments and update expressions live in `assignments.py`,
+    binary operators in `binary.py`, and switch expressions in `switch.py`.
   - `types.py`: best-effort expression type inference helpers
 - `stream/` is the stream pipeline package. Its lazy `__init__.py` exposes `facade.py`,
-  which routes pipelines;
-  source-chain discovery and item naming live in `sources.py`, intermediate operation
-  state and lowering live in `ops.py`, and terminal collector lowering lives in
-  `collectors.py`.
+  which routes pipelines and owns source-chain discovery and item naming; intermediate
+  operation state and lowering live in `ops.py`, and terminal collector lowering lives
+  in `collectors.py`.
 - Contributor import rule: route new statement and expression node kinds through the
   facade (`translate_statement` / `translate_expression`) so callers have one stable
   entry point and diagnostics/import side effects remain centralized. Add implementation

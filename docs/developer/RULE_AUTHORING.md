@@ -25,9 +25,9 @@ manual review, make that review point explicit.
 | Class declarations and class body routing | `j2py/translate/classes/` | `members.py`, `methods.py`, `fields.py`, `enums.py`, `interfaces.py`, `nested.py` |
 | Statements and blocks | `j2py/translate/stmt/` | `control.py`, `exceptions.py`, `switch.py`, `sync.py` |
 | Expressions | `j2py/translate/expr/` | `calls.py`, `ops.py`, `access.py`, `lambdas.py`, `objects.py`, `types.py` |
-| Method calls | `j2py/translate/expr/calls.py` | `collection_calls.py`, `jdk_calls.py`, `static_calls.py`, `jdbc_calls.py` |
-| Operators and conditionals | `j2py/translate/expr/ops.py` | `assignments.py`, `binary.py`, `conditionals.py`, `switch.py`, `unary.py` |
-| Streams | `j2py/translate/stream/` | `sources.py`, `ops.py`, `collectors.py` |
+| Method calls | `j2py/translate/expr/calls.py` | `collection_calls.py`, `jdk_calls.py`, `static_calls.py`, `framework_dispatch.py` |
+| Operators and conditionals | `j2py/translate/expr/ops.py` | `assignments.py`, `binary.py`, `switch.py` |
+| Streams | `j2py/translate/stream/` | `facade.py`, `ops.py`, `collectors.py` |
 | Names, types, literals, imports | `j2py/translate/rules/` | `naming.py`, `types.py`, `literals.py`, `imports.py`, `static_imports.py` |
 | Name and member binding | `j2py/translate/name_resolution.py` | `member_resolution.py` |
 | Runtime behavior that Python must share | `j2py/translate/runtime/j2py_runtime.py` | import through diagnostics helpers |
