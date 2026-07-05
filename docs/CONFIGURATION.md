@@ -76,6 +76,14 @@ Use `j2py doctor assess <source> --config-suggestions j2py.suggested.yaml` to dr
 candidates, then review them before committing them. Generated suggestions are advisory;
 they should not be treated as trusted application policy without review.
 
+Doctor dependency-boundary reports separate project-owned Java source from external
+libraries and platform/framework APIs. Project-owned dependencies belong in the migration
+selection or in a deliberate exclusion decision, not in generated `stub_candidates` and
+not in config just to silence the first assessment. Use `import_map` and `type_map` for
+reviewed target Python equivalents, true external boundaries, or stable compatibility
+shims. Use `translation_closure.required_project_files` to decide when to broaden the
+assessed source root before translating or stubbing.
+
 ## Discovery and layering
 
 j2py loads configuration in layers:
