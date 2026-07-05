@@ -73,7 +73,7 @@ Run without baseline diff:
 
 ```bash
 make corpus-<name>-dense
-uv run python scripts/corpus/translate_corpus.py --preset guava-dense --help
+uv run python tools/corpus/translate_corpus.py --preset guava-dense --help
 ```
 
 ### Pick a preset
@@ -98,12 +98,12 @@ uv run python scripts/corpus/translate_corpus.py --preset guava-dense --help
 | Hotspot across libraries | Cross-cutting pattern | Pattern-family GitHub issue |
 
 **Tier A queue** (for harvest) requires: `parse_ok`, `coverage == 1.0`, `syntax_ok == false`,
-`unhandled_count == 0`, not `package-info.java`. See `scripts/harvest/build_harvest_queue.py`.
+`unhandled_count == 0`, not `package-info.java`. See `tools/harvest/build_harvest_queue.py`.
 
 ## Exploratory scan → harvest queue
 
 ```bash
-uv run python scripts/corpus/translate_corpus.py \
+uv run python tools/corpus/translate_corpus.py \
   --preset spring-dense --limit 2000 --max-loc 0 --min-constructs 0 \
   --json-out corpus-reports/spring-scan.json
 make harvest-queue REFRESH=1
@@ -146,4 +146,4 @@ make check
 
 - [docs/TRANSLATION_TARGETS.md](../../../docs/TRANSLATION_TARGETS.md)
 - [docs/LLM_HARVEST.md](../../../docs/LLM_HARVEST.md)
-- [scripts/corpus/corpus_presets.py](../../../scripts/corpus/corpus_presets.py)
+- [tools/corpus/corpus_presets.py](../../../tools/corpus/corpus_presets.py)

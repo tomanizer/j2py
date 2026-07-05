@@ -25,8 +25,8 @@ from j2py.llm.usage import (
     usage_log_path,
 )
 from j2py.pipeline import translate_file
-from scripts.harvest.harvest_presets import DEFAULT_HARVEST_PRESET, HARVEST_PRESETS
-from scripts.harvest.harvest_cache import load_harvest_cache, should_skip_harvest
+from tools.harvest.harvest_cache import load_harvest_cache, should_skip_harvest
+from tools.harvest.harvest_presets import DEFAULT_HARVEST_PRESET, HARVEST_PRESETS
 
 TEMP_PATH_MARKERS = ("/pytest-", "/tmp/pytest", "/var/folders/")
 

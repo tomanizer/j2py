@@ -3,7 +3,7 @@
 Small, focused `.java` files that exercise specific Java language constructs for the
 j2py rule layer. Density corpus presets mix them in via `--include-constructs` (see
 `spring-dense`, `spring-app-dense`, and exploratory `spring-broad` in
-`scripts/corpus/corpus_presets.py`). External library checkouts are measurement harnesses only — not product scope.
+`tools/corpus/corpus_presets.py`). External library checkouts are measurement harnesses only — not product scope.
 
 These files target constructs that are common in large Java codebases but historically
 under-covered or challenging for deterministic translation.
@@ -41,7 +41,7 @@ under-covered or challenging for deterministic translation.
 ## Usage in Corpus Harness
 ```bash
 # Include these high-signal minimal examples in a density preset run
-uv run python scripts/corpus/translate_corpus.py \
+uv run python tools/corpus/translate_corpus.py \
   --preset spring-dense --include-constructs --compare-baseline
 
 # Or use convenience targets for presets with committed baselines / exploration

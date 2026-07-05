@@ -6,7 +6,6 @@ from j2py.analyze.symbols import extract_symbols
 from j2py.parse.java_ast import parse_file
 from j2py.translate.skeleton import translate_skeleton_with_diagnostics
 from j2py.validate.checks import validate_source
-from scripts.corpus.corpus_presets import corpus_checkout_root
 from tests.translate.skeleton.helpers import (
     CFG,
     FIXTURES,
@@ -14,6 +13,7 @@ from tests.translate.skeleton.helpers import (
     translate_source,
     translate_source_with_diagnostics,
 )
+from tools.corpus.corpus_presets import corpus_checkout_root
 
 
 def assert_validated_python(source: str) -> None:

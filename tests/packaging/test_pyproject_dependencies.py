@@ -152,5 +152,5 @@ def test_gemini_harvest_make_targets_request_gemini_extra() -> None:
     path = Path(__file__).resolve().parents[2] / "Makefile"
     makefile = path.read_text(encoding="utf-8")
 
-    assert "uv run --extra gemini python scripts/harvest/run_llm_harvest.py" in makefile
-    assert "uv run --extra gemini python scripts/harvest/run_harvest_promotion.py" in makefile
+    assert "uv run --extra gemini python tools/harvest/run_llm_harvest.py" in makefile
+    assert "uv run --extra gemini python tools/harvest/run_harvest_promotion.py" in makefile

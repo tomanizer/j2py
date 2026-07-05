@@ -69,7 +69,7 @@ Heuristics live in `j2py/llm/harvest.py` and are unit-tested.
 2. **Batch collect** — `make harvest-run` (local probes) or `make harvest-gemini` / `make harvest-promote` (corpus queue).
 3. **Aggregate** — `make harvest-triage` ranks clusters by `repair_signals` and trigger kinds / validation buckets.
 4. **Draft targets** — `make harvest-suggest-targets` prints `FUTURE_TARGETS` snippets for
-   coverage-gap records; `--write` saves to `scripts/harvest/drafts/`.
+   coverage-gap records; `--write` saves to `tools/harvest/drafts/`.
 5. **One-shot (local probes)** — `make harvest-pipeline` runs steps 2–4 and **prune**.
 6. **Promote (manual)** — copy a record or draft into `tests/fixtures/llm/harvest/<name>.json` or
    merge the snippet into `tests/targets/test_translation_targets.py`.
@@ -119,4 +119,4 @@ Disable recording: ``J2PY_LLM_HARVEST=0``.
 - [LLM_HARVEST.md](../LLM_HARVEST.md) — operator guide and maintenance
 - `.cursor/skills/harvest-promote/SKILL.md` — agent skill for promotion pipeline
 - `j2py/llm/harvest.py` — record builder
-- `scripts/harvest/` — batch runner, triage, queue, cache, promotion
+- `tools/harvest/` — batch runner, triage, queue, cache, promotion

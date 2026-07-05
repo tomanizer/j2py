@@ -6,9 +6,7 @@ from collections import Counter
 
 
 def counter_summary(counter: Counter[str]) -> str:
-    return ";".join(
-        f"{_escape_counter_key(key)}:{value}" for key, value in sorted(counter.items())
-    )
+    return ";".join(f"{_escape_counter_key(key)}:{value}" for key, value in sorted(counter.items()))
 
 
 def parse_counter_summary(value: str) -> Counter[str]:

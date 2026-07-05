@@ -7,7 +7,7 @@ on:
       - "j2py/**"
       - "tests/behavior/**"
       - "tests/fixtures/behavior/**"
-      - "scripts/corpus/gen_behavior_corpus.py"
+      - "tools/corpus/gen_behavior_corpus.py"
       - ".github/workflows/behavior.yml"
   pull_request:
     branches: [main]
@@ -16,7 +16,7 @@ on:
       - "j2py/**"
       - "tests/behavior/**"
       - "tests/fixtures/behavior/**"
-      - "scripts/corpus/gen_behavior_corpus.py"
+      - "tools/corpus/gen_behavior_corpus.py"
       - ".github/workflows/behavior.yml"
   workflow_dispatch:
 

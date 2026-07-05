@@ -9,7 +9,7 @@ from types import ModuleType
 
 
 def _load_module(name: str, filename: str) -> ModuleType:
-    script_dir = Path(__file__).parents[2] / "scripts" / "corpus"
+    script_dir = Path(__file__).parents[2] / "tools" / "corpus"
     if str(script_dir) not in sys.path:
         sys.path.insert(0, str(script_dir))
     path = script_dir / filename

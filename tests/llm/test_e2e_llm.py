@@ -37,8 +37,8 @@ from j2py.parse.java_ast import parse_source
 from j2py.pipeline import translate_file
 from j2py.translate.diagnostics import TranslationDiagnostics
 from j2py.translate.skeleton import SkeletonTranslation, translate_skeleton_with_diagnostics
-from scripts.corpus.corpus_presets import corpus_checkout_root
 from tests.conftest import LLM_FIXTURES
+from tools.corpus.corpus_presets import corpus_checkout_root
 
 load_repo_dotenv()
 

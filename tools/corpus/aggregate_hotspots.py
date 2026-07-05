@@ -13,8 +13,8 @@ file counts are deduplicated per cluster/file, not per unhandled reason.
 
 Example::
 
-    uv run python scripts/corpus/aggregate_hotspots.py
-    uv run python scripts/corpus/aggregate_hotspots.py \
+    uv run python tools/corpus/aggregate_hotspots.py
+    uv run python tools/corpus/aggregate_hotspots.py \
         --top 12 --json-out corpus-reports/hotspots.json
 """
 

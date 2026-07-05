@@ -20,7 +20,7 @@ The benchmark probe used the public pipeline APIs for stage timings and the chec
 CLI commands for Spring wiring and corpus reporting:
 
 ```bash
-.venv/bin/python scripts/corpus/translate_corpus.py \
+.venv/bin/python tools/corpus/translate_corpus.py \
   --repo tests/fixtures/corpus \
   --module constructs \
   --limit 5 \

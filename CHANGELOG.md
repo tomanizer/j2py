@@ -481,9 +481,9 @@ below. Closes the beta-readiness checklist ([#268](https://github.com/tomanizer/
   assertions and 3 strict xfails pinning surfaced translation gaps.
 - LLM harvest **promotion pipeline**: `make harvest-promote`, `harvest-promote-issues`,
   and `harvest-promote-dry` orchestrate queue build, Gemini batch harvest, prune,
-  triage, and pattern-family GitHub issue drafts (`scripts/harvest/run_harvest_promotion.py`,
+  triage, and pattern-family GitHub issue drafts (`tools/harvest/run_harvest_promotion.py`,
   `promote_harvest_signals.py`, `signal_patterns.py`).
-- Tier-A **queue builder** (`make harvest-queue`, `scripts/harvest/build_harvest_queue.py`)
+- Tier-A **queue builder** (`make harvest-queue`, `tools/harvest/build_harvest_queue.py`)
   from `corpus-reports/*.json` (coverage == 1.0, syntax fail, no unhandled nodes).
 - Harvest **content cache** skips re-translating unchanged sources (`java_sha256` match in
   `records.jsonl`); promotion state in `.j2py/harvest/state.json`.
@@ -498,7 +498,7 @@ below. Closes the beta-readiness checklist ([#268](https://github.com/tomanizer/
   preserving cache keys, retries, fence stripping, and truncation detection (#280).
 - Gemini batch harvest via `make harvest-gemini`: queue file (`--file-list`),
   `--offset` / `--limit` resume, `--skip-package-info`, throttling, and graceful 429
-  quota handling in `scripts/harvest/run_llm_harvest.py`.
+  quota handling in `tools/harvest/run_llm_harvest.py`.
 - Gemini token usage logging to `.j2py/harvest/usage.jsonl` with per-file and session
   summaries (`j2py/llm/usage.py`); disable with `J2PY_LLM_USAGE=0`.
 - Surfaced confidence now stays below 1.00 when validation fails, structural checks fail,

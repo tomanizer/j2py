@@ -140,7 +140,7 @@ creating a parallel path.
 
 ## Benchmark corpus checkouts
 
-Corpus harness presets live in `scripts/corpus/corpus_presets.py`. Pinned libraries
+Corpus harness presets live in `tools/corpus/corpus_presets.py`. Pinned libraries
 include Guava, Apache Commons Lang, Jackson, Caffeine, and Spring Framework (one preset
 among several). External Java repos are **not** in git — they live under
 `.corpus/<checkout-dir>/` (gitignored).

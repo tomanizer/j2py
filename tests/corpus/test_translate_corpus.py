@@ -12,7 +12,7 @@ import pytest
 
 
 def _load_script() -> ModuleType:
-    path = Path(__file__).parents[2] / "scripts" / "corpus" / "translate_corpus.py"
+    path = Path(__file__).parents[2] / "tools" / "corpus" / "translate_corpus.py"
     spec = importlib.util.spec_from_file_location("translate_corpus", path)
     assert spec is not None
     assert spec.loader is not None

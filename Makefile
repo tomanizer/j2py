@@ -1,4 +1,4 @@
-.PHONY: check lint format typecheck test test-equivalence equivalence-report equivalence-surface-floor-check test-behavior test-targets test-spring-smoke test-llm-e2e test-llm-gemini-e2e harvest-equivalence harvest-run harvest-gemini harvest-triage harvest-suggest-targets harvest-prune harvest-pipeline harvest-llm perf-baseline test-cov test-ci-py311 test-ci-py312 \
+.PHONY: help check lint format typecheck test test-equivalence equivalence-report equivalence-surface-floor-check test-behavior test-targets test-spring-smoke test-llm-e2e test-llm-gemini-e2e harvest-equivalence harvest-run harvest-gemini harvest-triage harvest-suggest-targets harvest-prune harvest-queue harvest-promote harvest-promote-issues harvest-promote-dry harvest-pipeline harvest-llm perf-baseline test-cov test-ci-py311 test-ci-py312 \
 	corpus-list-presets corpus-clone-all corpus-hotspots \
 	corpus-spring corpus-spring-smoke corpus-spring-update-baseline \
 	corpus-petclinic corpus-petclinic-clone corpus-petclinic-check corpus-petclinic-dense-check corpus-petclinic-update-baseline \
@@ -13,22 +13,52 @@
 	clean clean-dist ci-local-pr ci-local-pr-full ci-local-governance build sdist-hygiene-check dist-check \
 	lock-check version-check import-smoke release-test release-check
 
-CORPUS := uv run python scripts/corpus/translate_corpus.py
+CORPUS := uv run python tools/corpus/translate_corpus.py
 
 # Legacy alias kept for docs/CI that still reference explicit args.
 SPRING_DENSE_BASELINE := tests/fixtures/corpus/spring-dense-baseline.json
 SPRING_DENSE_ARGS := --preset spring-dense
 
-# ── Primary targets ──────────────────────────────────────────────────────────
+# ── Help ─────────────────────────────────────────────────────────────────────
+
+help:  ## Show grouped target help
+	@printf "Library gates:\n"
+	@printf "  %-34s %s\n" "check" "lint + typecheck + tests"
+	@printf "  %-34s %s\n" "lint" "ruff lint and format check"
+	@printf "  %-34s %s\n" "format" "ruff format"
+	@printf "  %-34s %s\n" "typecheck" "mypy over j2py/"
+	@printf "  %-34s %s\n" "test" "normal pytest suite"
+	@printf "  %-34s %s\n" "test-equivalence" "literal-oracle equivalence tests"
+	@printf "  %-34s %s\n" "ci-local-pr" "local required CI gate"
+	@printf "\nCorpus operations:\n"
+	@printf "  %-34s %s\n" "corpus-list-presets" "list pinned external corpus presets"
+	@printf "  %-34s %s\n" "corpus-clone-all" "clone or refresh all pinned checkouts"
+	@printf "  %-34s %s\n" "corpus-hotspots" "rank cross-corpus gaps"
+	@printf "  %-34s %s\n" "corpus-<name>-dense-check" "compare a dense preset with its baseline"
+	@printf "  %-34s %s\n" "corpus-<name>-dense-update-baseline" "refresh a dense preset baseline intentionally"
+	@printf "\nHarvest operations:\n"
+	@printf "  %-34s %s\n" "harvest-queue" "build or refresh the Tier A queue"
+	@printf "  %-34s %s\n" "harvest-promote-dry" "prune, triage, and draft issues without LLM calls"
+	@printf "  %-34s %s\n" "harvest-promote" "queue + Gemini batch + triage + issue drafts"
+	@printf "  %-34s %s\n" "harvest-run" "run a local Gemini harvest preset"
+	@printf "  %-34s %s\n" "harvest-triage" "summarize local harvest records"
+	@printf "\nPackaging, release, and utilities:\n"
+	@printf "  %-34s %s\n" "build" "build wheel and sdist"
+	@printf "  %-34s %s\n" "release-check" "release readiness gate"
+	@printf "  %-34s %s\n" "agent-worktree" "create a locked agent worktree"
+	@printf "  %-34s %s\n" "agent-clean" "report and clean merged worktrees"
+	@printf "  %-34s %s\n" "clean" "remove local build/test artifacts"
+
+# ── Library gates ────────────────────────────────────────────────────────────
 
 check: lint typecheck test  ## Run the normal local gate: lint + typecheck + test
 
 lint:  ## Lint with ruff (includes format check)
-	uv run --extra validate ruff check j2py/ tests/ scripts/equivalence/ scripts/perf/
-	uv run --extra validate ruff format --check j2py/ tests/ scripts/equivalence/ scripts/perf/ --exclude tests/fixtures/python
+	uv run --extra validate ruff check j2py/ tests/ tools/ scripts/equivalence/ scripts/perf/
+	uv run --extra validate ruff format --check j2py/ tests/ tools/ scripts/equivalence/ scripts/perf/ --exclude tests/fixtures/python
 
 format:  ## Format with ruff
-	uv run --extra validate ruff format j2py/ tests/ scripts/equivalence/ scripts/perf/ --exclude tests/fixtures/python
+	uv run --extra validate ruff format j2py/ tests/ tools/ scripts/equivalence/ scripts/perf/ --exclude tests/fixtures/python
 
 typecheck:  ## Type-check with mypy (strict)
 	uv run --extra validate mypy j2py/
@@ -93,13 +123,15 @@ test-llm-gemini-e2e:  ## Run the on-demand live Gemini LLM exploratory test (req
 	fi; \
 	uv run --extra dev pytest -m live_llm tests/llm/test_e2e_llm.py -v -s -rs -k gemini
 
+# ── Harvest operations ───────────────────────────────────────────────────────
+
 harvest-llm:  ## Summarize local LLM harvest records for rule-layer triage
-	uv run python scripts/harvest/aggregate_llm_harvest.py
+	uv run python tools/harvest/aggregate_llm_harvest.py
 
 harvest-triage: harvest-llm  ## Alias for harvest-llm
 
 harvest-equivalence:  ## Draft literal-oracle pytest from upstream JUnit (TEST_SOURCE=... TARGET_CLASS=... JAVA_FIXTURE=... [WRITE=...])
-	uv run --extra dev python scripts/harvest/harvest_equivalence_tests.py \
+	uv run --extra dev python tools/harvest/harvest_equivalence_tests.py \
 		--test-source $(TEST_SOURCE) \
 		--target-class $(TARGET_CLASS) \
 		--java-fixture $(JAVA_FIXTURE) \
@@ -116,11 +148,11 @@ LOAD_GEMINI_ENV = \
 
 harvest-run:  ## Translate local harvest preset with Gemini and append records (requires GEMINI_API_KEY)
 	@$(LOAD_GEMINI_ENV); \
-	uv run --extra gemini python scripts/harvest/run_llm_harvest.py --preset local --llm-provider gemini
+	uv run --extra gemini python tools/harvest/run_llm_harvest.py --preset local --llm-provider gemini
 
 harvest-gemini:  ## Batch harvest from FILE_LIST queue (Gemini; default LIMIT=10, use LIMIT=2 on free tier)
 	@$(LOAD_GEMINI_ENV); \
-	uv run --extra gemini python scripts/harvest/run_llm_harvest.py \
+	uv run --extra gemini python tools/harvest/run_llm_harvest.py \
 		--llm-provider gemini \
 		--file-list $(or $(FILE_LIST),.j2py/harvest/queue.txt) \
 		--offset $(or $(OFFSET),0) \
@@ -130,29 +162,29 @@ harvest-gemini:  ## Batch harvest from FILE_LIST queue (Gemini; default LIMIT=10
 		--skip-package-info
 
 harvest-suggest-targets:  ## Draft FUTURE_TARGETS snippets from coverage-gap harvest records
-	uv run python scripts/harvest/suggest_future_targets.py
+	uv run python tools/harvest/suggest_future_targets.py
 
 harvest-prune:  ## Dedupe harvest jsonl (latest row per source; drop resolved)
-	uv run python scripts/harvest/prune_llm_harvest.py
+	uv run python tools/harvest/prune_llm_harvest.py
 
 harvest-queue:  ## Build/refresh Tier A queue from corpus-reports/ (coverage==1.0, syntax fail)
-	uv run python scripts/harvest/build_harvest_queue.py $(if $(REFRESH),--force,)
+	uv run python tools/harvest/build_harvest_queue.py $(if $(REFRESH),--force,)
 
 harvest-promote:  ## Queue + Gemini batch + prune + triage + draft top pattern issues (LIMIT=2)
 	@$(LOAD_GEMINI_ENV); \
-	uv run --extra gemini python scripts/harvest/run_harvest_promotion.py \
+	uv run --extra gemini python tools/harvest/run_harvest_promotion.py \
 		--limit $(or $(LIMIT),2) \
 		--issues $(or $(ISSUES),3)
 
 harvest-promote-issues:  ## Same as harvest-promote but create GitHub issues via gh
 	@$(LOAD_GEMINI_ENV); \
-	uv run --extra gemini python scripts/harvest/run_harvest_promotion.py \
+	uv run --extra gemini python tools/harvest/run_harvest_promotion.py \
 		--limit $(or $(LIMIT),2) \
 		--issues $(or $(ISSUES),3) \
 		--create-issues
 
 harvest-promote-dry:  ## Prune, triage, and draft issues only (no LLM calls)
-	uv run python scripts/harvest/run_harvest_promotion.py --skip-harvest --skip-local --issues $(or $(ISSUES),3)
+	uv run python tools/harvest/run_harvest_promotion.py --skip-harvest --skip-local --issues $(or $(ISSUES),3)
 
 harvest-pipeline:  ## Run harvest preset, triage report, and FUTURE_TARGETS draft suggestions
 	$(MAKE) harvest-run
@@ -164,6 +196,8 @@ perf-baseline:  ## Generate reproducible local performance baseline JSON and Mar
 	uv run --extra validate python scripts/perf/run_baseline.py \
 		--json-out corpus-reports/perf/baseline.json \
 		--markdown-out corpus-reports/perf/PERFORMANCE_BASELINE.md
+
+# ── CI local presets ─────────────────────────────────────────────────────────
 
 test-cov:  ## Run tests with coverage report
 	uv run --extra test pytest --cov=j2py --cov-branch --cov-report=term-missing --cov-report=xml --cov-fail-under=0
@@ -179,14 +213,16 @@ test-ci-py311:  ## Run the Python 3.11 CI test leg: tests, coverage floors, and 
 test-ci-py312:  ## Run the Python 3.12 CI test leg
 	uv run --python 3.12 --extra test pytest --tb=short -m "not behavior and not live_llm and not target_translation"
 
+# ── Corpus operations ────────────────────────────────────────────────────────
+
 corpus-list-presets:  ## List pinned external Java corpus presets
 	$(CORPUS) --list-presets
 
 corpus-hotspots:  ## Rank cross-corpus unhandled/syntax gaps from committed baselines
-	uv run python scripts/corpus/aggregate_hotspots.py
+	uv run python tools/corpus/aggregate_hotspots.py
 
 corpus-clone-all:  ## Clone or refresh all pinned corpus preset checkouts under .corpus/
-	@for preset in $$(PYTHONPATH=scripts/corpus uv run python -c "from corpus_presets import CLONE_PRESET_NAMES; print(' '.join(CLONE_PRESET_NAMES))"); do \
+	@for preset in $$(PYTHONPATH=tools/corpus uv run python -c "from corpus_presets import CLONE_PRESET_NAMES; print(' '.join(CLONE_PRESET_NAMES))"); do \
 		echo "=== $$preset ==="; \
 		$(CORPUS) --preset $$preset --clone --limit 1 || exit $$?; \
 	done
@@ -275,7 +311,7 @@ corpus-caffeine-dense-check:  ## Compare Caffeine dense corpus against its basel
 corpus-caffeine-dense-update-baseline:  ## Regenerate the Caffeine dense corpus baseline intentionally
 	$(CORPUS) --preset caffeine-dense --update-baseline
 
-# ── CI local presets ─────────────────────────────────────────────────────────
+# ── CI aggregate gates ───────────────────────────────────────────────────────
 # ci-local-pr mirrors the required Python 3.11 GitHub Actions gate.
 # ci-local-pr-full also runs the remote Python 3.12 test matrix leg.
 
@@ -285,7 +321,7 @@ ci-local-pr-full: ci-local-pr test-ci-py312  ## Run the full remote CI Python ma
 
 ci-local-governance: ci-local-pr  ## For CI/tooling/dependency PRs — same gates, explicit label
 
-# ── Utility ──────────────────────────────────────────────────────────────────
+# ── Agent and utility targets ────────────────────────────────────────────────
 
 agent-worktree:  ## Create a locked agent worktree from origin/main (AGENT=codex|claude SLUG=name [ISSUE=123])
 	python3 scripts/agents/worktree_hygiene.py worktree --agent "$(AGENT)" --slug "$(SLUG)" $(if $(ISSUE),--issue "$(ISSUE)",)

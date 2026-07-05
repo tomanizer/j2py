@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from j2py.llm.harvest import harvest_records_path, latest_harvest_records, load_harvest_records
-from scripts.harvest.triage_lib import repair_signals, trigger_kinds
+from tools.harvest.triage_lib import repair_signals, trigger_kinds
 
 
 def _load_records(path: Path) -> list[dict[str, object]]:

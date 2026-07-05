@@ -22,7 +22,7 @@ files, zero runtime dependencies, ~3k LOC of JUnit 5 tests. It was the recommend
 trial in #613 because it is small, dependency-free, and exhaustively tested.
 
 The whole library is pinned as the `jsemver` corpus preset
-([`scripts/corpus/corpus_presets.py`](../scripts/corpus/corpus_presets.py)) for
+([`tools/corpus/corpus_presets.py`](../tools/corpus/corpus_presets.py)) for
 scoreboard / hotspot work over the full tree. For the hermetic in-`make check` loop, the
 `com.github.zafarkhaja.semver.util` package (`Stream` + `UnexpectedElementException`)
 and the `Version` / parser dependency closure are vendored under

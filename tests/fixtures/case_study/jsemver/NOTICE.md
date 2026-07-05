@@ -12,4 +12,4 @@ slices hermetically in `make check` without a corpus checkout. They are inputs t
 j2py translator, not j2py source code.
 
 The full library is also pinned as the `jsemver` corpus preset in
-`scripts/corpus/corpus_presets.py` for scoreboard / hotspot work over the whole tree.
+`tools/corpus/corpus_presets.py` for scoreboard / hotspot work over the whole tree.

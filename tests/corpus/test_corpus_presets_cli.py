@@ -11,7 +11,7 @@ import pytest
 
 
 def _load_script() -> ModuleType:
-    path = Path(__file__).parents[2] / "scripts" / "corpus" / "translate_corpus.py"
+    path = Path(__file__).parents[2] / "tools" / "corpus" / "translate_corpus.py"
     spec = importlib.util.spec_from_file_location("translate_corpus_presets", path)
     assert spec is not None
     assert spec.loader is not None
@@ -105,7 +105,7 @@ def test_legacy_spring_named_entrypoint_delegates_to_generic_runner(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    wrapper_path = Path(__file__).parents[2] / "scripts" / "corpus" / "translate_spring_sample.py"
+    wrapper_path = Path(__file__).parents[2] / "tools" / "corpus" / "translate_spring_sample.py"
     spec = importlib.util.spec_from_file_location("translate_spring_sample_wrapper", wrapper_path)
     assert spec is not None
     assert spec.loader is not None
