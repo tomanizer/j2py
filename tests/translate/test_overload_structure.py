@@ -10,14 +10,6 @@ OVERLOAD_ROOT = REPO_ROOT / "j2py" / "translate" / "overload"
 PKG_ROOT = REPO_ROOT / "j2py"
 
 
-def _module_name(path: Path) -> str:
-    rel = path.relative_to(REPO_ROOT).with_suffix("")
-    parts = list(rel.parts)
-    if parts[-1] == "__init__":
-        parts = parts[:-1]
-    return ".".join(parts)
-
-
 def test_overload_functions_stay_below_refactor_threshold() -> None:
     violations: list[str] = []
     for path in sorted(OVERLOAD_ROOT.glob("*.py")):
