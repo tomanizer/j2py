@@ -31,7 +31,22 @@ def test_assessment_to_sarif_maps_doctor_diagnostics() -> None:
                             "import": "com.external.PaymentClient",
                             "category": "external-import",
                             "reason": "not covered by defaults",
-                        }
+                        },
+                        {
+                            "import": "org.springframework.stereotype.Service",
+                            "category": "framework-boundary",
+                            "reason": "requires target-stack policy",
+                        },
+                        {
+                            "import": "javax.jms.Message",
+                            "category": "platform-boundary",
+                            "reason": "outside core JDK lowering",
+                        },
+                        {
+                            "import": "com.acme.shared",
+                            "category": "project-wildcard",
+                            "reason": "wildcard import matches project declarations",
+                        },
                     ],
                     "translation": {
                         "semantic_warnings": [
@@ -76,8 +91,13 @@ def test_assessment_to_sarif_maps_doctor_diagnostics() -> None:
         "j2py.unhandled-construct",
         "j2py.todo",
         "j2py.validation.mypy",
-        "j2py.unresolved-import",
+        "j2py.dependency.external-import",
+        "j2py.dependency.framework-boundary",
+        "j2py.dependency.platform-boundary",
+        "j2py.dependency.project-wildcard",
     } <= result_rule_ids
+    assert "j2py.unresolved-import" in rule_ids
+    assert "j2py.unresolved-import" not in result_rule_ids
     assert result_rule_ids <= rule_ids
     parse_result = next(
         result for result in run["results"] if result["ruleId"] == "j2py.parse-error"

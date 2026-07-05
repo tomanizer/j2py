@@ -334,8 +334,9 @@ j2py doctor diff before.json after.json
 Diff payloads keep schema version `2` and add fields compatibly. They report summary
 deltas, migration-readiness bucket deltas, average/max/min risk deltas, top improved and
 regressed files, diagnostic cluster additions/removals/count changes, config suggestions
-resolved or added, and validation status changes. Good changes should reduce parse
-failures, unresolved imports, semantic warnings, unhandled diagnostics, low-coverage
+resolved or added, dependency-boundary category/handling deltas, and validation status
+changes. Good changes should reduce parse failures, unresolved imports, external or
+ambiguous dependency boundaries, semantic warnings, unhandled diagnostics, low-coverage
 hotspots, and migration risk without hiding real framework policy.
 
 Use `--fail-on-regression` when CI should fail on newly visible regressions:
@@ -366,6 +367,8 @@ Start with these report areas:
 | Action Plan Preview | Start from the highest-risk files and their deterministic next action. |
 | Highest-Risk Files | Check whether risk is coming from parse/config/rule/boundary/manual-port evidence. |
 | High-Risk Methods | Find specific public APIs or method bodies that carry warnings, unhandled constructs, or TODO comments. |
+| Dependency Registry | Check project symbol ownership, dependency-boundary categories, handling decisions, and Maven-declared dependencies. |
+| Translation Closure | Find out-of-scope project files, wildcard ambiguity, or graph warnings that should shape the next migration slice. |
 | Annotation inventory | Decide which annotations are comments, drops, `annotation_map`, or framework plugins. |
 | Unresolved imports | Decide which imports need `import_map`, `type_map`, stubs, plugins, or manual porting. |
 | Hotspots | Identify repeated rule gaps worth fixing once instead of reviewing file-by-file. |
