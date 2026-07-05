@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from j2py.parse.java_ast import JavaNode
+from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.assignments import _ASSIGN_OR_UPDATE as _ASSIGN_OR_UPDATE
 from j2py.translate.expr.assignments import (
@@ -51,15 +52,14 @@ def _translate_ternary_expression(node: JavaNode, ctx: TranslationContext) -> st
 
 
 def _translate_unary_expression(node: JavaNode, ctx: TranslationContext) -> str:
-    children = node.children
-    named_children = node.named_children
+    children = [child for child in node.children if not is_comment(child)]
+    named_children = [child for child in node.named_children if not is_comment(child)]
     if not children or not named_children:
         ctx.diagnostics.record(node, supported=False, reason="malformed unary expression")
         return f"__j2py_todo__({node.text!r})"
 
     operator = children[0].text
     operand_node = named_children[-1]
-    operand = _translate_unary_operand(operand_node, ctx)
     if operator == "!":
         operand_inner = unwrap_parens(operand_node)
         if operand_inner.type in _ASSIGN_OR_UPDATE:
@@ -70,6 +70,7 @@ def _translate_unary_expression(node: JavaNode, ctx: TranslationContext) -> str:
             return operand.removeprefix("not ")
         return f"not {operand}"
     if operator in {"+", "-", "~"}:
+        operand = _translate_unary_operand(operand_node, ctx)
         return f"{operator}{operand}"
 
     ctx.diagnostics.record(node, supported=False, reason=f"unsupported unary operator {operator}")

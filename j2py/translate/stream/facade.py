@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from j2py.parse.java_ast import JavaNode
+from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.facade import translate_expression
 from j2py.translate.node_utils import first_child_by_type
@@ -68,9 +69,10 @@ def _stream_chain(node: JavaNode) -> tuple[JavaNode, list[tuple[str, JavaNode | 
         return None
 
     method_name = name_node.text
-    arg = (
-        args_node.named_children[0] if args_node is not None and args_node.named_children else None
+    args = (
+        [child for child in args_node.named_children if not is_comment(child)] if args_node else []
     )
+    arg = args[0] if args else None
     if method_name == "stream":
         return receiver, []
 

@@ -133,7 +133,8 @@ def _translate_expression_statement(
     indent: str,
 ) -> list[str]:
     ctx.diagnostics.record(node, supported=True, reason="translated expression statement")
-    expr = node.named_children[0] if node.named_children else node
+    named_children = [child for child in node.named_children if not is_comment(child)]
+    expr = named_children[0] if named_children else node
     line = _with_expression_comments(f"{indent}{translate_expression(expr, ctx)}", ctx)
     pre = _flush_hoisted_pre_stmts(ctx, indent)
     return pre + [line]
@@ -145,9 +146,10 @@ def _translate_return_statement(
     indent: str,
 ) -> list[str]:
     ctx.diagnostics.record(node, supported=True, reason="translated return statement")
-    if not node.named_children:
+    named_children = [child for child in node.named_children if not is_comment(child)]
+    if not named_children:
         return [f"{indent}return"]
-    value_expr = _return_value_expression(node.named_children[0], ctx)
+    value_expr = _return_value_expression(named_children[0], ctx)
     pre = _flush_hoisted_pre_stmts(ctx, indent)
     return pre + [_with_expression_comments(f"{indent}return {value_expr}", ctx)]
 

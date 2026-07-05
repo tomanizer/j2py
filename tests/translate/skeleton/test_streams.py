@@ -106,6 +106,28 @@ def test_stream_pipeline_joining_basic() -> None:
     assert_valid_python(python_source)
 
 
+def test_stream_pipeline_argument_search_ignores_comment_tokens() -> None:
+    python_source, coverage = translate_source(
+        """
+        import java.util.stream.Collectors;
+
+        public class Streams {
+            public String joined(List<String> parts) {
+                return parts.stream()
+                        .filter(/* keep non-empty */ s -> !s.isEmpty())
+                        .collect(Collectors.joining(", "));
+            }
+        }
+        """,
+    )
+
+    assert coverage == 1.0
+    assert ".join(" in python_source
+    assert "if part" in python_source
+    assert "__j2py_todo__" not in python_source
+    assert_valid_python(python_source)
+
+
 def test_stream_source_call_uses_valid_loop_target_for_collection_values() -> None:
     python_source, coverage = translate_source(
         """

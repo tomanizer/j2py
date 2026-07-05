@@ -1230,6 +1230,23 @@ def test_update_expression_operator_search_ignores_comment_tokens() -> None:
     assert_valid_python(python_source)
 
 
+def test_unary_expression_operator_search_ignores_comment_tokens() -> None:
+    python_source, coverage = translate_source(
+        """
+        public class UnaryComments {
+            public boolean apply(boolean ready) {
+                return /* invert */ !ready;
+            }
+        }
+        """,
+    )
+
+    assert coverage == 1.0
+    assert "return not ready" in python_source
+    assert "unsupported unary operator" not in python_source
+    assert_valid_python(python_source)
+
+
 def test_varargs_parameter_with_inline_comment_keeps_element_type() -> None:
     python_source, coverage = translate_source(
         """

@@ -38,7 +38,8 @@ def test_expr_and_stream_micro_modules_stay_folded() -> None:
         REPO_ROOT / "j2py/translate/expr/unary.py",
         REPO_ROOT / "j2py/translate/stream/sources.py",
     ]
-    assert not any(path.exists() for path in obsolete_modules)
+    existing = [path for path in obsolete_modules if path.exists()]
+    assert not existing, f"Obsolete modules still exist: {existing}"
 
     checked_dirs = [
         REPO_ROOT / "j2py/translate/expr",
