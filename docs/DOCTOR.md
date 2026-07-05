@@ -449,6 +449,52 @@ j2py doctor assess src/main/java \
 Review the summary first, then inspect unresolved imports and annotation inventory before
 adding project config.
 
+### Expand project-owned dependencies before stubbing externals
+
+Start with a narrow package when you need a small, reviewable migration slice:
+
+```bash
+j2py doctor assess src/main/java/com/acme/orders \
+  --json orders-assessment.json \
+  --html orders-assessment.html
+```
+
+If `translation_closure.required_project_files` is non-empty, those files are repo-owned
+Java source that should usually join the migration slice before external stubs are
+considered. Rerun assessment on the broader module or source root so the report can show
+whether those dependencies are now `already_in_scope`:
+
+```bash
+j2py doctor assess src/main/java \
+  --json expanded-assessment.json \
+  --html expanded-assessment.html
+j2py doctor diff orders-assessment.json expanded-assessment.json
+```
+
+Do not turn project-owned Java classes into `import_map`, `type_map`, or stub candidates
+just to make the first narrow assessment look cleaner. Translate them, expand the
+selection, or document an explicit exclusion.
+
+### Review external stub candidates separately
+
+After project-owned closure is understood, inspect `stub_candidates` for third-party,
+framework, platform, and unknown-external boundaries. These records are a handoff to
+future stub generation, not generated code:
+
+- `surface: observed_only` means any future stub should cover only observed project usage,
+  not a complete library API.
+- `requires_policy: true` marks framework or platform boundaries that need target-stack
+  policy before placeholder protocols are trusted.
+- `used_by` shows which Java files currently reference the external symbol.
+- `observed_usage` is reserved for future member-level evidence such as member name, kind,
+  and arity.
+
+JDK APIs covered by core lowering are not stub candidates. For platform and framework
+boundaries, keep the distinction from
+[ADR 0020](decisions/0020-jdk-lowering-vs-platform-boundary-stubs.md): core handles
+ubiquitous JDK lowering, while JDBC, servlets, JMS, persistence frameworks, and similar
+APIs need explicit project policy, stubs, plugins, or manual target-stack design.
+
 ### Check whether config helped
 
 ```bash
@@ -563,6 +609,8 @@ The current implementation provides:
 - dependency-graph translation order and graph warnings;
 - Maven/Gradle build-system, source-root, module, generated-source, and Java language-level
   detection without invoking external build tools;
+- project-wide dependency registry, translation-closure recommendations, and external
+  observed-surface stub candidates;
 - rule-only translation coverage, confidence, semantic warnings, TODOs, and unhandled
   diagnostics;
 - per-file `migration_readiness` scoring, six actionable readiness buckets, legacy
