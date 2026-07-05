@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from j2py.llm.harvest import write_harvest_records
-from scripts.harvest import run_llm_harvest as harvest
-from scripts.harvest.harvest_cache import (
+from tools.harvest import run_llm_harvest as harvest
+from tools.harvest.harvest_cache import (
     HarvestCacheEntry,
     load_harvest_cache,
     should_skip_harvest,
@@ -59,7 +59,7 @@ def test_load_harvest_cache_from_records(tmp_path: Path, monkeypatch: pytest.Mon
         records,
     )
     monkeypatch.setattr(
-        "scripts.harvest.harvest_cache.harvest_records_path",
+        "tools.harvest.harvest_cache.harvest_records_path",
         lambda: records,
     )
     cache = load_harvest_cache(records)

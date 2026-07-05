@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from scripts.harvest.harvest_presets import REPO_ROOT
+from tools.harvest.harvest_presets import REPO_ROOT
 
 STATE_SCHEMA_VERSION = 1
 DEFAULT_STATE_PATH = REPO_ROOT / ".j2py" / "harvest" / "state.json"

@@ -7,16 +7,16 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from scripts.harvest.harvest_presets import REPO_ROOT
-from scripts.harvest.harvest_state import (
+from tools.harvest.harvest_presets import REPO_ROOT
+from tools.harvest.harvest_state import (
     FiledSignal,
     HarvestState,
     load_state,
     save_state,
     utc_now_iso,
 )
-from scripts.harvest.signal_patterns import PATTERN_BY_SIGNAL, grouped_rank, primary_signal
-from scripts.harvest.triage_lib import SignalEvidence, aggregate_signal_evidence, load_open_records
+from tools.harvest.signal_patterns import PATTERN_BY_SIGNAL, grouped_rank, primary_signal
+from tools.harvest.triage_lib import SignalEvidence, aggregate_signal_evidence, load_open_records
 
 
 @dataclass(frozen=True)
@@ -142,9 +142,7 @@ def is_promotable_signal(primary: str, state: HarvestState) -> bool:
         return False
     if primary not in PATTERN_BY_SIGNAL:
         return False
-    if _gh_issue_exists(f"harvest: {primary}"):
-        return False
-    return True
+    return not _gh_issue_exists(f"harvest: {primary}")
 
 
 def draft_issues(

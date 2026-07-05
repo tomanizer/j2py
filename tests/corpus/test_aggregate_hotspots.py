@@ -10,7 +10,7 @@ from types import ModuleType
 
 
 def _load_hotspots() -> ModuleType:
-    path = Path(__file__).parents[2] / "scripts" / "corpus" / "aggregate_hotspots.py"
+    path = Path(__file__).parents[2] / "tools" / "corpus" / "aggregate_hotspots.py"
     spec = importlib.util.spec_from_file_location("aggregate_hotspots", path)
     assert spec is not None
     assert spec.loader is not None

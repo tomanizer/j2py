@@ -20,7 +20,9 @@ cases here and regenerate.
 from behavior_corpus_writer import case, main
 
 # ----------------------------------------------------------------- algorithms
-case("algo_factorial_iter", """
+case(
+    "algo_factorial_iter",
+    """
 public class Main {
     int factorial(int n) {
         int result = 1;
@@ -32,8 +34,11 @@ public class Main {
         System.out.println(m.factorial(6));
     }
 }
-""")
-case("algo_factorial_rec", """
+""",
+)
+case(
+    "algo_factorial_rec",
+    """
 public class Main {
     int factorial(int n) {
         if (n <= 1) { return 1; }
@@ -44,8 +49,11 @@ public class Main {
         System.out.println(m.factorial(7));
     }
 }
-""")
-case("algo_fibonacci_iter", """
+""",
+)
+case(
+    "algo_fibonacci_iter",
+    """
 public class Main {
     public static void main(String[] args) {
         int a = 0, b = 1;
@@ -57,8 +65,11 @@ public class Main {
         }
     }
 }
-""")
-case("algo_fibonacci_rec", """
+""",
+)
+case(
+    "algo_fibonacci_rec",
+    """
 public class Main {
     int fib(int n) {
         if (n < 2) { return n; }
@@ -69,8 +80,11 @@ public class Main {
         for (int i = 0; i < 10; i++) { System.out.println(m.fib(i)); }
     }
 }
-""")
-case("algo_gcd", """
+""",
+)
+case(
+    "algo_gcd",
+    """
 public class Main {
     int gcd(int a, int b) {
         while (b != 0) {
@@ -86,8 +100,11 @@ public class Main {
         System.out.println(m.gcd(17, 5));
     }
 }
-""")
-case("algo_power", """
+""",
+)
+case(
+    "algo_power",
+    """
 public class Main {
     int power(int base, int exp) {
         int result = 1;
@@ -100,8 +117,11 @@ public class Main {
         System.out.println(m.power(3, 4));
     }
 }
-""")
-case("algo_sum_squares", """
+""",
+)
+case(
+    "algo_sum_squares",
+    """
 public class Main {
     int sumSquares(int n) {
         int total = 0;
@@ -114,8 +134,11 @@ public class Main {
         System.out.println(m.sumSquares(10));
     }
 }
-""")
-case("algo_collatz", """
+""",
+)
+case(
+    "algo_collatz",
+    """
 public class Main {
     int steps(int n) {
         int count = 0;
@@ -130,8 +153,11 @@ public class Main {
         System.out.println(m.steps(6));
     }
 }
-""")
-case("algo_is_prime", """
+""",
+)
+case(
+    "algo_is_prime",
+    """
 public class Main {
     String classify(int n) {
         if (n < 2) { return "no"; }
@@ -146,8 +172,11 @@ public class Main {
         for (int x : xs) { System.out.println(m.classify(x)); }
     }
 }
-""")
-case("algo_count_primes", """
+""",
+)
+case(
+    "algo_count_primes",
+    """
 public class Main {
     boolean isPrime(int n) {
         if (n < 2) { return false; }
@@ -165,8 +194,11 @@ public class Main {
         System.out.println(count);
     }
 }
-""")
-case("algo_triangular", """
+""",
+)
+case(
+    "algo_triangular",
+    """
 public class Main {
     int triangular(int n) {
         int total = 0;
@@ -178,8 +210,11 @@ public class Main {
         for (int n = 1; n <= 5; n++) { System.out.println(m.triangular(n)); }
     }
 }
-""")
-case("algo_fizzbuzz", """
+""",
+)
+case(
+    "algo_fizzbuzz",
+    """
 public class Main {
     public static void main(String[] args) {
         for (int i = 1; i <= 20; i++) {
@@ -190,8 +225,11 @@ public class Main {
         }
     }
 }
-""")
-case("algo_max_of_three", """
+""",
+)
+case(
+    "algo_max_of_three",
+    """
 public class Main {
     int maxOf(int a, int b, int c) {
         return Math.max(a, Math.max(b, c));
@@ -202,8 +240,11 @@ public class Main {
         System.out.println(m.maxOf(8, 2, 4));
     }
 }
-""")
-case("algo_abs_diff", """
+""",
+)
+case(
+    "algo_abs_diff",
+    """
 public class Main {
     int absDiff(int a, int b) { return Math.abs(a - b); }
     public static void main(String[] args) {
@@ -212,18 +253,24 @@ public class Main {
         System.out.println(m.absDiff(10, 3));
     }
 }
-""")
-case("algo_count_down_up", """
+""",
+)
+case(
+    "algo_count_down_up",
+    """
 public class Main {
     public static void main(String[] args) {
         for (int i = 5; i > 0; i--) { System.out.println(i); }
         for (int i = 1; i <= 5; i++) { System.out.println(i); }
     }
 }
-""")
+""",
+)
 
 # ----------------------------------------------------------------- strings
-case("str_upper_lower", """
+case(
+    "str_upper_lower",
+    """
 public class Main {
     public static void main(String[] args) {
         String s = "MixedCase";
@@ -232,8 +279,11 @@ public class Main {
         System.out.println(s.length());
     }
 }
-""")
-case("str_replace_chain", """
+""",
+)
+case(
+    "str_replace_chain",
+    """
 public class Main {
     String censor(String s) {
         return s.replace("a", "*").replace("e", "*").replace("i", "*");
@@ -243,8 +293,11 @@ public class Main {
         System.out.println(m.censor("aerial gaze"));
     }
 }
-""")
-case("str_word_count", """
+""",
+)
+case(
+    "str_word_count",
+    """
 public class Main {
     int words(String text) {
         String[] parts = text.split(" ");
@@ -255,8 +308,11 @@ public class Main {
         System.out.println(m.words("the quick brown fox"));
     }
 }
-""")
-case("str_split_print", """
+""",
+)
+case(
+    "str_split_print",
+    """
 public class Main {
     public static void main(String[] args) {
         String csv = "alpha,beta,gamma";
@@ -265,8 +321,11 @@ public class Main {
         System.out.println(parts.length);
     }
 }
-""")
-case("str_contains_starts", """
+""",
+)
+case(
+    "str_contains_starts",
+    """
 public class Main {
     public static void main(String[] args) {
         String s = "hello world";
@@ -275,8 +334,11 @@ public class Main {
         System.out.println(s.equals("hello world") ? "eq" : "ne");
     }
 }
-""")
-case("str_concat_greeting", """
+""",
+)
+case(
+    "str_concat_greeting",
+    """
 public class Main {
     String greet(String name, int times) {
         return "hi " + name + " x" + times;
@@ -286,8 +348,11 @@ public class Main {
         System.out.println(m.greet("bob", 3));
     }
 }
-""")
-case("str_trim_empty", """
+""",
+)
+case(
+    "str_trim_empty",
+    """
 public class Main {
     String tidy(String s) {
         String t = s.trim();
@@ -299,8 +364,11 @@ public class Main {
         System.out.println(m.tidy("    "));
     }
 }
-""")
-case("str_longest_word", """
+""",
+)
+case(
+    "str_longest_word",
+    """
 public class Main {
     String longest(String text) {
         String[] parts = text.split(" ");
@@ -315,8 +383,11 @@ public class Main {
         System.out.println(m.longest("a bb cccc dd"));
     }
 }
-""")
-case("str_repeat_lines", """
+""",
+)
+case(
+    "str_repeat_lines",
+    """
 public class Main {
     void repeat(String s, int n) {
         for (int i = 0; i < n; i++) { System.out.println(s); }
@@ -326,10 +397,13 @@ public class Main {
         m.repeat("echo", 3);
     }
 }
-""")
+""",
+)
 
 # ----------------------------------------------------------------- arrays
-case("arr_sum", """
+case(
+    "arr_sum",
+    """
 public class Main {
     int total(int[] a) {
         int acc = 0;
@@ -342,8 +416,11 @@ public class Main {
         System.out.println(m.total(a));
     }
 }
-""")
-case("arr_max_min", """
+""",
+)
+case(
+    "arr_max_min",
+    """
 public class Main {
     public static void main(String[] args) {
         int[] a = {7, 2, 9, 4, 1};
@@ -356,8 +433,11 @@ public class Main {
         System.out.println(min);
     }
 }
-""")
-case("arr_count_evens", """
+""",
+)
+case(
+    "arr_count_evens",
+    """
 public class Main {
     int countEvens(int[] a) {
         int count = 0;
@@ -372,8 +452,11 @@ public class Main {
         System.out.println(m.countEvens(a));
     }
 }
-""")
-case("arr_reverse_print", """
+""",
+)
+case(
+    "arr_reverse_print",
+    """
 public class Main {
     public static void main(String[] args) {
         int[] a = {10, 20, 30, 40};
@@ -384,8 +467,11 @@ public class Main {
         }
     }
 }
-""")
-case("arr_linear_search", """
+""",
+)
+case(
+    "arr_linear_search",
+    """
 public class Main {
     int find(int[] a, int target) {
         for (int i = 0; i < a.length; i++) {
@@ -400,8 +486,11 @@ public class Main {
         System.out.println(m.find(a, 99));
     }
 }
-""")
-case("arr_2d_sum", """
+""",
+)
+case(
+    "arr_2d_sum",
+    """
 public class Main {
     public static void main(String[] args) {
         int[][] grid = {{1, 2, 3}, {4, 5, 6}};
@@ -412,8 +501,11 @@ public class Main {
         System.out.println(total);
     }
 }
-""")
-case("arr_bubble_sort", """
+""",
+)
+case(
+    "arr_bubble_sort",
+    """
 public class Main {
     public static void main(String[] args) {
         int[] a = {5, 2, 8, 1, 9, 3};
@@ -430,8 +522,11 @@ public class Main {
         for (int x : a) { System.out.println(x); }
     }
 }
-""")
-case("arr_string_join_print", """
+""",
+)
+case(
+    "arr_string_join_print",
+    """
 public class Main {
     public static void main(String[] args) {
         String[] names = {"ann", "ben", "cy"};
@@ -440,10 +535,13 @@ public class Main {
         }
     }
 }
-""")
+""",
+)
 
 # ----------------------------------------------------------------- collections
-case("coll_list_sum", """
+case(
+    "coll_list_sum",
+    """
 import java.util.ArrayList;
 import java.util.List;
 public class Main {
@@ -456,8 +554,11 @@ public class Main {
         System.out.println(xs.size());
     }
 }
-""")
-case("coll_list_max", """
+""",
+)
+case(
+    "coll_list_max",
+    """
 import java.util.ArrayList;
 import java.util.List;
 public class Main {
@@ -475,8 +576,11 @@ public class Main {
         System.out.println(m.maxOf(xs));
     }
 }
-""")
-case("coll_list_sort", """
+""",
+)
+case(
+    "coll_list_sort",
+    """
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -488,8 +592,11 @@ public class Main {
         for (int x : xs) { System.out.println(x); }
     }
 }
-""")
-case("coll_list_contains", """
+""",
+)
+case(
+    "coll_list_contains",
+    """
 import java.util.ArrayList;
 import java.util.List;
 public class Main {
@@ -500,8 +607,11 @@ public class Main {
         System.out.println(words.contains("fish") ? "found" : "absent");
     }
 }
-""")
-case("coll_list_filter", """
+""",
+)
+case(
+    "coll_list_filter",
+    """
 import java.util.ArrayList;
 import java.util.List;
 public class Main {
@@ -520,10 +630,13 @@ public class Main {
         for (int x : result) { System.out.println(x); }
     }
 }
-""")
+""",
+)
 
 # ----------------------------------------------------------------- oop
-case("oop_rectangle", """
+case(
+    "oop_rectangle",
+    """
 public class Main {
     private final int width;
     private final int height;
@@ -536,8 +649,11 @@ public class Main {
         System.out.println(r.perimeter());
     }
 }
-""")
-case("oop_bank_account", """
+""",
+)
+case(
+    "oop_bank_account",
+    """
 public class Main {
     private int balance;
     Main() { this.balance = 0; }
@@ -552,8 +668,11 @@ public class Main {
         System.out.println(acct.getBalance());
     }
 }
-""")
-case("oop_counter", """
+""",
+)
+case(
+    "oop_counter",
+    """
 public class Main {
     private int value = 0;
     void increment() { this.value++; }
@@ -567,8 +686,11 @@ public class Main {
         System.out.println(c.get());
     }
 }
-""")
-case("oop_taxi_fare", """
+""",
+)
+case(
+    "oop_taxi_fare",
+    """
 public class Main {
     private final int baseFare;
     private final int perMile;
@@ -580,8 +702,11 @@ public class Main {
         System.out.println(cab.fare(10));
     }
 }
-""")
-case("oop_calculator", """
+""",
+)
+case(
+    "oop_calculator",
+    """
 public class Main {
     int plus(int a, int b) { return a + b; }
     int minus(int a, int b) { return a - b; }
@@ -593,8 +718,11 @@ public class Main {
         System.out.println(c.times(5, 5));
     }
 }
-""")
-case("oop_animal_inheritance", """
+""",
+)
+case(
+    "oop_animal_inheritance",
+    """
 class Animal {
     String sound() { return "..."; }
     String describe() { return "I say " + this.sound(); }
@@ -613,8 +741,11 @@ public class Main {
         System.out.println(cow.describe());
     }
 }
-""")
-case("oop_shape_interface", """
+""",
+)
+case(
+    "oop_shape_interface",
+    """
 interface Shape { int area(); }
 class Square implements Shape {
     private final int side;
@@ -635,8 +766,11 @@ public class Main {
         System.out.println(b.area());
     }
 }
-""")
-case("oop_shape_polymorphism", """
+""",
+)
+case(
+    "oop_shape_polymorphism",
+    """
 import java.util.ArrayList;
 import java.util.List;
 interface Shape { int area(); }
@@ -662,8 +796,11 @@ public class Main {
         System.out.println(total);
     }
 }
-""")
-case("oop_abstract_base", """
+""",
+)
+case(
+    "oop_abstract_base",
+    """
 abstract class Employee {
     private final String name;
     Employee(String name) { this.name = name; }
@@ -681,8 +818,11 @@ public class Main {
         System.out.println(e.slip());
     }
 }
-""")
-case("oop_super_call", """
+""",
+)
+case(
+    "oop_super_call",
+    """
 class Base {
     String tag() { return "base"; }
 }
@@ -695,8 +835,11 @@ public class Main {
         System.out.println(d.tag());
     }
 }
-""")
-case("oop_point", """
+""",
+)
+case(
+    "oop_point",
+    """
 public class Main {
     private final int x;
     private final int y;
@@ -710,8 +853,11 @@ public class Main {
         System.out.println(a.manhattan(b));
     }
 }
-""")
-case("oop_stack_list", """
+""",
+)
+case(
+    "oop_stack_list",
+    """
 import java.util.ArrayList;
 import java.util.List;
 public class Main {
@@ -729,8 +875,11 @@ public class Main {
         System.out.println(s.peek());
     }
 }
-""")
-case("oop_toggle_state", """
+""",
+)
+case(
+    "oop_toggle_state",
+    """
 public class Main {
     private boolean on = false;
     void flip() { this.on = !this.on; }
@@ -744,10 +893,13 @@ public class Main {
         System.out.println(t.state());
     }
 }
-""")
+""",
+)
 
 # ----------------------------------------------------------------- control flow
-case("cf_grade", """
+case(
+    "cf_grade",
+    """
 public class Main {
     String grade(int score) {
         if (score >= 90) { return "A"; }
@@ -761,8 +913,11 @@ public class Main {
         for (int s : scores) { System.out.println(m.grade(s)); }
     }
 }
-""")
-case("cf_sign", """
+""",
+)
+case(
+    "cf_sign",
+    """
 public class Main {
     String sign(int n) {
         if (n > 0) { return "positive"; }
@@ -775,8 +930,11 @@ public class Main {
         for (int x : xs) { System.out.println(m.sign(x)); }
     }
 }
-""")
-case("cf_leap_year", """
+""",
+)
+case(
+    "cf_leap_year",
+    """
 public class Main {
     String leap(int y) {
         if (y % 4 == 0 && y % 100 != 0 || y % 400 == 0) { return "leap"; }
@@ -788,8 +946,11 @@ public class Main {
         for (int y : years) { System.out.println(m.leap(y)); }
     }
 }
-""")
-case("cf_switch_weekday", """
+""",
+)
+case(
+    "cf_switch_weekday",
+    """
 public class Main {
     String name(int d) {
         switch (d) {
@@ -804,8 +965,11 @@ public class Main {
         for (int i = 1; i <= 4; i++) { System.out.println(m.name(i)); }
     }
 }
-""")
-case("cf_break_continue", """
+""",
+)
+case(
+    "cf_break_continue",
+    """
 public class Main {
     public static void main(String[] args) {
         int total = 0;
@@ -817,8 +981,11 @@ public class Main {
         System.out.println(total);
     }
 }
-""")
-case("cf_nested_loop_pattern", """
+""",
+)
+case(
+    "cf_nested_loop_pattern",
+    """
 public class Main {
     public static void main(String[] args) {
         for (int i = 1; i <= 4; i++) {
@@ -827,8 +994,11 @@ public class Main {
         }
     }
 }
-""")
-case("cf_do_while", """
+""",
+)
+case(
+    "cf_do_while",
+    """
 public class Main {
     public static void main(String[] args) {
         int n = 1, product = 1;
@@ -839,8 +1009,11 @@ public class Main {
         System.out.println(product);
     }
 }
-""")
-case("cf_while_accumulate", """
+""",
+)
+case(
+    "cf_while_accumulate",
+    """
 public class Main {
     public static void main(String[] args) {
         int i = 1, sum = 0;
@@ -851,8 +1024,11 @@ public class Main {
         System.out.println(sum);
     }
 }
-""")
-case("cf_ternary_classify", """
+""",
+)
+case(
+    "cf_ternary_classify",
+    """
 public class Main {
     public static void main(String[] args) {
         for (int i = 0; i < 5; i++) {
@@ -861,8 +1037,11 @@ public class Main {
         }
     }
 }
-""")
-case("cf_guard_clause", """
+""",
+)
+case(
+    "cf_guard_clause",
+    """
 public class Main {
     String check(int age) {
         if (age < 0) { return "invalid"; }
@@ -876,10 +1055,13 @@ public class Main {
         for (int a : ages) { System.out.println(m.check(a)); }
     }
 }
-""")
+""",
+)
 
 # ----------------------------------------------------------------- numeric / bitwise
-case("num_bitwise", """
+case(
+    "num_bitwise",
+    """
 public class Main {
     public static void main(String[] args) {
         int a = 12, b = 10;
@@ -888,8 +1070,11 @@ public class Main {
         System.out.println(a ^ b);
     }
 }
-""")
-case("num_modulo_clock", """
+""",
+)
+case(
+    "num_modulo_clock",
+    """
 public class Main {
     int addHours(int start, int delta) {
         int raw = start + delta;
@@ -901,8 +1086,11 @@ public class Main {
         System.out.println(m.addHours(3, 24));
     }
 }
-""")
-case("num_parse_and_add", """
+""",
+)
+case(
+    "num_parse_and_add",
+    """
 public class Main {
     public static void main(String[] args) {
         String[] tokens = {"10", "20", "30"};
@@ -911,8 +1099,11 @@ public class Main {
         System.out.println(total);
     }
 }
-""")
-case("num_running_max", """
+""",
+)
+case(
+    "num_running_max",
+    """
 public class Main {
     public static void main(String[] args) {
         int[] xs = {3, 1, 4, 1, 5, 9, 2, 6};
@@ -921,8 +1112,11 @@ public class Main {
         System.out.println(best);
     }
 }
-""")
-case("num_sum_multiples", """
+""",
+)
+case(
+    "num_sum_multiples",
+    """
 public class Main {
     int sumMultiples(int limit) {
         int total = 0;
@@ -936,10 +1130,13 @@ public class Main {
         System.out.println(m.sumMultiples(20));
     }
 }
-""")
+""",
+)
 
 # ----------------------------------------------------------------- exceptions
-case("exc_catch_message", """
+case(
+    "exc_catch_message",
+    """
 public class Main {
     int safeDivideMod(int a, int b) {
         if (b == 0) { throw new IllegalArgumentException("zero"); }
@@ -955,8 +1152,11 @@ public class Main {
         }
     }
 }
-""")
-case("exc_array_bounds", """
+""",
+)
+case(
+    "exc_array_bounds",
+    """
 public class Main {
     public static void main(String[] args) {
         int[] a = {1, 2, 3};
@@ -969,8 +1169,11 @@ public class Main {
         System.out.println("done");
     }
 }
-""")
-case("exc_finally", """
+""",
+)
+case(
+    "exc_finally",
+    """
 public class Main {
     public static void main(String[] args) {
         try {
@@ -983,7 +1186,8 @@ public class Main {
         }
     }
 }
-""")
+""",
+)
 
 
 if __name__ == "__main__":

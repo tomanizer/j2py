@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from scripts.harvest.harvest_presets import LLM_FIXTURES
-from scripts.harvest.suggest_future_targets import (
+from tools.harvest.harvest_presets import LLM_FIXTURES
+from tools.harvest.suggest_future_targets import (
     _draft_from_record,
     _eligible,
     _infer_expected_fragments,

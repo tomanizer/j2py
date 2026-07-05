@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from scripts.harvest.aggregate_llm_harvest import main as aggregate_harvest_main
-from scripts.harvest.harvest_state import HarvestState, load_state, save_state
-from scripts.harvest.promote_harvest_signals import draft_issues, render_issue_body
-from scripts.harvest.signal_patterns import grouped_rank, primary_signal
-from scripts.harvest.triage_lib import (
+from tools.harvest.aggregate_llm_harvest import main as aggregate_harvest_main
+from tools.harvest.harvest_state import HarvestState, load_state, save_state
+from tools.harvest.promote_harvest_signals import draft_issues, render_issue_body
+from tools.harvest.signal_patterns import grouped_rank, primary_signal
+from tools.harvest.triage_lib import (
     aggregate_signal_evidence,
     is_clean_harvest_path,
     repair_signals,
@@ -49,7 +49,7 @@ def test_grouped_rank_deduplicates() -> None:
 
 
 def test_render_issue_body_includes_pattern_family() -> None:
-    from scripts.harvest.triage_lib import SignalEvidence
+    from tools.harvest.triage_lib import SignalEvidence
 
     body = render_issue_body(
         SignalEvidence(
@@ -67,11 +67,11 @@ def test_render_issue_body_includes_pattern_family() -> None:
 
 
 def test_draft_issues_skips_filed_signals(monkeypatch) -> None:
-    from scripts.harvest.harvest_state import FiledSignal
-    from scripts.harvest.triage_lib import SignalEvidence
+    from tools.harvest.harvest_state import FiledSignal
+    from tools.harvest.triage_lib import SignalEvidence
 
     monkeypatch.setattr(
-        "scripts.harvest.promote_harvest_signals._gh_issue_exists",
+        "tools.harvest.promote_harvest_signals._gh_issue_exists",
         lambda _tag: False,
     )
 
@@ -108,13 +108,13 @@ def test_draft_issues_skips_filed_signals(monkeypatch) -> None:
 
 
 def test_draft_issues_skips_open_github_issues(monkeypatch) -> None:
-    from scripts.harvest.triage_lib import SignalEvidence
+    from tools.harvest.triage_lib import SignalEvidence
 
     def fake_gh(tag: str) -> bool:
         return tag == "harvest: protocol-stub"
 
     monkeypatch.setattr(
-        "scripts.harvest.promote_harvest_signals._gh_issue_exists",
+        "tools.harvest.promote_harvest_signals._gh_issue_exists",
         fake_gh,
     )
     evidence = [
@@ -148,7 +148,7 @@ def test_harvest_state_roundtrip(tmp_path: Path) -> None:
 
 
 def test_aggregate_signal_evidence(tmp_path: Path, monkeypatch) -> None:
-    from scripts.harvest.harvest_presets import REPO_ROOT
+    from tools.harvest.harvest_presets import REPO_ROOT
 
     records = [
         {

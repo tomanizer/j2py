@@ -8,9 +8,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from scripts.harvest.aggregate_llm_harvest import _load_records
-from scripts.harvest.harvest_presets import REPO_ROOT
-from scripts.harvest.triage_lib import repair_signals, trigger_kinds
+from tools.harvest.aggregate_llm_harvest import _load_records
+from tools.harvest.harvest_presets import REPO_ROOT
+from tools.harvest.triage_lib import repair_signals, trigger_kinds
 
 TARGETS_FILE = REPO_ROOT / "tests" / "targets" / "test_translation_targets.py"
 LLM_FIXTURES = REPO_ROOT / "tests" / "fixtures" / "llm"
@@ -148,7 +148,7 @@ def main() -> int:
     parser.add_argument(
         "--write",
         action="store_true",
-        help="Write snippet to scripts/harvest/drafts/future_targets_snippet.py",
+        help="Write snippet to tools/harvest/drafts/future_targets_snippet.py",
     )
     args = parser.parse_args()
 

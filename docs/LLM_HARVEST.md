@@ -178,11 +178,11 @@ make harvest-pipeline
 Runs: `harvest-run` → `harvest-triage` → `harvest-suggest-targets` → `harvest-prune`.
 Use this for cheap construct probes, not corpus-scale promotion (use `harvest-promote`).
 
-Presets for small probe runs (`scripts/harvest/harvest_presets.py`):
+Presets for small probe runs (`tools/harvest/harvest_presets.py`):
 
 ```bash
-uv run --extra gemini python scripts/harvest/run_llm_harvest.py --preset local
-uv run --extra gemini python scripts/harvest/run_llm_harvest.py --preset constructs
+uv run --extra gemini python tools/harvest/run_llm_harvest.py --preset local
+uv run --extra gemini python tools/harvest/run_llm_harvest.py --preset constructs
 ```
 
 | Preset | Files |
@@ -199,7 +199,7 @@ deterministic corpus scan, then run Gemini in batches. Requires `GEMINI_API_KEY`
 
 ```bash
 make corpus-clone-all   # if external checkouts are not present yet
-uv run python scripts/corpus/translate_corpus.py \
+uv run python tools/corpus/translate_corpus.py \
   --preset spring-dense --limit 2000 --max-loc 0 --min-constructs 0 \
   --json-out corpus-reports/spring-scan.json
 ```
@@ -210,7 +210,7 @@ uv run python scripts/corpus/translate_corpus.py \
 ```bash
 make harvest-queue              # build if missing or corpus reports are newer
 make harvest-queue REFRESH=1    # force rebuild
-# or: uv run python scripts/harvest/build_harvest_queue.py --force
+# or: uv run python tools/harvest/build_harvest_queue.py --force
 ```
 
 Manual filter (any gap class):
@@ -247,7 +247,7 @@ limits at [ai.dev/rate-limit](https://ai.dev/rate-limit); token spend is logged 
 Direct script (same flags as `make harvest-gemini`):
 
 ```bash
-uv run --extra gemini python scripts/harvest/run_llm_harvest.py \
+uv run --extra gemini python tools/harvest/run_llm_harvest.py \
   --llm-provider gemini \
   --file-list .j2py/harvest/queue.txt \
   --offset 0 --limit 10 \
@@ -283,8 +283,8 @@ Triage **dedupes on read** (latest record per `source_path`).
 Direct script:
 
 ```bash
-uv run python scripts/harvest/aggregate_llm_harvest.py
-uv run python scripts/harvest/aggregate_llm_harvest.py --path .j2py/harvest/records.jsonl
+uv run python tools/harvest/aggregate_llm_harvest.py
+uv run python tools/harvest/aggregate_llm_harvest.py --path .j2py/harvest/records.jsonl
 ```
 
 ## Promoting harvest → rule-layer work
@@ -302,8 +302,8 @@ Harvest feeds three lanes depending on gap type:
 ```bash
 make harvest-suggest-targets
 # or save draft:
-uv run python scripts/harvest/suggest_future_targets.py --write
-# → scripts/harvest/drafts/future_targets_snippet.py
+uv run python tools/harvest/suggest_future_targets.py --write
+# → tools/harvest/drafts/future_targets_snippet.py
 ```
 
 Review the snippet, then merge into `tests/targets/test_translation_targets.py`.
@@ -439,9 +439,9 @@ make harvest-queue REFRESH=1      # force queue rebuild
 
 | Step | Script / target |
 |------|-----------------|
-| Build Tier A queue | `scripts/harvest/build_harvest_queue.py` |
-| Orchestrator | `scripts/harvest/run_harvest_promotion.py` |
-| Issue bodies | `scripts/harvest/promote_harvest_signals.py` + `signal_patterns.py` |
+| Build Tier A queue | `tools/harvest/build_harvest_queue.py` |
+| Orchestrator | `tools/harvest/run_harvest_promotion.py` |
+| Issue bodies | `tools/harvest/promote_harvest_signals.py` + `signal_patterns.py` |
 | Agent skill | `.cursor/skills/harvest-promote/SKILL.md` |
 
 Queue is rebuilt when missing or when any `corpus-reports/*.json` is newer than
@@ -500,8 +500,8 @@ Three mechanisms:
 
 ```bash
 make harvest-prune
-uv run python scripts/harvest/prune_llm_harvest.py --dry-run   # preview counts
-uv run python scripts/harvest/prune_llm_harvest.py --keep-resolved
+uv run python tools/harvest/prune_llm_harvest.py --dry-run   # preview counts
+uv run python tools/harvest/prune_llm_harvest.py --keep-resolved
 ```
 
 Example output:
@@ -583,18 +583,18 @@ Implementation: `j2py/llm/usage.py` (client hook + harvest runner summary).
 | Token usage logging | `j2py/llm/usage.py` |
 | Pipeline hook | `j2py/pipeline.py` (`record_llm_repair`) |
 | Worktree `.env` fallback | `j2py/dotenv.py` |
-| Batch runner | `scripts/harvest/run_llm_harvest.py` |
-| Promotion orchestrator | `scripts/harvest/run_harvest_promotion.py` |
-| Pattern-family issue drafts | `scripts/harvest/promote_harvest_signals.py` |
-| Signal → pattern metadata | `scripts/harvest/signal_patterns.py` |
-| Tier-A queue builder | `scripts/harvest/build_harvest_queue.py` |
-| Content cache | `scripts/harvest/harvest_cache.py` |
-| Promotion state | `scripts/harvest/harvest_state.py` |
-| Triage helpers | `scripts/harvest/triage_lib.py` |
-| Triage report | `scripts/harvest/aggregate_llm_harvest.py` |
-| FUTURE_TARGETS drafts | `scripts/harvest/suggest_future_targets.py` |
-| Prune / compact | `scripts/harvest/prune_llm_harvest.py` |
-| Probe presets | `scripts/harvest/harvest_presets.py` |
+| Batch runner | `tools/harvest/run_llm_harvest.py` |
+| Promotion orchestrator | `tools/harvest/run_harvest_promotion.py` |
+| Pattern-family issue drafts | `tools/harvest/promote_harvest_signals.py` |
+| Signal → pattern metadata | `tools/harvest/signal_patterns.py` |
+| Tier-A queue builder | `tools/harvest/build_harvest_queue.py` |
+| Content cache | `tools/harvest/harvest_cache.py` |
+| Promotion state | `tools/harvest/harvest_state.py` |
+| Triage helpers | `tools/harvest/triage_lib.py` |
+| Triage report | `tools/harvest/aggregate_llm_harvest.py` |
+| FUTURE_TARGETS drafts | `tools/harvest/suggest_future_targets.py` |
+| Prune / compact | `tools/harvest/prune_llm_harvest.py` |
+| Probe presets | `tools/harvest/harvest_presets.py` |
 | Agent skill | `.cursor/skills/harvest-promote/SKILL.md` |
 | GitHub issue template | `.github/ISSUE_TEMPLATE/rule-layer-pattern.md` |
 | Unit tests | `tests/llm/test_harvest.py`, `tests/harvest/` |

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.harvest import harvest_equivalence_tests as harvester
+from tools.harvest import harvest_equivalence_tests as harvester
 
 
 def _write_java(tmp_path: Path, body: str) -> Path:

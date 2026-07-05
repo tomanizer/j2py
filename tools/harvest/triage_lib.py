@@ -117,11 +117,7 @@ def aggregate_signal_evidence(
     evidence: list[SignalEvidence] = []
     for signal, count in counts.most_common():
         sources = tuple(sorted(set(by_signal[signal])))
-        signal_records = [
-            record
-            for record in records
-            if signal in repair_signals(record)
-        ]
+        signal_records = [record for record in records if signal in repair_signals(record)]
         evidence.append(
             SignalEvidence(
                 signal=signal,

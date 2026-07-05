@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from j2py.parse.java_ast import JavaNode, parse_file
-from scripts.corpus.corpus_presets import get_preset
+from tools.corpus.corpus_presets import get_preset
 
 FIXTURE_ROOT = Path("tests/fixtures/equivalence")
 SCHEMA_VERSION = 1

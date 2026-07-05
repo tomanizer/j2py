@@ -9,19 +9,19 @@ import sys
 from pathlib import Path
 
 from j2py.llm.harvest import compact_harvest_records, harvest_records_path
-from scripts.harvest.build_harvest_queue import build_queue
-from scripts.harvest.harvest_presets import REPO_ROOT
-from scripts.harvest.harvest_state import save_state, utc_now_iso
-from scripts.harvest.promote_harvest_signals import create_issues, draft_issues
-from scripts.harvest.run_llm_harvest import run_harvest
-from scripts.harvest.harvest_cache import load_harvest_cache, sync_queue_offset
-from scripts.harvest.triage_lib import aggregate_signal_evidence, load_open_records
+from tools.harvest.build_harvest_queue import build_queue
+from tools.harvest.harvest_cache import load_harvest_cache, sync_queue_offset
+from tools.harvest.harvest_presets import REPO_ROOT
+from tools.harvest.harvest_state import save_state, utc_now_iso
+from tools.harvest.promote_harvest_signals import create_issues, draft_issues
+from tools.harvest.run_llm_harvest import run_harvest
+from tools.harvest.triage_lib import aggregate_signal_evidence, load_open_records
 
 DEFAULT_QUEUE = REPO_ROOT / ".j2py" / "harvest" / "queue.txt"
 
 
 def _print_triage(records_path: Path) -> None:
-    aggregate = REPO_ROOT / "scripts/harvest/aggregate_llm_harvest.py"
+    aggregate = REPO_ROOT / "tools/harvest/aggregate_llm_harvest.py"
     subprocess.run(
         [sys.executable, str(aggregate), "--path", str(records_path)],
         check=False,
@@ -94,6 +94,7 @@ def main() -> int:
     queue_path, state, rebuilt = build_queue(
         queue_path=args.queue,
         force=args.refresh_queue,
+        allow_empty=args.skip_harvest,
     )
     if rebuilt:
         print(f"Queue rebuilt: {queue_path} ({state.queue_total} files)")
@@ -110,7 +111,7 @@ def main() -> int:
 
     if not args.skip_local:
         print("\n== Local preset harvest (tests/fixtures/llm/) ==")
-        from scripts.harvest.harvest_presets import HARVEST_PRESETS
+        from tools.harvest.harvest_presets import HARVEST_PRESETS
 
         local_paths = list(HARVEST_PRESETS["local"])
         if local_paths:
@@ -125,7 +126,7 @@ def main() -> int:
             )
 
     if not args.skip_harvest and state.queue_total > 0:
-        from scripts.harvest.run_llm_harvest import load_paths_from_file, select_paths
+        from tools.harvest.run_llm_harvest import load_paths_from_file, select_paths
 
         all_paths = load_paths_from_file(queue_path)
         if args.offset < 0 and skip_cached:
@@ -144,7 +145,7 @@ def main() -> int:
                 "Use --refresh-queue after new corpus scans or --skip-harvest to promote only."
             )
         elif args.limit > 0:
-            from scripts.harvest.run_llm_harvest import load_paths_from_file, select_paths
+            from tools.harvest.run_llm_harvest import load_paths_from_file, select_paths
 
             all_paths = load_paths_from_file(queue_path)
             batch = select_paths(

@@ -161,7 +161,7 @@ math**.
   spec, float approximation helpers, exception mapping helper — independently unit-tested
 - ✅ Guava-style operator-precedence fixture: `GuavaPrecedenceMath` catches the
   `(a+b)*c -> a+b*c` regression at the equivalence level with literal-oracle assertions
-- ✅ Literal-oracle draft harvester (`scripts/harvest/harvest_equivalence_tests.py`),
+- ✅ Literal-oracle draft harvester (`tools/harvest/harvest_equivalence_tests.py`),
   with `make harvest-equivalence`, for conservative upstream JUnit-to-pytest draft
   generation against declared static fixture methods
 - ✅ CharUtils overload coverage, NumberUtils min/max/isNumber, create-family methods,

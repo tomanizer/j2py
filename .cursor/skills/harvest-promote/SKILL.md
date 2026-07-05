@@ -50,10 +50,10 @@ Defaults: `LIMIT=2`, `ISSUES=3`, `SLEEP=6`. Free tier: use `LIMIT=2` (~20 req/da
 Scripts:
 
 ```bash
-uv run python scripts/harvest/run_harvest_promotion.py --limit 2 --issues 3
-uv run python scripts/harvest/run_harvest_promotion.py --create-issues
-uv run python scripts/harvest/run_harvest_promotion.py --skip-harvest --skip-local --issues 3
-uv run python scripts/harvest/run_harvest_promotion.py --force   # ignore content cache
+uv run python tools/harvest/run_harvest_promotion.py --limit 2 --issues 3
+uv run python tools/harvest/run_harvest_promotion.py --create-issues
+uv run python tools/harvest/run_harvest_promotion.py --skip-harvest --skip-local --issues 3
+uv run python tools/harvest/run_harvest_promotion.py --force   # ignore content cache
 ```
 
 ## Pipeline steps
@@ -76,7 +76,7 @@ uv run python scripts/harvest/run_harvest_promotion.py --force   # ignore conten
 
 Templates:
 
-- [signal_patterns.py](../../../scripts/harvest/signal_patterns.py)
+- [signal_patterns.py](../../../tools/harvest/signal_patterns.py)
 - [.github/ISSUE_TEMPLATE/rule-layer-pattern.md](../../../.github/ISSUE_TEMPLATE/rule-layer-pattern.md)
 
 ## Local state (gitignored)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compatibility wrapper for the generic corpus translation harness.
 
-Use ``scripts/corpus/translate_corpus.py`` for new automation. This wrapper keeps
+Use ``tools/corpus/translate_corpus.py`` for new automation. This wrapper keeps
 older Makefile targets, docs, and ad-hoc commands working while the corpus harness
 continues to support its legacy Spring lexical defaults for bare invocations.
 """

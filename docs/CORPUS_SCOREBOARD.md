@@ -5,7 +5,7 @@ popular open-source Java libraries used to stress-test the deterministic rule la
 never call the LLM layer and do not define product scope or target runtime.
 
 The harness measures rule-layer progress against several libraries plus a small curated
-construct mini-corpus. Presets live in `scripts/corpus/corpus_presets.py`; committed
+construct mini-corpus. Presets live in `tools/corpus/corpus_presets.py`; committed
 baselines live under `tests/fixtures/corpus/`.
 
 Corpus scoreboards are **regression and triage signals**. They are not proof that a rule
@@ -168,8 +168,8 @@ make corpus-openjdk-java-base
 Low-level entry point (any preset):
 
 ```bash
-uv run python scripts/corpus/translate_corpus.py --preset guava-dense --clone
-uv run python scripts/corpus/translate_corpus.py --preset spring-dense --compare-baseline
+uv run python tools/corpus/translate_corpus.py --preset guava-dense --clone
+uv run python tools/corpus/translate_corpus.py --preset spring-dense --compare-baseline
 ```
 
 ## Reports workflow
@@ -179,7 +179,7 @@ uv run python scripts/corpus/translate_corpus.py --preset spring-dense --compare
 | Rule-layer PR, before push | `make corpus-<preset>-check` for Spring dense + a relevant library | stdout diff vs baseline; fails on regression |
 | Cross-library triage / backlog grooming | `make corpus-hotspots` | terminal scorecard + ranked clusters |
 | Deep dive on one preset | `make corpus-<name>` | `corpus-reports/<name>.json` and `.csv` |
-| Structured hotspot export | `uv run python scripts/corpus/aggregate_hotspots.py --json-out corpus-reports/hotspots.json` | JSON backlog for issue filing |
+| Structured hotspot export | `uv run python tools/corpus/aggregate_hotspots.py --json-out corpus-reports/hotspots.json` | JSON backlog for issue filing |
 | Intentional baseline refresh | `make corpus-<name>-update-baseline` after clean `-check` | updates `tests/fixtures/corpus/<name>-baseline.json` |
 
 When reporting a live benchmark, include the before/after lines printed by the check:
@@ -204,8 +204,8 @@ syntax/parse failures that coverage metrics can hide):
 
 ```bash
 make corpus-hotspots
-uv run python scripts/corpus/aggregate_hotspots.py --top 12
-uv run python scripts/corpus/aggregate_hotspots.py --json-out corpus-reports/hotspots.json
+uv run python tools/corpus/aggregate_hotspots.py --top 12
+uv run python tools/corpus/aggregate_hotspots.py --json-out corpus-reports/hotspots.json
 ```
 
 See #152 for the backlog opened from the first triage pass.
@@ -284,7 +284,7 @@ described in the contributor workflow, and list any skipped gates plainly.
 
 Some corpus presets omit individual files when tree-sitter-java produces ERROR nodes for
 valid modern Java that j2py still translates. Exclusions are listed in
-`CorpusPreset.exclude_paths` (`scripts/corpus/corpus_presets.py`) and recorded in baseline
+`CorpusPreset.exclude_paths` (`tools/corpus/corpus_presets.py`) and recorded in baseline
 metadata as `exclude_paths`.
 
 Baseline comparison treats older metadata that omitted `exclude_paths` as equivalent to
@@ -350,7 +350,7 @@ pinned path prefixes are always included).
   `spring-webmvc`, `spring-context`, `spring-tx`, `integration-tests`
 - pinned path prefixes (always sampled): entire `context-indexer/.../sample/` tree
 - `require_annotations`: web/DI/JPA/transactional annotation simple names (see
-  `scripts/corpus/annotation_filter.py`)
+  `tools/corpus/annotation_filter.py`)
 - selection: annotation filter + density + `--include-constructs`
 
 Baseline metadata records `annotation_family_file_counts` (files per annotation family)

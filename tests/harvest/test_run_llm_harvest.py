@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-import scripts.harvest.run_llm_harvest as runner
+import tools.harvest.run_llm_harvest as runner
 from j2py.config.loader import ConfigLoader
 from j2py.pipeline import TranslationResult
-from scripts.harvest import run_llm_harvest as harvest
+from tools.harvest import run_llm_harvest as harvest
 
 
 def test_run_llm_harvest_passes_selected_provider_and_model(

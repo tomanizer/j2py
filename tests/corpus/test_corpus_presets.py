@@ -11,7 +11,7 @@ import pytest
 
 
 def _load_presets() -> ModuleType:
-    path = Path(__file__).parents[2] / "scripts" / "corpus" / "corpus_presets.py"
+    path = Path(__file__).parents[2] / "tools" / "corpus" / "corpus_presets.py"
     spec = importlib.util.spec_from_file_location("corpus_presets", path)
     assert spec is not None
     assert spec.loader is not None

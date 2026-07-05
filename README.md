@@ -323,7 +323,7 @@ make test-spring-smoke                # optional translate -> sidecar -> wire ->
 make corpus-hotspots                  # rank gaps across all committed baselines
 ```
 
-Presets and baselines live in `scripts/corpus/corpus_presets.py` and
+Presets and baselines live in `tools/corpus/corpus_presets.py` and
 `tests/fixtures/corpus/`. In git worktrees, set `J2PY_CORPUS_ROOT` to your main checkout
 so scripts reuse `$J2PY_CORPUS_ROOT/.corpus/`. Regenerate a baseline with
 `make corpus-<name>-update-baseline` only after comparison shows no regressions.

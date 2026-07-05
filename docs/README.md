@@ -5,6 +5,7 @@ Start here:
 - New users: [Getting Started](GETTING_STARTED.md)
 - Enterprise migrations: [Doctor](DOCTOR.md), [Configuration](CONFIGURATION.md), [Wiring](WIRING.md)
 - Contributors: [Developer Docs](developer/README.md)
+- Tooling operators: [Tooling Docs](tools/README.md)
 - Coding agents: [Coding Agent Guides](agents/README.md)
 
 ## User Docs
@@ -62,6 +63,7 @@ added as sibling notes here rather than mixed into the general User Docs table.
 | [developer/VALIDATION_GATES.md](developer/VALIDATION_GATES.md) | Choosing the right local Makefile or pytest gate for a change. |
 | [developer/VS_CODE_EXTENSION.md](developer/VS_CODE_EXTENSION.md) | Extension commands, settings, diagnostics, compile/package flow, and smoke testing. |
 | [developer/API_STABILITY.md](developer/API_STABILITY.md) | Public, facade, experimental, and internal API stability expectations. |
+| [tools/README.md](tools/README.md) | Corpus and LLM-harvest tooling docs, source layout, and Makefile entry points. |
 | [agents/README.md](agents/README.md) | Agent-oriented entry point for change routing, validation, drift control, and common failures. |
 | [agents/CHANGE_ROUTING.md](agents/CHANGE_ROUTING.md) | Map task types to owner modules, human docs, and validation gates. |
 | [agents/DRIFT_CONTROL.md](agents/DRIFT_CONTROL.md) | Search-before-create rules to avoid duplicate helpers, docs, commands, and processes. |
@@ -76,8 +78,6 @@ added as sibling notes here rather than mixed into the general User Docs table.
 | [TRANSLATION_TARGETS.md](TRANSLATION_TARGETS.md) | Graduated vs future xfail construct workflow for deterministic rule-layer backlog. |
 | [EQUIVALENCE_TESTING.md](EQUIVALENCE_TESTING.md) | Differential testing design and current equivalence-verified public-surface floor. |
 | [BEHAVIOR_CORPUS.md](BEHAVIOR_CORPUS.md) | JDK-backed stdout/exit-code behavior suite. |
-| [CORPUS_SCOREBOARD.md](CORPUS_SCOREBOARD.md) | Multi-library corpus presets, baselines, hotspot reports, and dense-check workflow. |
-| [LLM_HARVEST.md](LLM_HARVEST.md) | LLM harvest: batch runs, triage, content cache, promotion to targets and GitHub issues. |
 | [CASE_STUDY_COMMONS_LANG_TUPLE.md](CASE_STUDY_COMMONS_LANG_TUPLE.md) | End-to-end multi-file case study for commons-lang `tuple`. |
 | [CASE_STUDY_COMMONS_LANG_NUMBER_UTILS.md](CASE_STUDY_COMMONS_LANG_NUMBER_UTILS.md) | NumberUtils equivalence case study: verified surface, stubs, and exclusions. |
 | [CASE_STUDY_JSEMVER.md](CASE_STUDY_JSEMVER.md) | First external end-to-end case study: java-semver `util` and `Version` core slices translated and run against ported upstream JUnit assertions (#613, #654). |

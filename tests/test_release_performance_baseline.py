@@ -39,7 +39,7 @@ def test_performance_baseline_records_required_issue_585_paths() -> None:
         "tests/fixtures/java/HelloWorld.java",
         "tests/fixtures/case_study/commons_lang_tuple/java",
         "local tests/fixtures/corpus/constructs, limit 5",
-        "scripts/corpus/translate_corpus.py",
+        "tools/corpus/translate_corpus.py",
         "normal ruff/mypy subprocess startup cost",
     ]
     for item in required:

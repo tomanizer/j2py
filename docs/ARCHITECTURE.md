@@ -189,7 +189,7 @@ Java source file(s)
 - `review.py`: structured non-mutating review findings for the opt-in review pass
 - `harvest.py`: appends deterministic repair records to `.j2py/harvest/records.jsonl`
   when the LLM runs; batch orchestration, content cache, and promotion live under
-  `scripts/harvest/` — see [LLM_HARVEST.md](LLM_HARVEST.md)
+  `tools/harvest/` — see [LLM_HARVEST.md](LLM_HARVEST.md)
 - The opt-in review path (`j2py translate --llm-review`) runs after translation and
   validation. It can review full-confidence output, uses the same provider/model
   configuration as completion, caches separately from repair calls, and stores findings

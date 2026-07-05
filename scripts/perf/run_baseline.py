@@ -258,7 +258,7 @@ def _corpus_reporting_slice(tmp_root: Path) -> object:
     proc = subprocess.run(
         [
             sys.executable,
-            str(REPO_ROOT / "scripts" / "corpus" / "translate_corpus.py"),
+            str(REPO_ROOT / "tools" / "corpus" / "translate_corpus.py"),
             "--repo",
             str(CONSTRUCTS_ROOT),
             "--module",
@@ -340,7 +340,7 @@ def _render_markdown(payload: dict[str, Any]) -> str:
             "- The quick test mode verifies harness integrity only; CI does not enforce "
             "timing thresholds.",
             "- Validation scenarios include the normal ruff/mypy subprocess startup cost.",
-            "- The corpus reporting slice invokes `scripts/corpus/translate_corpus.py`.",
+            "- The corpus reporting slice invokes `tools/corpus/translate_corpus.py`.",
             "",
         ],
     )

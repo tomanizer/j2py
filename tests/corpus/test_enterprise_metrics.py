@@ -20,7 +20,7 @@ def _load_module(name: str, path: Path) -> ModuleType:
     return module
 
 
-_SCRIPT_DIR = Path(__file__).parents[2] / "scripts" / "corpus"
+_SCRIPT_DIR = Path(__file__).parents[2] / "tools" / "corpus"
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 enterprise = _load_module("enterprise_metrics", _SCRIPT_DIR / "enterprise_metrics.py")

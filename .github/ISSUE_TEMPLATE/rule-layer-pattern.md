@@ -31,7 +31,7 @@ Run before filing (or use `make harvest-promote-dry` to draft from triage automa
 ```bash
 make harvest-prune && make harvest-triage
 make harvest-promote-dry ISSUES=1   # optional: automated pattern-family draft
-uv run python scripts/harvest/aggregate_llm_harvest.py --top 50
+uv run python tools/harvest/aggregate_llm_harvest.py --top 50
 # List all clean sources for this signal (exclude /pytest- temp paths):
 grep '"repair_signals".*SIGNAL_NAME' .j2py/harvest/records.jsonl | python3 -c "
 import json, sys
