@@ -142,7 +142,7 @@
       "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 87,
+      "handled_count": 86,
       "method_body_count": 23,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -277,18 +277,21 @@
       "annotation_warning_count": 16,
       "binding_diagnostics": [
         {
-          "category": "opaque_receiver_shape",
-          "facts": {
-            "receiver": "loaded",
-            "shape": "var"
-          },
-          "line": 106,
-          "node_type": "method_invocation",
-          "reason": "ambiguous get invocation requires receiver collection type",
-          "text": "loaded.get(key)"
+          "category": "collection_constructor_allocation_hint",
+          "line": 77,
+          "node_type": "identifier",
+          "reason": "LinkedHashMap allocation-size constructor lowered to empty Python collection",
+          "text": "initialCapacity"
+        },
+        {
+          "category": "collection_constructor_allocation_hint",
+          "line": 78,
+          "node_type": "identifier",
+          "reason": "LinkedHashSet allocation-size constructor lowered to empty Python collection",
+          "text": "initialCapacity"
         }
       ],
-      "coverage": 0.9864864864864865,
+      "coverage": 1.0,
       "error": "",
       "handled_count": 73,
       "method_body_count": 14,
@@ -296,10 +299,10 @@
       "parse_ok": true,
       "path": "caffeine/src/main/java/com/github/benmanes/caffeine/cache/LocalManualCache.java",
       "syntax_ok": true,
-      "unhandled_count": 1,
-      "unhandled_node_types": "method_invocation:1",
-      "unhandled_reasons": "ambiguous get invocation requires receiver collection type:1",
-      "warning_count": 17
+      "unhandled_count": 0,
+      "unhandled_node_types": "",
+      "unhandled_reasons": "",
+      "warning_count": 19
     },
     {
       "annotation_use_count": 0,
@@ -307,7 +310,7 @@
       "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 134,
+      "handled_count": 132,
       "method_body_count": 8,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -480,9 +483,9 @@
           "text": "asyncCache.cache().refreshes().get(keyReference)"
         }
       ],
-      "coverage": 0.988950276243094,
+      "coverage": 0.9888268156424581,
       "error": "",
-      "handled_count": 179,
+      "handled_count": 177,
       "method_body_count": 15,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -584,7 +587,7 @@
       "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 160,
+      "handled_count": 159,
       "method_body_count": 22,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -686,7 +689,7 @@
       "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 80,
+      "handled_count": 79,
       "method_body_count": 22,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -789,7 +792,7 @@
     "strategy": "density"
   },
   "summary": {
-    "average_coverage": 0.9993667464200677,
+    "average_coverage": 0.999678142999437,
     "coverage_file_count": 43,
     "coverage_threshold": 0.8,
     "enterprise": {
@@ -806,14 +809,14 @@
     },
     "files_below_coverage_threshold": 0,
     "files_scanned": 43,
-    "files_with_unhandled": 3,
-    "full_coverage_files": 40,
+    "files_with_unhandled": 2,
+    "full_coverage_files": 41,
     "parse_success_rate": 1.0,
     "syntax_success_rate": 1.0,
     "top_unhandled_node_types": [
       [
         "method_invocation",
-        3
+        2
       ],
       [
         "binary_expression",
@@ -823,7 +826,7 @@
     "top_unhandled_reasons": [
       [
         "ambiguous get invocation requires receiver collection type",
-        3
+        2
       ],
       [
         "division requires numeric type certainty",

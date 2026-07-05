@@ -1231,7 +1231,9 @@ def test_update_expression_operator_search_ignores_comment_tokens() -> None:
 
 
 def test_unary_expression_operator_search_ignores_comment_tokens() -> None:
-    python_source, coverage = translate_source(
+    from j2py.translate.expr.facade import translate_expression
+
+    parsed = parse_source(
         """
         public class UnaryComments {
             public boolean apply(boolean ready) {
@@ -1240,11 +1242,11 @@ def test_unary_expression_operator_search_ignores_comment_tokens() -> None:
         }
         """,
     )
+    unary = next(parsed.root.find_all("unary_expression"))
+    ctx = TranslationContext(cfg=CFG, diagnostics=TranslationDiagnostics())
 
-    assert coverage == 1.0
-    assert "return not ready" in python_source
-    assert "unsupported unary operator" not in python_source
-    assert_valid_python(python_source)
+    assert translate_expression(unary, ctx) == "not ready"
+    assert not ctx.diagnostics.unhandled
 
 
 def test_varargs_parameter_with_inline_comment_keeps_element_type() -> None:
