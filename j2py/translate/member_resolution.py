@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from j2py.config.loader import TranslationConfig
-from j2py.translate.overload.signatures import _erase_py_type
+from j2py.translate.overload import erase_py_type
 from j2py.translate.rules.naming import translate_class_name, translate_field_name
 from j2py.translate.rules.types import _split_type_params, translate_type
 
@@ -365,7 +365,7 @@ def java_type_shape(java_type: str, cfg: TranslationConfig) -> JavaTypeShape:
     return JavaTypeShape(
         raw=raw,
         simple=simple,
-        python_erasure=_erase_py_type(py_type),
+        python_erasure=erase_py_type(py_type),
         category=_type_category(simple, raw, cfg),
         type_args=type_args,
     )

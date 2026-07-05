@@ -28,16 +28,16 @@ from j2py.translate.member_resolution import JavaMemberBinding
 from j2py.translate.name_resolution import NameResolver
 from j2py.translate.node_utils import first_child_by_type
 from j2py.translate.overload.equivalence import (
-    _comparison_body_form,
-    _member_body_equivalence_key,
-    _member_body_preference_score,
+    comparison_body_form,
+    member_body_equivalence_key,
+    member_body_preference_score,
 )
-from j2py.translate.overload.signatures import _overload_stubs, _union_types
+from j2py.translate.overload.signatures import overload_stubs, union_types
 from j2py.translate.stmt.facade import translate_body
 
 
 @dataclass(frozen=True)
-class _OverloadForward:
+class OverloadForward:
     """One member of an overload group with its forwarded argument nodes, if any."""
 
     member: JavaNode
@@ -79,7 +79,7 @@ class _ConstructorMergeContext:
 
 @dataclass(frozen=True)
 class _ResolvedConstructorDefaults:
-    impl: _OverloadForward
+    impl: OverloadForward
     defaults_by_position: dict[int, _MergedDefault]
     diagnostics: TranslationDiagnostics
 
@@ -113,7 +113,7 @@ class _MethodMergeContext:
 
 @dataclass(frozen=True)
 class _ResolvedForwardingMethod:
-    impl: _OverloadForward
+    impl: OverloadForward
     defaults_by_position: dict[int, _MergedDefault]
     diagnostics: TranslationDiagnostics
     pass_through_forwarding: bool
@@ -152,7 +152,7 @@ def _constant_python_name(name: str) -> Callable[[JavaNode], str]:
     return python_name_for_member
 
 
-def _merged_constructor_overload(
+def merged_constructor_overload(
     members: list[JavaNode],
     *,
     cfg: TranslationConfig,
@@ -178,6 +178,7 @@ def _merged_constructor_overload(
     inner_class_names_requiring_outer: set[str] | None = None,
     nested_class_names: set[str] | None = None,
 ) -> list[str] | None:
+    """Merge constructor overloads that can be represented by Python defaults."""
     context = _ConstructorMergeContext(
         cfg=cfg,
         diagnostics=diagnostics,
@@ -254,10 +255,10 @@ def _resolve_defaulted_constructor(
     context: _ConstructorMergeContext,
 ) -> _ResolvedConstructorDefaults | None:
     forwards = [
-        _OverloadForward(
+        OverloadForward(
             member,
             parameter_infos(member, context.cfg),
-            _constructor_forward_args(member),
+            constructor_forward_args(member),
         )
         for member in members
     ]
@@ -351,7 +352,7 @@ def _emit_defaulted_constructor(
     context.diagnostics.imports.update(resolved.diagnostics.imports)
 
     signature_params = _bind_param_annotations(signature_params, ctx)
-    lines = _overload_stubs(members, context.cfg, context.diagnostics, ctx=ctx)
+    lines = overload_stubs(members, context.cfg, context.diagnostics, ctx=ctx)
     signature = render_method_signature(
         "__init__",
         signature_params,
@@ -408,15 +409,15 @@ def _merged_equivalent_constructor_overload(
 ) -> list[str] | None:
     if any(member.type != "constructor_declaration" for member in members):
         return None
-    body_keys = {_member_body_equivalence_key(member, cfg) for member in members}
+    body_keys = {member_body_equivalence_key(member, cfg) for member in members}
     if len(body_keys) != 1:
         return None
-    if all(_comparison_body_form(member, cfg) is not None for member in members):
+    if all(comparison_body_form(member, cfg) is not None for member in members):
         return None
     param_sets = [parameter_infos(member, cfg) for member in members]
     if not _same_constructor_parameter_shape(param_sets):
         return None
-    impl_member = min(members, key=lambda member: _member_body_preference_score(member, cfg))
+    impl_member = min(members, key=lambda member: member_body_preference_score(member, cfg))
     return _emit_merged_constructor(
         members,
         impl_member=impl_member,
@@ -475,7 +476,7 @@ def _merged_super_constructor_overload(
     if any(member.type != "constructor_declaration" for member in members):
         return None
     forwards = [
-        _OverloadForward(
+        OverloadForward(
             member,
             parameter_infos(member, cfg),
             _constructor_super_forward_args(member),
@@ -496,7 +497,7 @@ def _merged_super_constructor_overload(
             return None
     impl_member = min(
         members,
-        key=lambda member: _member_body_preference_score(member, cfg),
+        key=lambda member: member_body_preference_score(member, cfg),
     )
     return _emit_merged_constructor(
         members,
@@ -548,7 +549,7 @@ def _merged_constructor_parameters(
         ParameterInfo(
             raw_name=param_sets[0][index].raw_name,
             py_name=param_sets[0][index].py_name,
-            py_type=_union_types(params[index].py_type for params in param_sets),
+            py_type=union_types(params[index].py_type for params in param_sets),
             java_type=param_sets[0][index].java_type,
             is_spread=param_sets[0][index].is_spread,
         )
@@ -630,7 +631,7 @@ def _emit_merged_constructor(
             diagnostics.imports.need_type_annotation(param.py_type)
 
     signature_params = _bind_param_annotations(signature_params, ctx)
-    lines = _overload_stubs(members, cfg, diagnostics, ctx=ctx)
+    lines = overload_stubs(members, cfg, diagnostics, ctx=ctx)
     signature = render_method_signature(
         "__init__",
         signature_params,
@@ -654,7 +655,7 @@ def _emit_merged_constructor(
     return lines
 
 
-def _merged_forwarding_method_overload(
+def merged_forwarding_method_overload(
     members: list[JavaNode],
     *,
     cfg: TranslationConfig,
@@ -730,10 +731,10 @@ def _resolve_forwarding_method(
     context: _MethodMergeContext,
 ) -> _ResolvedForwardingMethod | None:
     forwards = [
-        _OverloadForward(
+        OverloadForward(
             member,
             parameter_infos(member, context.cfg),
-            _method_forward_args(member),
+            method_forward_args(member),
         )
         for member in members
     ]
@@ -753,7 +754,7 @@ def _resolve_forwarding_method(
             throwaway_diagnostics,
             False,
         )
-    pass_through_impl = _resolve_pass_through_forwarding(forwards)
+    pass_through_impl = resolve_pass_through_forwarding(forwards)
     if pass_through_impl is None:
         return None
     return _ResolvedForwardingMethod(pass_through_impl, {}, TranslationDiagnostics(), True)
@@ -840,13 +841,13 @@ def _emit_forwarding_method(
         context.diagnostics.imports.need_line("from j2py_runtime import _j2py_null_varargs")
     signature_params = _bind_param_annotations(signature_params, ctx)
     return_type = bind_annotation_type_names(
-        _union_types(method_return_type(member, context.cfg) for member in members),
+        union_types(method_return_type(member, context.cfg) for member in members),
         ctx,
     )
 
     context.diagnostics.imports.update(resolved.diagnostics.imports)
 
-    lines = _overload_stubs(
+    lines = overload_stubs(
         members,
         context.cfg,
         context.diagnostics,
@@ -887,14 +888,14 @@ def _emit_forwarding_method(
 
 
 def _resolve_overload_defaults(
-    forwards: list[_OverloadForward],
+    forwards: list[OverloadForward],
     cfg: TranslationConfig,
     *,
     static_field_aliases: dict[str, str],
     static_method_imports: dict[str, str],
     static_member_bindings: dict[str, JavaMemberBinding] | None,
     name_resolver: NameResolver,
-) -> tuple[_OverloadForward, dict[int, _MergedDefault], TranslationDiagnostics] | None:
+) -> tuple[OverloadForward, dict[int, _MergedDefault], TranslationDiagnostics] | None:
     """Resolve forwarding chains into per-position defaults on the implementation.
 
     Returns None unless the group has exactly one non-forwarding implementation,
@@ -926,7 +927,7 @@ def _resolve_overload_defaults(
     for forward in forwards:
         if forward is impl:
             continue
-        vector = _resolve_forward_chain(forward, by_arity, impl)
+        vector = resolve_forward_chain(forward, by_arity, impl)
         if vector is None or len(vector) != len(impl.params):
             return None
         prefix = len(forward.params)
@@ -951,7 +952,7 @@ def _resolve_overload_defaults(
     return impl, defaults_by_position, throwaway_diagnostics
 
 
-def _resolve_pass_through_forwarding(forwards: list[_OverloadForward]) -> _OverloadForward | None:
+def resolve_pass_through_forwarding(forwards: list[OverloadForward]) -> OverloadForward | None:
     """Resolve same-arity forwarding overloads that pass every parameter through."""
     if any(forward.member.type != "method_declaration" for forward in forwards):
         return None
@@ -981,10 +982,10 @@ def _resolve_pass_through_forwarding(forwards: list[_OverloadForward]) -> _Overl
     return impl
 
 
-def _resolve_forward_chain(
-    start: _OverloadForward,
-    by_arity: dict[int, _OverloadForward],
-    impl: _OverloadForward,
+def resolve_forward_chain(
+    start: OverloadForward,
+    by_arity: dict[int, OverloadForward],
+    impl: OverloadForward,
 ) -> list[int | JavaNode] | None:
     """Follow this(...)/method forwarding hops down to the implementation arity.
 
@@ -1149,7 +1150,7 @@ def _defaulted_parameters(
     return signature_params, defaults, sentinel_lines
 
 
-def _merged_method_overload(
+def merged_method_overload(
     members: list[JavaNode],
     *,
     cfg: TranslationConfig,
@@ -1176,6 +1177,7 @@ def _merged_method_overload(
     python_name_override: str | None = None,
     module_static_instance_static_aliases: dict[str, dict[str, str]] | None = None,
 ) -> list[str] | None:
+    """Merge method overloads that can be represented by Python defaults."""
     context = _MethodMergeContext(
         cfg=cfg,
         diagnostics=diagnostics,
@@ -1216,10 +1218,10 @@ def _equivalent_method_plan(
     is_static = _method_group_static_kind(members)
     if is_static is None:
         return None
-    body_keys = {_member_body_equivalence_key(member, context.cfg) for member in members}
+    body_keys = {member_body_equivalence_key(member, context.cfg) for member in members}
     if len(body_keys) != 1:
         return None
-    if all(_comparison_body_form(member, context.cfg) is not None for member in members):
+    if all(comparison_body_form(member, context.cfg) is not None for member in members):
         return None
 
     param_sets = [parameter_infos(member, context.cfg) for member in members]
@@ -1233,10 +1235,10 @@ def _equivalent_method_plan(
     return _EquivalentMethodPlan(
         impl_member=min(
             members,
-            key=lambda member: _member_body_preference_score(member, context.cfg),
+            key=lambda member: member_body_preference_score(member, context.cfg),
         ),
         merged_params=merged_params,
-        return_type=_union_types(method_return_type(member, context.cfg) for member in members),
+        return_type=union_types(method_return_type(member, context.cfg) for member in members),
         name=context.python_name_override or member_python_name(members[0]),
         is_static=is_static,
     )
@@ -1249,7 +1251,7 @@ def _merged_method_parameters(
         ParameterInfo(
             raw_name=param_sets[0][index].raw_name,
             py_name=param_sets[0][index].py_name,
-            py_type=_union_types(params[index].py_type for params in param_sets),
+            py_type=union_types(params[index].py_type for params in param_sets),
             java_type=param_sets[0][index].java_type,
             is_spread=param_sets[0][index].is_spread,
         )
@@ -1269,7 +1271,7 @@ def _emit_equivalent_method(
     )
     return_type = bind_annotation_type_names(plan.return_type, ctx)
     merged_params = _bind_param_annotations(plan.merged_params, ctx)
-    lines = _overload_stubs(
+    lines = overload_stubs(
         members,
         context.cfg,
         context.diagnostics,
@@ -1307,7 +1309,7 @@ def _emit_equivalent_method(
     return lines
 
 
-def _constructor_forward_args(member: JavaNode) -> list[JavaNode] | None:
+def constructor_forward_args(member: JavaNode) -> list[JavaNode] | None:
     """Return the argument nodes of a pure this(...) delegating constructor."""
     return _explicit_constructor_args(member, target_type="this")
 
@@ -1332,7 +1334,7 @@ def _explicit_constructor_args(member: JavaNode, *, target_type: str) -> list[Ja
     return [] if args_node is None else list(args_node.named_children)
 
 
-def _method_forward_args(member: JavaNode) -> list[JavaNode] | None:
+def method_forward_args(member: JavaNode) -> list[JavaNode] | None:
     """Return the argument nodes of a pure same-name forwarding method overload."""
     name_node = member.child_by_field("name")
     if name_node is None:

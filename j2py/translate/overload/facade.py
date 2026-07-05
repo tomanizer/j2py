@@ -32,19 +32,19 @@ from j2py.translate.overload.classification import (
     classify_overload_group,
 )
 from j2py.translate.overload.dispatch import (
-    _dispatch_overload_members,
-    _value_dispatch_overload,
+    dispatch_overload_members,
+    value_dispatch_overload,
 )
-from j2py.translate.overload.equivalence import _deduplicate_same_body_erased_sig
+from j2py.translate.overload.equivalence import deduplicate_same_body_erased_sig
 from j2py.translate.overload.merge import (
-    _merged_constructor_overload,
-    _merged_forwarding_method_overload,
-    _merged_method_overload,
+    merged_constructor_overload,
+    merged_forwarding_method_overload,
+    merged_method_overload,
 )
 from j2py.translate.overload.signatures import (
-    _overload_stubs,
-    _readable_signature,
-    _static_instance_overload_stubs,
+    overload_stubs,
+    readable_signature,
+    static_instance_overload_stubs,
 )
 
 __all__ = ["overload_call_targets_for_group", "translate_overloaded_members"]
@@ -209,7 +209,7 @@ def _emit_static_instance_split_groups(
     ]
     if len(static_members) == 1 and len(instance_members) == 1:
         lines.extend(
-            _static_instance_overload_stubs(
+            static_instance_overload_stubs(
                 members,
                 canonical_name=context.name,
                 static_name=static_name,
@@ -534,7 +534,7 @@ def _try_merged_overload(
     _classification: OverloadClassification,
 ) -> list[str] | None:
     if members[0].type == "constructor_declaration":
-        return _merged_constructor_overload(
+        return merged_constructor_overload(
             members,
             cfg=context.cfg,
             diagnostics=context.diagnostics,
@@ -566,7 +566,7 @@ def _try_merged_method_overload(
     members: list[JavaNode],
     context: _OverloadContext,
 ) -> list[str] | None:
-    merged = _merged_method_overload(
+    merged = merged_method_overload(
         members,
         cfg=context.cfg,
         diagnostics=context.diagnostics,
@@ -594,7 +594,7 @@ def _try_merged_method_overload(
     )
     if merged is not None:
         return merged
-    return _merged_forwarding_method_overload(
+    return merged_forwarding_method_overload(
         members,
         cfg=context.cfg,
         diagnostics=context.diagnostics,
@@ -631,7 +631,7 @@ def _try_value_dispatch_overload(
         OverloadKind.VALUE_DISPATCH_VARARGS_SAFE,
     }:
         return None
-    return _value_dispatch_overload(
+    return value_dispatch_overload(
         members,
         cfg=context.cfg,
         diagnostics=context.diagnostics,
@@ -664,8 +664,8 @@ def _try_runtime_dispatch_overload(
     context: _OverloadContext,
     _classification: OverloadClassification,
 ) -> list[str] | None:
-    deduped_members = _deduplicate_same_body_erased_sig(members, context.cfg)
-    dispatched = _dispatch_overload_members(
+    deduped_members = deduplicate_same_body_erased_sig(members, context.cfg)
+    dispatched = dispatch_overload_members(
         deduped_members if deduped_members is not None else members,
         cfg=context.cfg,
         diagnostics=context.diagnostics,
@@ -729,7 +729,7 @@ def _manual_dispatch_overload(
         "erased": _format_signature_set(classification.erased_signatures),
         "java_shapes": _format_signature_set(classification.java_type_shape_signatures),
     }
-    lines = _overload_stubs(members, context.cfg, context.diagnostics)
+    lines = overload_stubs(members, context.cfg, context.diagnostics)
     branch_targets = overload_call_targets_for_group(
         members,
         context.cfg,
@@ -811,7 +811,7 @@ def _manual_dispatch_overload(
     if context.docstring_lines:
         lines.extend(context.docstring_lines)
         lines.append("")
-    signatures = "; ".join(_readable_signature(member, context.cfg) for member in members)
+    signatures = "; ".join(readable_signature(member, context.cfg) for member in members)
     lines.append(
         f"        # TODO(j2py): overloaded method {context.name} requires manual dispatch "
         f"for signatures: {signatures}",

@@ -6,10 +6,10 @@ from j2py.translate.classes.members import member_groups, member_python_name
 from j2py.translate.classes.model import ParameterInfo
 from j2py.translate.overload.classification import OverloadKind, classify_overload_group
 from j2py.translate.overload.guards import (
-    _DispatchGuard,
-    _member_dispatch_key,
-    _value_dispatch_condition,
-    _varargs_value_guards_checkable,
+    DispatchGuard,
+    member_dispatch_key,
+    value_dispatch_condition,
+    varargs_value_guards_checkable,
 )
 
 CFG = ConfigLoader().add_defaults().build()
@@ -377,16 +377,16 @@ def test_varargs_guard_helpers_reject_non_trailing_spread_parameter() -> None:
         ParameterInfo("suffix", "suffix", "str", "String"),
     ]
     guards = [
-        _DispatchGuard(
+        DispatchGuard(
             "int",
             36,
             "isinstance({arg}, int) and not isinstance({arg}, bool)",
         ),
-        _DispatchGuard("str", 40, "isinstance({arg}, str)"),
+        DispatchGuard("str", 40, "isinstance({arg}, str)"),
     ]
 
-    assert _member_dispatch_key(params, guards) == ("invalid",)
-    assert not _varargs_value_guards_checkable(params, guards)
+    assert member_dispatch_key(params, guards) == ("invalid",)
+    assert not varargs_value_guards_checkable(params, guards)
 
 
 def test_varargs_condition_skips_wildcard_spread_element_check() -> None:
@@ -395,10 +395,10 @@ def test_varargs_condition_skips_wildcard_spread_element_check() -> None:
         ParameterInfo("values", "values", "*object", "Object", is_spread=True),
     ]
     guards = [
-        _DispatchGuard("str", 40, "isinstance({arg}, str)"),
-        _DispatchGuard("object", 0),
+        DispatchGuard("str", 40, "isinstance({arg}, str)"),
+        DispatchGuard("object", 0),
     ]
 
-    condition = _value_dispatch_condition(guards, params)
+    condition = value_dispatch_condition(guards, params)
 
     assert condition == "len(args) >= 1 and isinstance(args[0], str)"

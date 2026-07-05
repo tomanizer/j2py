@@ -13,23 +13,23 @@ from j2py.translate.classes.methods import method_body, parameter_infos
 from j2py.translate.classes.model import _modifiers
 from j2py.translate.member_resolution import java_type_shape_signature
 from j2py.translate.overload.equivalence import (
-    _collapse_equivalent_arity_guard_members,
-    _comparison_body_form,
-    _deduplicate_same_body_erased_sig,
+    collapse_equivalent_arity_guard_members,
+    comparison_body_form,
+    deduplicate_same_body_erased_sig,
 )
 from j2py.translate.overload.guards import (
-    _dispatch_guard_for_parameter,
-    _member_dispatch_key,
-    _varargs_value_guards_checkable,
+    dispatch_guard_for_parameter,
+    member_dispatch_key,
+    varargs_value_guards_checkable,
 )
 from j2py.translate.overload.merge import (
-    _constructor_forward_args,
-    _method_forward_args,
-    _OverloadForward,
-    _resolve_forward_chain,
-    _resolve_pass_through_forwarding,
+    OverloadForward,
+    constructor_forward_args,
+    method_forward_args,
+    resolve_forward_chain,
+    resolve_pass_through_forwarding,
 )
-from j2py.translate.overload.signatures import _erased_overload_signature
+from j2py.translate.overload.signatures import erased_overload_signature
 
 
 class OverloadKind(Enum):
@@ -65,7 +65,7 @@ def classify_overload_group(
     The classifier intentionally mirrors the existing emission tiers without
     performing translation. It is a decision table, not a new dispatcher.
     """
-    erased = tuple(_erased_overload_signature(member, cfg) for member in members)
+    erased = tuple(erased_overload_signature(member, cfg) for member in members)
     java_shapes = _java_type_shape_signatures(members, cfg)
     rejected = _basic_overload_rejection(members, erased, java_shapes)
     if rejected is not None:
@@ -161,7 +161,7 @@ def _value_dispatch_classification(
         return None
     if len(set(guard_signatures)) == len(guard_signatures):
         reason = "runtime-checkable value guards are pairwise distinct"
-    elif _collapse_equivalent_arity_guard_members(members, cfg) is not None:
+    elif collapse_equivalent_arity_guard_members(members, cfg) is not None:
         reason = "equivalent arity/guard collisions collapsed for value dispatch"
     else:
         return None
@@ -191,7 +191,7 @@ def _varargs_value_dispatch_classification(
             guard_signatures,
             java_type_shape_signatures=java_shapes,
         )
-    collapsed = _collapse_equivalent_arity_guard_members(members, cfg)
+    collapsed = collapse_equivalent_arity_guard_members(members, cfg)
     if collapsed is None:
         return None
     collapsed_signatures = _varargs_guard_signatures(collapsed, cfg)
@@ -226,14 +226,14 @@ def _java_type_shape_signatures(
 
 def _is_forwarding_merge_candidate(members: list[JavaNode], cfg: TranslationConfig) -> bool:
     if members[0].type == "constructor_declaration":
-        forwards = _forward_entries_for_members(members, cfg, _constructor_forward_args)
+        forwards = _forward_entries_for_members(members, cfg, constructor_forward_args)
         return _has_default_forwarding_merge(forwards)
     if any(member.type != "method_declaration" for member in members):
         return False
-    forwards = _forward_entries_for_members(members, cfg, _method_forward_args)
+    forwards = _forward_entries_for_members(members, cfg, method_forward_args)
     return (
         _has_default_forwarding_merge(forwards)
-        or _resolve_pass_through_forwarding(forwards) is not None
+        or resolve_pass_through_forwarding(forwards) is not None
     )
 
 
@@ -241,14 +241,14 @@ def _forward_entries_for_members(
     members: list[JavaNode],
     cfg: TranslationConfig,
     forward_args: Callable[[JavaNode], list[JavaNode] | None],
-) -> list[_OverloadForward]:
+) -> list[OverloadForward]:
     return [
-        _OverloadForward(member, parameter_infos(member, cfg), forward_args(member))
+        OverloadForward(member, parameter_infos(member, cfg), forward_args(member))
         for member in members
     ]
 
 
-def _has_default_forwarding_merge(forwards: list[_OverloadForward]) -> bool:
+def _has_default_forwarding_merge(forwards: list[OverloadForward]) -> bool:
     implementations = [forward for forward in forwards if forward.forwarded is None]
     if len(implementations) != 1:
         return False
@@ -262,7 +262,7 @@ def _has_default_forwarding_merge(forwards: list[_OverloadForward]) -> bool:
     for forward in forwards:
         if forward is impl:
             continue
-        vector = _resolve_forward_chain(forward, by_arity, impl)
+        vector = resolve_forward_chain(forward, by_arity, impl)
         if vector is None or len(vector) != len(impl.params):
             return False
         prefix = len(forward.params)
@@ -295,8 +295,8 @@ def _has_identical_or_equivalent_bodies(
         body_texts.add(body.text if body is not None else "")
     if len(body_texts) == 1:
         return True
-    return _deduplicate_same_body_erased_sig(members, cfg) is not None and all(
-        _comparison_body_form(member, cfg) is not None for member in members
+    return deduplicate_same_body_erased_sig(members, cfg) is not None and all(
+        comparison_body_form(member, cfg) is not None for member in members
     )
 
 
@@ -313,7 +313,7 @@ def _guard_signatures(
             return None
         guards = []
         for param in params:
-            guard = _dispatch_guard_for_parameter(param)
+            guard = dispatch_guard_for_parameter(param)
             if guard is None:
                 return None
             guards.append(guard)
@@ -340,12 +340,12 @@ def _varargs_guard_signatures(
     for params in params_by_member:
         guards = []
         for param in params:
-            guard = _dispatch_guard_for_parameter(param)
+            guard = dispatch_guard_for_parameter(param)
             if guard is None:
                 return None
             guards.append(guard)
-        if not _varargs_value_guards_checkable(params, guards):
+        if not varargs_value_guards_checkable(params, guards):
             return None
-        signatures.append(_member_dispatch_key(params, guards))
+        signatures.append(member_dispatch_key(params, guards))
 
     return tuple(signatures)

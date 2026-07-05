@@ -25,23 +25,23 @@ from j2py.translate.diagnostics import (
 from j2py.translate.member_resolution import JavaMemberBinding
 from j2py.translate.name_resolution import NameResolver
 from j2py.translate.overload.equivalence import (
-    _collapse_equivalent_arity_guard_members,
+    collapse_equivalent_arity_guard_members,
 )
 from j2py.translate.overload.guards import (
-    _dispatch_guard_for_parameter,
-    _DispatchGuard,
-    _java_type_is_array,
-    _member_dispatch_key,
-    _value_dispatch_assignments,
-    _value_dispatch_branch_order_key,
-    _value_dispatch_condition,
-    _varargs_value_guards_checkable,
+    DispatchGuard,
+    dispatch_guard_for_parameter,
+    java_type_is_array,
+    member_dispatch_key,
+    value_dispatch_assignments,
+    value_dispatch_branch_order_key,
+    value_dispatch_condition,
+    varargs_value_guards_checkable,
 )
 from j2py.translate.overload.signatures import (
-    _erased_overload_signature,
-    _has_this_delegation,
-    _java_simple_type,
-    _union_types,
+    erased_overload_signature,
+    has_this_delegation,
+    java_simple_type,
+    union_types,
 )
 from j2py.translate.stmt.facade import translate_body
 
@@ -50,7 +50,7 @@ from j2py.translate.stmt.facade import translate_body
 class _ValueDispatchBranches:
     members: list[JavaNode]
     params_by_member: list[list[ParameterInfo]]
-    guards_by_member: list[list[_DispatchGuard]]
+    guards_by_member: list[list[DispatchGuard]]
 
 
 @dataclass(frozen=True)
@@ -81,11 +81,11 @@ class _OverloadBranchContext:
 
 _OrderedValueDispatchBranch = tuple[
     int,
-    tuple[JavaNode, list[ParameterInfo], list[_DispatchGuard]],
+    tuple[JavaNode, list[ParameterInfo], list[DispatchGuard]],
 ]
 
 
-def _value_dispatch_overload(
+def value_dispatch_overload(
     members: list[JavaNode],
     *,
     cfg: TranslationConfig,
@@ -294,7 +294,7 @@ def _ordered_value_dispatch_branches(
                 strict=True,
             ),
         ),
-        key=lambda item: (*_value_dispatch_branch_order_key(item[1]), item[0]),
+        key=lambda item: (*value_dispatch_branch_order_key(item[1]), item[0]),
     )
 
 
@@ -361,7 +361,7 @@ def _value_dispatch_null_branches(
         if null_condition is None:
             continue
         lines.append(f"        if {null_condition}:")
-        lines.extend(_value_dispatch_assignments(params, member=member, indent="            "))
+        lines.extend(value_dispatch_assignments(params, member=member, indent="            "))
         lines.extend(
             _translate_overload_branch_body(
                 member,
@@ -378,9 +378,9 @@ def _value_dispatch_guard_branches(
 ) -> list[str]:
     lines: list[str] = []
     for _, (member, params, guards) in ordered:
-        condition = _value_dispatch_condition(guards, params)
+        condition = value_dispatch_condition(guards, params)
         lines.append(f"        if {condition}:")
-        lines.extend(_value_dispatch_assignments(params, member=member, indent="            "))
+        lines.extend(value_dispatch_assignments(params, member=member, indent="            "))
         lines.extend(
             _translate_overload_branch_body(
                 member,
@@ -392,7 +392,7 @@ def _value_dispatch_guard_branches(
 
 
 def _value_dispatch_null_condition(
-    guards: list[_DispatchGuard],
+    guards: list[DispatchGuard],
     params: list[ParameterInfo],
 ) -> str | None:
     """Return a null-only branch for nullable Java references.
@@ -436,13 +436,13 @@ def _ambiguous_null_dispatch_arities(params_by_member: list[list[ParameterInfo]]
 
 
 def _is_null_applicable_reference_param(param: ParameterInfo) -> bool:
-    if _java_type_is_array(param.java_type):
+    if java_type_is_array(param.java_type):
         return True
-    return _java_simple_type(param.java_type) in {"Character", "Object", "String"}
+    return java_simple_type(param.java_type) in {"Character", "Object", "String"}
 
 
 def _is_nullable_reference_param(param: ParameterInfo) -> bool:
-    if _java_type_is_array(param.java_type):
+    if java_type_is_array(param.java_type):
         return True
     return param.java_type.rsplit(".", 1)[-1] in {"Character", "String"}
 
@@ -470,12 +470,12 @@ def _value_dispatch_preconditions(
 
 def _value_dispatch_guards(
     params_by_member: list[list[ParameterInfo]],
-) -> list[list[_DispatchGuard]] | None:
-    guards_by_member: list[list[_DispatchGuard]] = []
+) -> list[list[DispatchGuard]] | None:
+    guards_by_member: list[list[DispatchGuard]] = []
     for params in params_by_member:
-        guards: list[_DispatchGuard] = []
+        guards: list[DispatchGuard] = []
         for param in params:
-            guard = _dispatch_guard_for_parameter(param)
+            guard = dispatch_guard_for_parameter(param)
             if guard is None:
                 return None
             guards.append(guard)
@@ -486,7 +486,7 @@ def _value_dispatch_guards(
 def _value_dispatch_branches(
     members: list[JavaNode],
     params_by_member: list[list[ParameterInfo]],
-    guards_by_member: list[list[_DispatchGuard]],
+    guards_by_member: list[list[DispatchGuard]],
     *,
     has_varargs: bool,
     cfg: TranslationConfig,
@@ -504,7 +504,7 @@ def _value_dispatch_branches(
 def _value_dispatch_varargs_branches(
     members: list[JavaNode],
     params_by_member: list[list[ParameterInfo]],
-    guards_by_member: list[list[_DispatchGuard]],
+    guards_by_member: list[list[DispatchGuard]],
     cfg: TranslationConfig,
 ) -> _ValueDispatchBranches | None:
     for params in params_by_member:
@@ -514,16 +514,16 @@ def _value_dispatch_varargs_branches(
         if spread_indices and spread_indices[0] != len(params) - 1:
             return None
     dispatch_keys = [
-        _member_dispatch_key(params, guards)
+        member_dispatch_key(params, guards)
         for params, guards in zip(params_by_member, guards_by_member, strict=True)
     ]
     if not all(
-        _varargs_value_guards_checkable(params, guards)
+        varargs_value_guards_checkable(params, guards)
         for params, guards in zip(params_by_member, guards_by_member, strict=True)
     ):
         return None
     if len(set(dispatch_keys)) != len(dispatch_keys):
-        collapsed = _collapse_equivalent_arity_guard_members(members, cfg)
+        collapsed = collapse_equivalent_arity_guard_members(members, cfg)
         if collapsed is None:
             return None
         collapsed_params = [parameter_infos(member, cfg) for member in collapsed]
@@ -542,7 +542,7 @@ def _value_dispatch_varargs_branches(
 def _value_dispatch_fixed_branches(
     members: list[JavaNode],
     params_by_member: list[list[ParameterInfo]],
-    guards_by_member: list[list[_DispatchGuard]],
+    guards_by_member: list[list[DispatchGuard]],
     cfg: TranslationConfig,
 ) -> _ValueDispatchBranches | None:
     guard_signatures = [
@@ -551,7 +551,7 @@ def _value_dispatch_fixed_branches(
     if len(set(guard_signatures)) == len(guard_signatures):
         return _ValueDispatchBranches(members, params_by_member, guards_by_member)
 
-    collapsed = _collapse_equivalent_arity_guard_members(members, cfg)
+    collapsed = collapse_equivalent_arity_guard_members(members, cfg)
     if collapsed is None:
         return None
     collapsed_params = [parameter_infos(member, cfg) for member in collapsed]
@@ -627,7 +627,7 @@ def _value_dispatch_return_type(
     containing_class_name: str,
     is_static: bool,
 ) -> str:
-    return_type = _union_types(
+    return_type = union_types(
         _value_dispatch_member_return_type(
             member,
             cfg,
@@ -843,7 +843,7 @@ def _body_lines_with_local_context(
     return lines
 
 
-def _dispatch_overload_members(
+def dispatch_overload_members(
     members: list[JavaNode],
     *,
     cfg: TranslationConfig,
@@ -890,7 +890,7 @@ def _dispatch_overload_members(
     if is_static and members[0].type != "method_declaration":
         return None
 
-    erased = [_erased_overload_signature(member, cfg) for member in members]
+    erased = [erased_overload_signature(member, cfg) for member in members]
     if len(set(erased)) != len(erased):
         return None
 
@@ -908,7 +908,7 @@ def _dispatch_overload_members(
     name_node = members[0].child_by_field("name")
     java_name = name_node.text if name_node is not None and not is_constructor else ""
     lines: list[str] = []
-    # A group reduced to one member (e.g. via _deduplicate_same_body_erased_sig) needs no
+    # A group reduced to one member (e.g. via deduplicate_same_body_erased_sig) needs no
     # runtime dispatcher — emit it as a plain method. The @overloaded decorator only works
     # with two or more distinguishable registrations; on a lone method it would raise an
     # ambiguous-dispatch error at call time.
@@ -946,7 +946,7 @@ def _dispatch_overload_members(
             module_static_instance_static_aliases=dict(module_static_instance_static_aliases or {}),
         )
         member_pre_body = (
-            pre_body_lines if is_constructor and not _has_this_delegation(member) else []
+            pre_body_lines if is_constructor and not has_this_delegation(member) else []
         )
         lines.extend(
             translate_method(
