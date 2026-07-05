@@ -12,7 +12,7 @@ from j2py.translate.classes.model import TYPE_DECLARATION_NODES
 from j2py.translate.comments import is_comment, translate_comment
 from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
 from j2py.translate.expr.facade import translate_expression
-from j2py.translate.framework_annotations import annotation_full_name
+from j2py.translate.framework_dispatch import annotation_full_name
 from j2py.translate.name_resolution import NameResolver
 from j2py.translate.rules.literals import translate_literal, translate_string_literal
 from j2py.translate.rules.naming import translate_class_name, translate_field_name

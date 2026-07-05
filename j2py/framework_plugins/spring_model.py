@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 
 from j2py.config.loader import TranslationConfig
+from j2py.framework_plugins.annotations import has_annotation
 from j2py.parse.java_ast import JavaNode
-from j2py.translate.framework_annotations import has_annotation
 from j2py.translate.java_types import java_type_simple_name
 
 _JACKSON_MODEL_ANNOTATIONS = frozenset({"JsonDeserialize", "JsonSerialize"})

@@ -34,7 +34,8 @@ Java source file(s)
 │   │   ├── nested.py        Nested type emission
 │   │   ├── fields.py        Field extraction/emission
 │   │   └── model.py         Shared dataclasses
-│   ├── framework_annotations.py Config-driven annotation_map lowering
+│   ├── framework_dispatch.py    Core-facing framework lowering seam
+│   │                           → delegates to framework_plugins/
 │   ├── overload/            Overload facade and dispatch helpers
 │   │   ├── facade.py        Overload routing implementation
 │   │   ├── guards.py        Overload runtime guard helpers
@@ -117,9 +118,10 @@ Java source file(s)
   `guards.py`, and `equivalence.py` modules; `classes/methods.py` routes overloaded
   method groups through it. Smaller shared helpers
   include `annotation_emit.py`, `comments.py`, `node_utils.py`, and `diagnostics.py`.
-- `framework_annotations.py` owns opt-in `annotation_map` lowering: configured Java
-  annotations can emit Python decorators, base classes, field comments, constructor
-  injection parameters, imports, and mapped diagnostics. Unmapped annotations keep the
+- `framework_dispatch.py` is the only translate-facing seam for opt-in framework
+  lowering. It delegates to `j2py/framework_plugins/` for Spring/JPA/JDBC, Bean
+  Validation, SQLAlchemy, and `annotation_map` handling, then merges structured
+  plugin/Tier 2 results back into the core emitters. Unmapped annotations keep the
   Tier 1 visibility behavior.
 - `stmt/` is the statement package. Its lazy `__init__.py` exposes `facade.py`, which
   owns simple statement forms
@@ -138,8 +140,9 @@ Java source file(s)
     literals, and `instanceof`
   - `calls.py`: method invocation routing. Collection-like receiver calls live in
     `collection_calls.py`, JDK/platform static and instance call shims live in
-    `jdk_calls.py`, JDBC call scaffolds live in `jdbc_calls.py`, and
-    static/static-import dispatch lives in `static_calls.py`.
+    `jdk_calls.py`, framework-specific JDBC scaffolds are reached through
+    `framework_dispatch.py`, and static/static-import dispatch lives in
+    `static_calls.py`.
   - `lambdas.py`: lambdas and method references
   - `objects.py`: object construction and anonymous classes
   - `ops.py`: operator and conditional routing. Assignments live in `assignments.py`,

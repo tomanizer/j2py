@@ -32,11 +32,14 @@ from j2py.translate.classes.methods import (
 )
 from j2py.translate.classes.model import TYPE_DECLARATION_NODES, ParameterInfo, _modifiers
 from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
-from j2py.translate.framework_dispatch import resolve_class, resolve_method
+from j2py.translate.framework_dispatch import (
+    resolve_class,
+    resolve_method,
+    translate_spring_data_repository_interface,
+)
 from j2py.translate.name_resolution import NameResolver
 from j2py.translate.rules.naming import translate_class_name
 from j2py.translate.rules.types import _map_type_vars, translate_type
-from j2py.translate.spring_repository import translate_spring_data_repository_interface
 from j2py.translate.stmt.facade import translate_body
 
 _NodeKey = tuple[int, int, int, int, str]

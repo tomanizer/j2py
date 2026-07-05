@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import ast
 
+from j2py.framework_plugins.jdbc_row_mapper import is_row_mapper_shape, lower_row_mapper
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.java_types import java_expression_type, java_type_simple_name
-from j2py.translate.jdbc_row_mapper import is_row_mapper_shape, lower_row_mapper
 from j2py.translate.rules.naming import translate_field_name
 
 _JDBC_TEMPLATE_TYPES = frozenset({"JdbcTemplate", "NamedParameterJdbcTemplate"})

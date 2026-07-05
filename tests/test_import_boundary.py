@@ -9,11 +9,10 @@ future package split stays mechanical:
 2. The consumer touches core only through the public facade: modules under ``j2py/wire/``
    may import core *only* via ``j2py.wiring_contract`` (plus their own package), never
    ``j2py.pipeline`` or ``j2py.translate.*`` Internal surfaces.
-3. Core never depends on the framework producer plugins: nothing under ``j2py/`` (outside
-   ``j2py/framework_plugins/``) may import ``j2py.framework_plugins`` -- plugins are
-   config-injected and import core, but core stays framework-neutral and never imports a
-   plugin. This is one-directional by design: plugins may reach into core internals; the
-   ban is only on the reverse edge.
+3. Core depends on framework producer plugins only through
+   ``j2py.translate.framework_dispatch``. Plugins remain config-injected and may import
+   core internals, but translate emitters never import plugin implementation modules
+   directly.
 
 See ADR 0022 / ADR 0024 and docs/developer/API_STABILITY.md.
 
@@ -35,6 +34,7 @@ PKG_ROOT = REPO_ROOT / "j2py"
 WIRE_PKG = "j2py.wire"
 CONTRACT_MODULE = "j2py.wiring_contract"
 PLUGINS_PKG = "j2py.framework_plugins"
+FRAMEWORK_SEAM_MODULE = "j2py.translate.framework_dispatch"
 
 TRANSLATE_ROOT = PKG_ROOT / "translate"
 TRANSLATE_DOMAIN_ROOT_MODULES = {
@@ -50,6 +50,16 @@ TRANSLATE_DOMAIN_PREFIXES = (
     "stmt_",
     "stream_",
 )
+TRANSLATE_FORBIDDEN_FRAMEWORK_MODULES = {
+    "bean_validation.py",
+    "framework_annotations.py",
+    "jdbc_row_mapper.py",
+    "spring_model.py",
+    "spring_repository.py",
+    "spring_settings.py",
+    "sqlalchemy_model.py",
+    "expr/jdbc_calls.py",
+}
 
 
 def _module_name(path: Path) -> str:
@@ -141,6 +151,18 @@ def test_translate_domain_modules_use_package_namespaces() -> None:
     assert not root_domain_modules, (
         "translate domain modules belong under "
         "j2py/translate/{classes,expr,overload,stmt,stream}/: " + ", ".join(root_domain_modules)
+    )
+
+
+def test_framework_lowering_modules_live_outside_translate() -> None:
+    offenders = sorted(
+        str(path.relative_to(TRANSLATE_ROOT))
+        for path in TRANSLATE_ROOT.rglob("*.py")
+        if str(path.relative_to(TRANSLATE_ROOT)) in TRANSLATE_FORBIDDEN_FRAMEWORK_MODULES
+    )
+    assert not offenders, (
+        "framework lowering implementations belong under j2py/framework_plugins/: "
+        + ", ".join(offenders)
     )
 
 
@@ -255,15 +277,29 @@ def test_core_does_not_import_framework_plugins() -> None:
     offenders: list[str] = []
     for path in _python_files():
         module = _module_name(path)
-        if _is_plugin(module):
+        if _is_plugin(module) or module == FRAMEWORK_SEAM_MODULE:
             continue  # plugins may import sibling plugin modules; they are not "core"
         for target in sorted(_imported_j2py_targets(path)):
             if _is_plugin(target):
                 offenders.append(f"{module} -> {target}")
     assert not offenders, (
         "core must stay framework-neutral: nothing outside j2py.framework_plugins may "
-        "import a producer plugin (plugins are config-injected; the arrow is plugin -> "
-        "core, never core -> plugin):\n" + "\n".join(offenders)
+        f"import a producer plugin except {FRAMEWORK_SEAM_MODULE}:\n" + "\n".join(offenders)
+    )
+
+
+def test_translate_imports_framework_plugins_only_through_seam() -> None:
+    offenders: list[str] = []
+    for path in sorted(TRANSLATE_ROOT.rglob("*.py")):
+        module = _module_name(path)
+        if module == FRAMEWORK_SEAM_MODULE:
+            continue
+        for target in sorted(_imported_j2py_targets(path)):
+            if _is_plugin(target):
+                offenders.append(f"{module} -> {target}")
+    assert not offenders, (
+        "j2py.translate modules must reach framework lowering only through "
+        f"{FRAMEWORK_SEAM_MODULE}:\n" + "\n".join(offenders)
     )
 
 

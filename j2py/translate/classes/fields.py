@@ -12,23 +12,24 @@ from j2py.framework import FrameworkTransformResult
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_emit import annotation_comment_lines, record_annotation_diagnostics
 from j2py.translate.annotation_types import bind_annotation_type_names
-from j2py.translate.bean_validation import bean_validation_field, is_required_field
 from j2py.translate.classes.members import iter_type_declarations
 from j2py.translate.classes.model import TYPE_DECLARATION_NODES, FieldInfo, _modifiers
 from j2py.translate.comments import is_comment, is_javadoc_comment, translate_comment
 from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
 from j2py.translate.expr.facade import translate_expression
-from j2py.translate.framework_dispatch import resolve_field
+from j2py.translate.framework_dispatch import (
+    ValueField,
+    bean_validation_field,
+    is_required_field,
+    resolve_field,
+    spring_value_comment_lines,
+    spring_value_field,
+    sqlalchemy_model_field_lines,
+)
 from j2py.translate.name_resolution import NameResolver
 from j2py.translate.node_utils import first_child_by_type, reindent_helper_lines
 from j2py.translate.rules.naming import translate_field_name
 from j2py.translate.rules.types import java_default_value, translate_type
-from j2py.translate.spring_settings import (
-    ValueField,
-    spring_value_comment_lines,
-    spring_value_field,
-)
-from j2py.translate.sqlalchemy_model import sqlalchemy_model_field_lines
 from j2py.translate.stmt.facade import translate_body
 
 _T = TypeVar("_T")

@@ -86,7 +86,7 @@ def annotation_comment_lines(
 ) -> list[str]:
     if not cfg.emit_line_comments:
         return []
-    from j2py.translate.framework_annotations import (
+    from j2py.translate.framework_dispatch import (
         annotation_map_entry,
         annotation_simple_name,
         transactional_annotation_comment_lines,
@@ -118,7 +118,7 @@ def record_annotation_diagnostics(
     target_name: str | None = None,
     skip_names: set[str] | None = None,
 ) -> None:
-    from j2py.translate.framework_annotations import (
+    from j2py.translate.framework_dispatch import (
         annotation_full_name,
         annotation_map_entry,
         annotation_simple_name,

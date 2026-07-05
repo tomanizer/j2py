@@ -1,255 +1,152 @@
-"""Single dispatch point for Tier 4 framework plugins and Tier 2 annotation maps."""
+"""Core-facing seam for framework lowering.
+
+Framework-specific implementations live under :mod:`j2py.framework_plugins`.
+The rule layer imports them only through this module so the core/plugin
+boundary remains explicit and easy to audit.
+"""
 
 from __future__ import annotations
 
-import json
-
-from j2py.config.loader import TranslationConfig
-from j2py.framework import (
-    FrameworkAnnotation,
-    FrameworkContext,
-    FrameworkMetadataRecord,
-    FrameworkParam,
-    FrameworkPlugin,
-    FrameworkTransformResult,
-    InitParam,
+from j2py.framework_plugins.annotations import (
+    ClassAnnotationMapping as ClassAnnotationMapping,
 )
-from j2py.parse.java_ast import JavaNode
-from j2py.translate.annotation_emit import annotation_nodes
-from j2py.translate.classes.model import FieldInfo, ParameterInfo
-from j2py.translate.diagnostics import TranslationDiagnostics
-from j2py.translate.framework_annotations import (
-    annotation_full_name,
-    annotation_simple_name,
-    annotation_template_values,
-    class_annotation_mapping,
-    field_annotation_comment_lines,
-    field_init_parameter,
-    method_annotation_decorator_lines,
+from j2py.framework_plugins.annotations import (
+    annotation_full_name as annotation_full_name,
+)
+from j2py.framework_plugins.annotations import (
+    annotation_map_entry as annotation_map_entry,
+)
+from j2py.framework_plugins.annotations import (
+    annotation_simple_name as annotation_simple_name,
+)
+from j2py.framework_plugins.annotations import (
+    annotation_template_values as annotation_template_values,
+)
+from j2py.framework_plugins.annotations import (
+    annotation_values as annotation_values,
+)
+from j2py.framework_plugins.annotations import (
+    class_annotation_mapping as class_annotation_mapping,
+)
+from j2py.framework_plugins.annotations import (
+    field_annotation_comment_lines as field_annotation_comment_lines,
+)
+from j2py.framework_plugins.annotations import (
+    field_init_parameter as field_init_parameter,
+)
+from j2py.framework_plugins.annotations import (
+    has_annotation as has_annotation,
+)
+from j2py.framework_plugins.annotations import (
+    method_annotation_decorator_lines as method_annotation_decorator_lines,
+)
+from j2py.framework_plugins.annotations import (
+    parameter_annotation_metadata as parameter_annotation_metadata,
+)
+from j2py.framework_plugins.annotations import (
+    parse_annotation_int as parse_annotation_int,
+)
+from j2py.framework_plugins.annotations import (
+    render_annotation_template as render_annotation_template,
+)
+from j2py.framework_plugins.annotations import (
+    transactional_annotation_comment_lines as transactional_annotation_comment_lines,
+)
+from j2py.framework_plugins.bean_validation import (
+    BeanValidationField as BeanValidationField,
+)
+from j2py.framework_plugins.bean_validation import (
+    bean_validation_field as bean_validation_field,
+)
+from j2py.framework_plugins.bean_validation import (
+    has_bean_validation as has_bean_validation,
+)
+from j2py.framework_plugins.bean_validation import (
+    has_bean_validation_fields as has_bean_validation_fields,
+)
+from j2py.framework_plugins.bean_validation import (
+    is_required_field as is_required_field,
+)
+from j2py.framework_plugins.bean_validation import (
+    should_promote_to_pydantic_model as should_promote_to_pydantic_model,
+)
+from j2py.framework_plugins.dispatch import (
+    resolve_class as resolve_class,
+)
+from j2py.framework_plugins.dispatch import (
+    resolve_field as resolve_field,
+)
+from j2py.framework_plugins.dispatch import (
+    resolve_method as resolve_method,
+)
+from j2py.framework_plugins.jdbc_calls import (
+    translate_jdbc_template_method_invocation as translate_jdbc_template_method_invocation,
+)
+from j2py.framework_plugins.spring_model import (
+    collect_pydantic_model_class_names as collect_pydantic_model_class_names,
+)
+from j2py.framework_plugins.spring_repository import (
+    SpringDataRepositoryInfo as SpringDataRepositoryInfo,
+)
+from j2py.framework_plugins.spring_repository import (
+    spring_data_repository_info as spring_data_repository_info,
+)
+from j2py.framework_plugins.spring_repository import (
+    translate_spring_data_repository_interface as translate_spring_data_repository_interface,
+)
+from j2py.framework_plugins.spring_settings import (
+    ValueField as ValueField,
+)
+from j2py.framework_plugins.spring_settings import (
+    configuration_properties_env_prefix as configuration_properties_env_prefix,
+)
+from j2py.framework_plugins.spring_settings import (
+    spring_value_comment_lines as spring_value_comment_lines,
+)
+from j2py.framework_plugins.spring_settings import (
+    spring_value_field as spring_value_field,
+)
+from j2py.framework_plugins.sqlalchemy_model import (
+    collect_sqlalchemy_entity_table_names as collect_sqlalchemy_entity_table_names,
+)
+from j2py.framework_plugins.sqlalchemy_model import (
+    sqlalchemy_model_field_lines as sqlalchemy_model_field_lines,
 )
 
-
-def resolve_class(
-    node: JavaNode,
-    cfg: TranslationConfig,
-    diagnostics: TranslationDiagnostics,
-    *,
-    java_name: str,
-    py_name: str,
-    indent: str = "",
-) -> FrameworkTransformResult:
-    ctx = FrameworkContext(
-        node=node,
-        element_kind="class",
-        element_name=py_name,
-        java_name=java_name,
-        py_name=py_name,
-        annotations=_framework_annotations(node),
-        diagnostics=diagnostics,
-    )
-    result = _resolve_plugin(ctx, cfg.framework_plugins, "transform_class")
-    if result is not None:
-        return result
-
-    mapping = class_annotation_mapping(node, cfg, diagnostics, indent=indent)
-    return FrameworkTransformResult(
-        prefix_lines=tuple(mapping.decorators),
-        base_classes=tuple(mapping.bases),
-    )
-
-
-def resolve_field(
-    field: FieldInfo,
-    cfg: TranslationConfig,
-    diagnostics: TranslationDiagnostics,
-    *,
-    indent: str = "",
-) -> FrameworkTransformResult:
-    ctx = FrameworkContext(
-        node=field.node,
-        element_kind="field",
-        element_name=field.py_name,
-        java_name=field.name,
-        py_name=field.py_name,
-        annotations=_framework_annotations(field.node),
-        diagnostics=diagnostics,
-        java_type=field.java_type,
-        py_type=field.py_type,
-    )
-    result = _resolve_plugin(ctx, cfg.framework_plugins, "transform_field")
-    if result is not None:
-        return result
-
-    init_param = field_init_parameter(field, cfg, diagnostics)
-    init_params = (
-        (InitParam(py_name=init_param.py_name, py_type=init_param.py_type),)
-        if init_param is not None
-        else ()
-    )
-    return FrameworkTransformResult(
-        prefix_lines=tuple(field_annotation_comment_lines(field, cfg, diagnostics, indent=indent)),
-        init_params=init_params,
-    )
-
-
-def resolve_method(
-    node: JavaNode,
-    cfg: TranslationConfig,
-    diagnostics: TranslationDiagnostics,
-    *,
-    java_name: str,
-    py_name: str,
-    indent: str,
-) -> FrameworkTransformResult:
-    from j2py.translate.classes.methods import parameter_infos, return_type
-
-    params = tuple(_framework_param(param) for param in parameter_infos(node, cfg))
-    type_node = node.child_by_field("type")
-    java_type = (
-        None
-        if node.type == "constructor_declaration"
-        else (type_node.text if type_node is not None else "void")
-    )
-    ctx = FrameworkContext(
-        node=node,
-        element_kind="method" if node.type == "method_declaration" else "constructor",
-        element_name=py_name,
-        java_name=java_name,
-        py_name=py_name,
-        annotations=_framework_annotations(node),
-        diagnostics=diagnostics,
-        java_type=java_type,
-        py_type="None" if node.type == "constructor_declaration" else return_type(node, cfg),
-        parameters=params,
-    )
-    result = _resolve_plugin(ctx, cfg.framework_plugins, "transform_method")
-    if result is not None:
-        return result
-
-    return FrameworkTransformResult(
-        prefix_lines=tuple(
-            method_annotation_decorator_lines(node, cfg, diagnostics, indent=indent),
-        ),
-    )
-
-
-def _safe_invoke(
-    plugin: FrameworkPlugin,
-    hook: str,
-    ctx: FrameworkContext,
-) -> FrameworkTransformResult:
-    try:
-        result = getattr(plugin, hook)(ctx)
-    except Exception as exc:
-        ctx.diagnostics.warn(
-            ctx.node,
-            reason=f"framework plugin {plugin.name!r} raised in {hook}: {exc!r}",
-        )
-        return FrameworkTransformResult()
-    if not isinstance(result, FrameworkTransformResult):
-        ctx.diagnostics.warn(
-            ctx.node,
-            reason=(
-                f"framework plugin {plugin.name!r} returned invalid result "
-                f"in {hook}: {type(result).__name__}"
-            ),
-        )
-        return FrameworkTransformResult()
-    for field_name in ("prefix_lines", "base_classes", "imports"):
-        if isinstance(getattr(result, field_name), str):
-            ctx.diagnostics.warn(
-                ctx.node,
-                reason=(
-                    f"framework plugin {plugin.name!r} returned a raw string "
-                    f"instead of a tuple of strings for {field_name} in {hook}"
-                ),
-            )
-            return FrameworkTransformResult()
-    return result
-
-
-def _resolve_plugin(
-    ctx: FrameworkContext,
-    plugins: list[FrameworkPlugin],
-    hook: str,
-) -> FrameworkTransformResult | None:
-    for plugin in plugins:
-        result = _safe_invoke(plugin, hook, ctx)
-        if not result.handled:
-            continue
-        _register_imports(result, ctx.diagnostics)
-        _record_metadata(plugin, result, ctx)
-        ctx.diagnostics.record(
-            ctx.node,
-            supported=True,
-            reason=f"framework plugin {plugin.name!r} handled {ctx.element_kind} {ctx.py_name}",
-        )
-        return result
-    return None
-
-
-def _framework_annotations(node: JavaNode) -> tuple[FrameworkAnnotation, ...]:
-    annotations: list[FrameworkAnnotation] = []
-    for annotation in annotation_nodes(node):
-        full_name = annotation_full_name(annotation)
-        simple_name = annotation_simple_name(annotation)
-        if full_name is None or simple_name is None:
-            continue
-        annotations.append(
-            FrameworkAnnotation(
-                name=full_name,
-                simple_name=simple_name,
-                values=annotation_template_values(annotation),
-            ),
-        )
-    return tuple(annotations)
-
-
-def _framework_param(param: ParameterInfo) -> FrameworkParam:
-    return FrameworkParam(
-        java_name=param.raw_name,
-        py_name=param.py_name,
-        java_type=param.java_type,
-        py_type=param.py_type,
-    )
-
-
-def _register_imports(
-    result: FrameworkTransformResult,
-    diagnostics: TranslationDiagnostics,
-) -> None:
-    for line in result.imports:
-        stripped = line.strip()
-        if stripped:
-            diagnostics.imports.need_line(stripped)
-
-
-def _record_metadata(
-    plugin: FrameworkPlugin,
-    result: FrameworkTransformResult,
-    ctx: FrameworkContext,
-) -> None:
-    if not result.metadata:
-        return
-    metadata = dict(result.metadata)
-    try:
-        json.dumps(metadata, sort_keys=True)
-    except (TypeError, ValueError) as exc:
-        ctx.diagnostics.warn(
-            ctx.node,
-            reason=(
-                f"framework plugin {plugin.name!r} returned non-JSON-serializable "
-                f"metadata for {ctx.element_kind} {ctx.py_name}: {exc}"
-            ),
-        )
-        return
-    ctx.diagnostics.framework_metadata.append(
-        FrameworkMetadataRecord(
-            plugin=plugin.name,
-            kind=ctx.element_kind,
-            java_name=ctx.java_name,
-            python_name=ctx.py_name,
-            annotations=ctx.annotations,
-            metadata=metadata,
-        ),
-    )
+__all__ = [
+    "BeanValidationField",
+    "ClassAnnotationMapping",
+    "SpringDataRepositoryInfo",
+    "ValueField",
+    "annotation_full_name",
+    "annotation_map_entry",
+    "annotation_simple_name",
+    "annotation_template_values",
+    "annotation_values",
+    "bean_validation_field",
+    "class_annotation_mapping",
+    "collect_pydantic_model_class_names",
+    "collect_sqlalchemy_entity_table_names",
+    "configuration_properties_env_prefix",
+    "field_annotation_comment_lines",
+    "field_init_parameter",
+    "has_annotation",
+    "has_bean_validation",
+    "has_bean_validation_fields",
+    "is_required_field",
+    "method_annotation_decorator_lines",
+    "parameter_annotation_metadata",
+    "parse_annotation_int",
+    "render_annotation_template",
+    "resolve_class",
+    "resolve_field",
+    "resolve_method",
+    "should_promote_to_pydantic_model",
+    "spring_data_repository_info",
+    "spring_value_comment_lines",
+    "spring_value_field",
+    "sqlalchemy_model_field_lines",
+    "transactional_annotation_comment_lines",
+    "translate_jdbc_template_method_invocation",
+    "translate_spring_data_repository_interface",
+]

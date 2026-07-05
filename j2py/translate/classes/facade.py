@@ -11,7 +11,6 @@ from j2py.translate.annotation_emit import (
     annotation_comment_lines,
     record_annotation_diagnostics,
 )
-from j2py.translate.bean_validation import should_promote_to_pydantic_model
 from j2py.translate.classes.environment import ClassTranslationEnvironment
 from j2py.translate.classes.fields import (
     _class_field_java_types,
@@ -68,13 +67,17 @@ from j2py.translate.diagnostics import (
     TranslationContext,
     TranslationDiagnostics,
 )
-from j2py.translate.framework_annotations import transactional_annotation_comment_lines
-from j2py.translate.framework_dispatch import resolve_class, resolve_field
+from j2py.translate.framework_dispatch import (
+    configuration_properties_env_prefix,
+    resolve_class,
+    resolve_field,
+    should_promote_to_pydantic_model,
+    transactional_annotation_comment_lines,
+)
 from j2py.translate.member_resolution import JavaMemberBinding, JavaOverloadCallTarget
 from j2py.translate.name_resolution import NameResolver, NameScope
 from j2py.translate.node_utils import class_body_needs_pass
 from j2py.translate.rules.naming import translate_class_name
-from j2py.translate.spring_settings import configuration_properties_env_prefix
 from j2py.translate.stmt.facade import (
     class_uses_synchronized_this,
     instance_lock_init_line,
@@ -1056,7 +1059,7 @@ def _class_transactional_comment_lines(
     if not cfg.emit_line_comments:
         return []
     from j2py.translate.annotation_emit import annotation_nodes
-    from j2py.translate.framework_annotations import (
+    from j2py.translate.framework_dispatch import (
         annotation_map_entry,
         annotation_simple_name,
     )
