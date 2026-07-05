@@ -577,6 +577,7 @@ def test_doctor_dependency_registry_indexes_project_symbols_outside_assessment_r
         "missing_or_ambiguous_project_symbols": [],
         "cycle_warnings": [],
     }
+    assert payload["stub_candidates"] == []
     html = render_assessment_html(DoctorAssessment(payload))
     assert "Dependency Registry" in html
     assert "project-dependency" in html
@@ -666,6 +667,27 @@ def test_doctor_dependency_boundaries_classify_import_handling(
             ),
         }
     ]
+    stub_candidates = {item["symbol"]: item for item in payload["stub_candidates"]}
+    assert set(stub_candidates) == {
+        "com.external.PaymentClient",
+        "javax.jms.Message",
+        "org.springframework.stereotype.Service",
+    }
+    assert stub_candidates["com.external.PaymentClient"] == {
+        "symbol": "com.external.PaymentClient",
+        "reference": "com.external.PaymentClient",
+        "reference_kind": "import",
+        "boundary_category": "external-import",
+        "origin": "unknown_external",
+        "handling": "stub_candidate",
+        "surface": "observed_only",
+        "requires_policy": False,
+        "used_by": ["com/acme/app/UsesImports.java"],
+        "observed_usage": [],
+        "reason": "not covered by default drop_imports/import_map or project declarations",
+    }
+    assert stub_candidates["javax.jms.Message"]["requires_policy"] is True
+    assert stub_candidates["org.springframework.stereotype.Service"]["requires_policy"] is True
 
 
 def test_doctor_dependency_boundaries_use_maven_build_metadata(tmp_path: Path) -> None:
@@ -757,6 +779,31 @@ def test_doctor_dependency_boundaries_use_maven_build_metadata(tmp_path: Path) -
         payload["dependency_registry"]["reference_summary"]["categories"]["third-party-dependency"]
         == 2
     )
+    stub_candidates = {item["symbol"]: item for item in payload["stub_candidates"]}
+    assert set(stub_candidates) == {
+        "com.acme.lib.api.Client",
+        "com.unknown.Tool",
+        "org.apache.commons.lang3.StringUtils",
+    }
+    assert stub_candidates["org.apache.commons.lang3.StringUtils"] == {
+        "symbol": "org.apache.commons.lang3.StringUtils",
+        "reference": "org.apache.commons.lang3.StringUtils",
+        "reference_kind": "import",
+        "boundary_category": "third-party-dependency",
+        "origin": "build_declared",
+        "handling": "stub_candidate",
+        "surface": "observed_only",
+        "requires_policy": False,
+        "used_by": ["src/main/java/com/example/UsesDependencies.java"],
+        "observed_usage": [],
+        "reason": "declared in build metadata; generate observed stubs or configure target mapping",
+        "artifact": "org.apache.commons:commons-lang3",
+        "group_id": "org.apache.commons",
+        "artifact_id": "commons-lang3",
+        "version": "3.14.0",
+        "scope": "compile",
+        "declared_in": "pom.xml",
+    }
 
 
 def test_doctor_assessment_reports_source_only_project_structure(tmp_path: Path) -> None:
