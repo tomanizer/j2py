@@ -75,6 +75,41 @@ RULES: dict[str, dict[str, str]] = {
             "or manual porting."
         ),
     },
+    "j2py.dependency.external-import": {
+        "name": "External import boundary",
+        "shortDescription": "Java import has no project, JDK, configured, or build-declared owner.",
+        "help": "Add explicit config, stubs, a dependency model, or manual-port policy.",
+    },
+    "j2py.dependency.framework-boundary": {
+        "name": "Framework boundary",
+        "shortDescription": (
+            "Java import belongs to a framework boundary that needs target-stack policy."
+        ),
+        "help": "Decide whether to map, stub, drop, or handle the framework with an opt-in plugin.",
+    },
+    "j2py.dependency.platform-boundary": {
+        "name": "Platform boundary",
+        "shortDescription": (
+            "Java import belongs to a platform/runtime API outside core JDK lowering."
+        ),
+        "help": "Provide project config, stubs, or manual-port guidance for this platform API.",
+    },
+    "j2py.dependency.project-wildcard": {
+        "name": "Ambiguous project wildcard import",
+        "shortDescription": (
+            "Wildcard import matches project declarations but cannot name a single owner."
+        ),
+        "help": (
+            "Prefer explicit imports or expand the migration closure to include matching symbols."
+        ),
+    },
+}
+
+UNRESOLVED_IMPORT_RULE_IDS = {
+    "external-import": "j2py.dependency.external-import",
+    "framework-boundary": "j2py.dependency.framework-boundary",
+    "platform-boundary": "j2py.dependency.platform-boundary",
+    "project-wildcard": "j2py.dependency.project-wildcard",
 }
 
 _PATH_LINE_RE = re.compile(r"^(?P<path>.*?):(?P<line>\d+)(?::\d+)?:")
@@ -192,7 +227,7 @@ def _validation_results(path: str, file_payload: dict[str, Any]) -> list[dict[st
 def _unresolved_import_results(path: str, file_payload: dict[str, Any]) -> list[dict[str, Any]]:
     return [
         _result(
-            "j2py.unresolved-import",
+            _unresolved_import_rule_id(str(item.get("category", ""))),
             "warning",
             path,
             None,
@@ -200,6 +235,10 @@ def _unresolved_import_results(path: str, file_payload: dict[str, Any]) -> list[
         )
         for item in file_payload.get("unresolved_imports", [])
     ]
+
+
+def _unresolved_import_rule_id(category: str) -> str:
+    return UNRESOLVED_IMPORT_RULE_IDS.get(category, "j2py.unresolved-import")
 
 
 def _validation_rule_id(error: str, validation: dict[str, Any]) -> str:

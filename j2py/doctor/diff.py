@@ -31,6 +31,8 @@ def diff_assessments(before: DoctorAssessment, after: DoctorAssessment) -> Docto
     after_files = _files_by_path(after_payload)
     before_unresolved = _imports_by_name(before_payload.get("unresolved_imports", []))
     after_unresolved = _imports_by_name(after_payload.get("unresolved_imports", []))
+    before_boundaries = _dependency_boundaries_by_key(before_files)
+    after_boundaries = _dependency_boundaries_by_key(after_files)
     before_warnings = _diagnostic_keys(before_files, "semantic_warnings")
     after_warnings = _diagnostic_keys(after_files, "semantic_warnings")
     before_unhandled = _diagnostic_keys(before_files, "unhandled")
@@ -55,6 +57,7 @@ def diff_assessments(before: DoctorAssessment, after: DoctorAssessment) -> Docto
         before_payload.get("config_suggestions", {}),
         after_payload.get("config_suggestions", {}),
     )
+    dependency_boundaries = _dependency_boundary_delta(before_boundaries, after_boundaries)
     validation_status_changes = _validation_status_changes(before_files, after_files)
     summary_delta = _summary_delta(
         before_payload.get("summary", {}),
@@ -113,6 +116,7 @@ def diff_assessments(before: DoctorAssessment, after: DoctorAssessment) -> Docto
         },
         "diagnostic_clusters": diagnostic_clusters,
         "config_suggestions": config_suggestions,
+        "dependency_boundaries": dependency_boundaries,
         "validation_status_changes": validation_status_changes,
         "file_changes": file_changes,
         "improved_files": improved_files,
@@ -128,6 +132,70 @@ def _files_by_path(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def _imports_by_name(imports: Any) -> dict[str, dict[str, Any]]:
     return {item["import"]: item for item in imports}
+
+
+def _dependency_boundaries_by_key(
+    files: dict[str, dict[str, Any]],
+) -> dict[tuple[str, str, str], dict[str, Any]]:
+    boundaries: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for path, item in files.items():
+        for boundary in item.get("dependency_boundaries", []):
+            reference = str(boundary.get("reference", ""))
+            category = str(boundary.get("category", ""))
+            if not reference or not category:
+                continue
+            boundaries[(path, reference, category)] = {"path": path, **boundary}
+    return boundaries
+
+
+def _dependency_boundary_delta(
+    before: dict[tuple[str, str, str], dict[str, Any]],
+    after: dict[tuple[str, str, str], dict[str, Any]],
+) -> dict[str, Any]:
+    before_keys = set(before)
+    after_keys = set(after)
+    return {
+        "added": _boundary_entries(after, after_keys - before_keys),
+        "removed": _boundary_entries(before, before_keys - after_keys),
+        "category_delta": _boundary_count_delta(before, after, "category"),
+        "handling_delta": _boundary_count_delta(before, after, "handling"),
+    }
+
+
+def _boundary_entries(
+    boundaries: dict[tuple[str, str, str], dict[str, Any]],
+    keys: set[tuple[str, str, str]],
+) -> list[dict[str, Any]]:
+    return [boundaries[key] for key in sorted(keys)]
+
+
+def _boundary_count_delta(
+    before: dict[tuple[str, str, str], dict[str, Any]],
+    after: dict[tuple[str, str, str], dict[str, Any]],
+    field: str,
+) -> list[dict[str, Any]]:
+    before_counts = _boundary_counts(before.values(), field)
+    after_counts = _boundary_counts(after.values(), field)
+    return [
+        {
+            field: key,
+            "before": before_counts.get(key, 0),
+            "after": after_counts.get(key, 0),
+            "delta": after_counts.get(key, 0) - before_counts.get(key, 0),
+        }
+        for key in sorted(set(before_counts) | set(after_counts))
+        if before_counts.get(key, 0) != after_counts.get(key, 0)
+    ]
+
+
+def _boundary_counts(items: Any, field: str) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for item in items:
+        value = str(item.get(field, ""))
+        if not value:
+            continue
+        counts[value] = counts.get(value, 0) + 1
+    return counts
 
 
 def _summary_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
@@ -240,6 +308,8 @@ def _file_changes(
             - len(before["translation"]["unhandled"]),
             "unresolved_imports_delta": len(after["unresolved_imports"])
             - len(before["unresolved_imports"]),
+            "dependency_boundaries_delta": len(after.get("dependency_boundaries", []))
+            - len(before.get("dependency_boundaries", [])),
             "risk_score_delta": float(after.get("risk_score", 0.0))
             - float(before.get("risk_score", 0.0)),
             "readiness_bucket_before": _legacy_bucket(before),
@@ -371,6 +441,7 @@ def _blocker_delta(item: dict[str, Any]) -> int:
         + int(item["semantic_warnings_delta"])
         + int(item["unhandled_delta"])
         + int(item["unresolved_imports_delta"])
+        + int(item["dependency_boundaries_delta"])
     )
 
 

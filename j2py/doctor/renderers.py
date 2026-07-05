@@ -15,6 +15,8 @@ def render_assessment_html(assessment: DoctorAssessment) -> str:
     rows = "\n".join(_file_row(item) for item in payload["files"])
     hotspots = payload["hotspots"]
     project_structure = payload.get("project_structure")
+    dependency_registry = payload.get("dependency_registry", {})
+    translation_closure = payload.get("translation_closure", {})
     diagnostic_clusters = payload.get("diagnostic_clusters", [])
     high_risk_methods = hotspots.get("highest_risk_methods", [])
     high_risk_method_rows = "\n".join(_high_risk_method_row(item) for item in high_risk_methods)
@@ -97,6 +99,8 @@ def render_assessment_html(assessment: DoctorAssessment) -> str:
     {_metric("Equiv candidates", summary.get("equivalence_candidate_methods", 0))}
   </section>
   {_project_structure_section(project_structure)}
+  {_dependency_registry_section(dependency_registry)}
+  {_translation_closure_section(translation_closure)}
   <section>
     <h2>Action Plan Preview</h2>
     <table>
@@ -267,6 +271,21 @@ def render_doctor_diff_text(diff: DoctorDiff) -> str:
             f"{len(payload['diagnostic_clusters']['added'])} added",
         ]
     )
+    dependency_boundaries = payload.get("dependency_boundaries", {})
+    if dependency_boundaries:
+        lines.extend(
+            [
+                f"Dependency boundaries: {len(dependency_boundaries.get('removed', []))} removed, "
+                f"{len(dependency_boundaries.get('added', []))} added",
+            ]
+        )
+        category_delta = dependency_boundaries.get("category_delta", [])
+        if category_delta:
+            lines.extend(["", "Dependency boundary category delta:"])
+            for item in category_delta:
+                lines.append(
+                    f"  {item['category']}: {item['before']} -> {item['after']} ({item['delta']:+})"
+                )
     readiness_delta = payload.get("readiness_delta", {}).get("migration", [])
     if readiness_delta:
         lines.extend(["", "Migration readiness delta:"])
@@ -304,6 +323,7 @@ def render_doctor_diff_text(diff: DoctorDiff) -> str:
                 f"warnings {item['semantic_warnings_delta']:+}, "
                 f"unhandled {item['unhandled_delta']:+}, "
                 f"unresolved imports {item['unresolved_imports_delta']:+}, "
+                f"boundaries {item.get('dependency_boundaries_delta', 0):+}, "
                 f"risk {item['risk_score_delta']:+.1f}, "
                 f"readiness {item['readiness_bucket_before']} -> {item['readiness_bucket_after']}"
             )
@@ -315,7 +335,8 @@ def render_doctor_diff_text(diff: DoctorDiff) -> str:
                     f"  {item['path']}: coverage {item['rule_coverage_delta']:+.3f}, "
                     f"warnings {item['semantic_warnings_delta']:+}, "
                     f"unhandled {item['unhandled_delta']:+}, "
-                    f"unresolved imports {item['unresolved_imports_delta']:+}"
+                    f"unresolved imports {item['unresolved_imports_delta']:+}, "
+                    f"boundaries {item.get('dependency_boundaries_delta', 0):+}"
                 )
             lines.append(line)
     return "\n".join(lines) + "\n"
@@ -438,6 +459,122 @@ def _project_module_card(module: dict[str, Any]) -> str:
   <h4>Generated roots</h4>
   <ul>{generated_roots}</ul>
 </article>"""
+
+
+def _dependency_registry_section(dependency_registry: dict[str, Any]) -> str:
+    summary = dependency_registry.get("reference_summary", {})
+    build_metadata = dependency_registry.get("build_metadata", {})
+    if not summary and not build_metadata:
+        return ""
+    categories = _count_list(summary.get("categories", {}), "No dependency boundaries.")
+    handlings = _count_list(summary.get("handlings", {}), "No handling decisions.")
+    dependencies = build_metadata.get("dependencies", [])
+    dependency_empty_row = '<tr><td colspan="3">No build dependencies found.</td></tr>'
+    dependency_rows = "\n".join(
+        "<tr>"
+        f"<td><code>{escape(str(item.get('artifact', '')))}</code></td>"
+        f"<td>{escape(str(item.get('scope', '')))}</td>"
+        f"<td><code>{escape(str(item.get('declared_in', '')))}</code></td>"
+        "</tr>"
+        for item in dependencies[:12]
+    )
+    return f"""
+  <section>
+    <h2>Dependency Registry</h2>
+    <div class="summary">
+      {_metric("References", summary.get("references", 0))}
+      {_metric("Build dependencies", len(dependencies))}
+      {_metric("Project symbols", len(dependency_registry.get("symbols", {})))}
+      {_metric("Ambiguous names", _ambiguous_simple_name_count(dependency_registry))}
+    </div>
+    <div class="columns">
+      <article>
+        <h3>Boundary Categories</h3>
+        <ul>{categories}</ul>
+      </article>
+      <article>
+        <h3>Handling Decisions</h3>
+        <ul>{handlings}</ul>
+      </article>
+    </div>
+    <table>
+      <thead>
+        <tr><th>Artifact</th><th>Scope</th><th>Declared In</th></tr>
+      </thead>
+      <tbody>{dependency_rows or dependency_empty_row}</tbody>
+    </table>
+  </section>"""
+
+
+def _translation_closure_section(translation_closure: dict[str, Any]) -> str:
+    if not translation_closure:
+        return ""
+    required = translation_closure.get("required_project_files", [])
+    already_in_scope = translation_closure.get("already_in_scope", [])
+    ambiguous = translation_closure.get("missing_or_ambiguous_project_symbols", [])
+    cycle_warnings = translation_closure.get("cycle_warnings", [])
+    required_empty_row = '<tr><td colspan="3">No out-of-scope project files required.</td></tr>'
+    required_rows = "\n".join(
+        "<tr>"
+        f"<td><code>{escape(str(item.get('path', '')))}</code></td>"
+        f"<td>{escape(', '.join(str(symbol) for symbol in item.get('symbols', [])))}</td>"
+        f"<td>{escape(', '.join(str(path) for path in item.get('used_by', [])))}</td>"
+        "</tr>"
+        for item in required[:12]
+    )
+    ambiguous_items = "\n".join(
+        "<li>"
+        f"<code>{escape(str(item.get('reference', '')))}</code>: "
+        f"{escape(str(item.get('reason', '')))}"
+        "</li>"
+        for item in ambiguous[:12]
+    )
+    cycle_items = "\n".join(f"<li>{escape(str(item))}</li>" for item in cycle_warnings[:12])
+    return f"""
+  <section>
+    <h2>Translation Closure</h2>
+    <div class="summary">
+      {_metric("Selected files", len(translation_closure.get("selected_files", [])))}
+      {_metric("Required files", len(required))}
+      {_metric("Already in scope", len(already_in_scope))}
+      {_metric("Ambiguous symbols", len(ambiguous))}
+      {_metric("Cycle warnings", len(cycle_warnings))}
+    </div>
+    <table>
+      <thead>
+        <tr><th>Required File</th><th>Symbols</th><th>Used By</th></tr>
+      </thead>
+      <tbody>{required_rows or required_empty_row}</tbody>
+    </table>
+    <div class="columns">
+      <article>
+        <h3>Missing or Ambiguous Project Symbols</h3>
+        <ul>{ambiguous_items or "<li>No missing or ambiguous project symbols.</li>"}</ul>
+      </article>
+      <article>
+        <h3>Cycle Warnings</h3>
+        <ul>{cycle_items or "<li>No dependency cycle warnings.</li>"}</ul>
+      </article>
+    </div>
+  </section>"""
+
+
+def _count_list(counts: dict[str, Any], empty: str) -> str:
+    rows = "\n".join(
+        f"<li><code>{escape(str(key))}</code>: {escape(str(value))}</li>"
+        for key, value in counts.items()
+        if value
+    )
+    return rows or f"<li>{escape(empty)}</li>"
+
+
+def _ambiguous_simple_name_count(dependency_registry: dict[str, Any]) -> int:
+    simple_names = dependency_registry.get("simple_names", {})
+    if not isinstance(simple_names, dict):
+        return 0
+    return sum(
+        1 for item in simple_names.values() if isinstance(item, dict) and item.get("ambiguous")
+    )
 
 
 def _inline_code_list(items: list[str], empty: str) -> str:

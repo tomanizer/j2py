@@ -49,12 +49,14 @@ def _minimal_doctor_file_payload(
     risk_score: float = 0.0,
     readiness_bucket: str = "ready",
     migration_bucket: str = "ready_to_translate",
+    dependency_boundaries: list[dict[str, Any]] | None = None,
     validation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "path": path,
         "parse_ok": parse_ok,
         "unresolved_imports": [{}] * unresolved_import_count,
+        "dependency_boundaries": dependency_boundaries or [],
         "migration_readiness": {
             "bucket": migration_bucket,
             "risk_score": risk_score,
@@ -575,6 +577,11 @@ def test_doctor_dependency_registry_indexes_project_symbols_outside_assessment_r
         "missing_or_ambiguous_project_symbols": [],
         "cycle_warnings": [],
     }
+    html = render_assessment_html(DoctorAssessment(payload))
+    assert "Dependency Registry" in html
+    assert "project-dependency" in html
+    assert "Translation Closure" in html
+    assert "shared/src/main/java/com/acme/shared/Money.java" in html
 
 
 def test_doctor_dependency_boundaries_classify_import_handling(
@@ -1239,6 +1246,17 @@ def test_doctor_diff_reports_readiness_risk_clusters_and_regressions() -> None:
                     risk_score=50.0,
                     readiness_bucket="not_ready",
                     migration_bucket="needs_config",
+                    dependency_boundaries=[
+                        {
+                            "reference": "com.external.PaymentClient",
+                            "reference_kind": "import",
+                            "category": "external-import",
+                            "origin": "unknown_external",
+                            "handling": "needs_config",
+                            "unresolved": True,
+                            "reason": "not covered by defaults",
+                        }
+                    ],
                     validation={"ok": False, "errors": ["syntax"]},
                 ),
                 _minimal_doctor_file_payload("B.java", rule_coverage=0.90, risk_score=5.0),
@@ -1283,6 +1301,17 @@ def test_doctor_diff_reports_readiness_risk_clusters_and_regressions() -> None:
                     risk_score=10.0,
                     readiness_bucket="ready",
                     migration_bucket="ready_to_translate",
+                    dependency_boundaries=[
+                        {
+                            "reference": "com.external.PaymentClient",
+                            "reference_kind": "import",
+                            "category": "configured",
+                            "origin": "config",
+                            "handling": "configured",
+                            "unresolved": False,
+                            "reason": "configured by import_map",
+                        }
+                    ],
                     validation={"ok": True, "errors": []},
                 ),
                 _minimal_doctor_file_payload(
@@ -1312,6 +1341,16 @@ def test_doctor_diff_reports_readiness_risk_clusters_and_regressions() -> None:
     assert payload["config_suggestions"]["import_map"]["resolved"] == [
         {"java_import": "com.external.PaymentClient"}
     ]
+    assert payload["dependency_boundaries"]["category_delta"] == [
+        {"category": "configured", "before": 0, "after": 1, "delta": 1},
+        {"category": "external-import", "before": 1, "after": 0, "delta": -1},
+    ]
+    assert payload["dependency_boundaries"]["handling_delta"] == [
+        {"handling": "configured", "before": 0, "after": 1, "delta": 1},
+        {"handling": "needs_config", "before": 1, "after": 0, "delta": -1},
+    ]
+    assert payload["dependency_boundaries"]["removed"][0]["category"] == "external-import"
+    assert payload["dependency_boundaries"]["added"][0]["category"] == "configured"
     assert payload["diagnostic_clusters"]["added"][0]["cluster_id"] == "new-warning"
     assert payload["diagnostic_clusters"]["changed"][0]["count_delta"] == -1
     assert payload["validation_status_changes"] == [
@@ -1319,6 +1358,8 @@ def test_doctor_diff_reports_readiness_risk_clusters_and_regressions() -> None:
     ]
     assert payload["regression_summary"]["passed"] is False
     assert "Regression summary: fail" in text
+    assert "Dependency boundaries: 1 removed, 1 added" in text
+    assert "external-import: 1 -> 0 (-1)" in text
     assert "Top improved files:" in text
     assert "Top regressed files:" in text
 
@@ -1452,6 +1493,8 @@ def test_doctor_assessment_html_is_static(tmp_path: Path) -> None:
     assert "Sample.java" in html
     assert "Action Plan Preview" in html
     assert "Highest-Risk Files" in html
+    assert "Dependency Registry" in html
+    assert "Translation Closure" in html
     assert "Hotspots" in html
     assert "Diagnostic Clusters" in html
     assert "Validation Breakdown" in html

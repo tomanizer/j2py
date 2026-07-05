@@ -2172,7 +2172,7 @@ def test_cli_sarif_writes_report_from_doctor_assessment(tmp_path: Path) -> None:
     assert "SARIF:" in result.output
     payload = json.loads(output.read_text())
     assert payload["version"] == "2.1.0"
-    assert payload["runs"][0]["results"][0]["ruleId"] == "j2py.unresolved-import"
+    assert payload["runs"][0]["results"][0]["ruleId"] == "j2py.dependency.external-import"
 
 
 def test_cli_compare_existing_python_skips_translation_and_opens_diff(
