@@ -13,12 +13,12 @@ from j2py.framework import (
     FrameworkTransformResult,
     InitParam,
 )
-from j2py.parse.java_ast import JavaNode
-from j2py.translate.annotation_emit import annotation_nodes
-from j2py.translate.framework_annotations import (
+from j2py.framework_plugins.annotations import (
     annotation_simple_name,
     annotation_template_values,
 )
+from j2py.parse.java_ast import JavaNode
+from j2py.translate.annotation_emit import annotation_nodes
 from j2py.translate.rules.literals import java_string_literal_value
 from j2py.translate.rules.naming import translate_field_name
 

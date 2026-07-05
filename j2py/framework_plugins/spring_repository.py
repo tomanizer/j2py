@@ -5,15 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from j2py.config.loader import TranslationConfig
+from j2py.framework_plugins.annotations import (
+    annotation_simple_name,
+    annotation_template_values,
+)
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_emit import annotation_nodes
 from j2py.translate.classes.environment import ClassTranslationEnvironment
 from j2py.translate.classes.methods import parameter_infos, return_type, signature
 from j2py.translate.diagnostics import TranslationDiagnostics
-from j2py.translate.framework_annotations import (
-    annotation_simple_name,
-    annotation_template_values,
-)
 from j2py.translate.node_utils import first_child_by_type
 from j2py.translate.rules.naming import translate_class_name, translate_method_name
 from j2py.translate.rules.types import translate_type

@@ -5,15 +5,15 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from j2py.parse.java_ast import JavaNode
-from j2py.translate.annotation_emit import annotation_nodes
-from j2py.translate.classes.model import FieldInfo
-from j2py.translate.framework_annotations import (
+from j2py.framework_plugins.annotations import (
     annotation_simple_name,
     annotation_template_values,
     has_annotation,
     parse_annotation_int,
 )
+from j2py.parse.java_ast import JavaNode
+from j2py.translate.annotation_emit import annotation_nodes
+from j2py.translate.classes.model import FieldInfo
 
 
 @dataclass(frozen=True)

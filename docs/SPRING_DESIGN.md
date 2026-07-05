@@ -85,15 +85,15 @@ Implementation should start by inspecting these surfaces:
 - `j2py/framework.py` - public `FrameworkPlugin` and `FrameworkTransformResult`
   contracts.
 - `j2py/translate/framework_dispatch.py` - guarded plugin dispatch, metadata recording,
-  and Tier 2 fallback.
+  and Tier 2 fallback seam used by core translation.
 - `j2py/pipeline.py` - `wiring_metadata_payload()` and
   `write_wiring_metadata_sidecar()`.
-- `j2py/translate/bean_validation.py` - Bean Validation to Pydantic field lowering.
-- `j2py/translate/spring_model.py` - Spring/Jackson DTO detection.
-- `j2py/translate/sqlalchemy_model.py` - JPA entity to SQLAlchemy lowering.
-- `j2py/translate/spring_repository.py` - Spring Data repository lowering.
-- `j2py/translate/spring_settings.py` - Spring `@ConfigurationProperties` lowering.
-- `j2py/translate/framework_annotations.py` - annotation visibility and configured
+- `j2py/framework_plugins/bean_validation.py` - Bean Validation to Pydantic field lowering.
+- `j2py/framework_plugins/spring_model.py` - Spring/Jackson DTO detection.
+- `j2py/framework_plugins/sqlalchemy_model.py` - JPA entity to SQLAlchemy lowering.
+- `j2py/framework_plugins/spring_repository.py` - Spring Data repository lowering.
+- `j2py/framework_plugins/spring_settings.py` - Spring `@ConfigurationProperties` lowering.
+- `j2py/framework_plugins/annotations.py` - annotation visibility and configured
   marker mapping.
 - `docs/FRAMEWORK_PLUGINS.md`, `docs/CONFIGURATION.md`, `docs/SPRING_CONVERSION.md`,
   and `docs/examples/SPRING_MAPPING_COOKBOOK.md`.

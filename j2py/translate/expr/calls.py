@@ -9,12 +9,12 @@ from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.collection_calls import translate_collection_method_invocation
 from j2py.translate.expr.facade import translate_expression
-from j2py.translate.expr.jdbc_calls import translate_jdbc_template_method_invocation
 from j2py.translate.expr.jdk_calls import translate_jdk_instance_method_invocation
 from j2py.translate.expr.static_calls import (
     translate_static_imported_method,
     translate_static_method_invocation,
 )
+from j2py.translate.framework_dispatch import translate_jdbc_template_method_invocation
 from j2py.translate.member_resolution import (
     java_type_shape_signature,
     resolve_unqualified_member,

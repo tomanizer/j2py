@@ -53,10 +53,13 @@ Python output
 The rule layer (`translate/skeleton.py`) is implemented and handles many common Java
 structures, but it remains incomplete. New deterministic translation work belongs in
 `translate/classes/`, `translate/stmt/`, `translate/expr/`, `translate/stream/`, or pure
-helpers under `translate/rules/`. For method calls, `translate/expr/calls.py` is the
+helpers under `translate/rules/`. Framework-specific lowering (Spring/JPA/JDBC,
+Bean Validation, SQLAlchemy scaffolds, and annotation-map helpers) lives under
+`j2py/framework_plugins/`; core translation reaches it only through
+`translate/framework_dispatch.py`. For method calls, `translate/expr/calls.py` is the
 router; collection-like calls live in `translate/expr/collection_calls.py`, JDK/platform
-calls in `translate/expr/jdk_calls.py`, JDBC call scaffolds in `translate/expr/jdbc_calls.py`,
-and static/static-import calls in `translate/expr/static_calls.py`. For operators and
+calls in `translate/expr/jdk_calls.py`, and static/static-import calls in
+`translate/expr/static_calls.py`. For operators and
 conditionals, `translate/expr/ops.py` is the router; assignments, binary operators,
 ternaries, switch expressions, and unary/update expressions live in
 `translate/expr/assignments.py`, `translate/expr/binary.py`,

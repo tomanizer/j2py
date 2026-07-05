@@ -23,6 +23,10 @@ from j2py.translate.classes.methods import collect_declared_type_method_return_t
 from j2py.translate.classes.model import TYPE_DECLARATION_NODES
 from j2py.translate.comments import is_comment, is_javadoc_comment
 from j2py.translate.diagnostics import TranslationDiagnostics
+from j2py.translate.framework_dispatch import (
+    collect_pydantic_model_class_names,
+    collect_sqlalchemy_entity_table_names,
+)
 from j2py.translate.member_resolution import (
     JavaMemberBinding,
     static_import_binding,
@@ -39,8 +43,6 @@ from j2py.translate.rules.static_imports import (
     is_known_static_method_import,
     known_static_field_alias,
 )
-from j2py.translate.spring_model import collect_pydantic_model_class_names
-from j2py.translate.sqlalchemy_model import collect_sqlalchemy_entity_table_names
 
 
 @dataclass

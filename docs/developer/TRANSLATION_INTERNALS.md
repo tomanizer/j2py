@@ -39,7 +39,6 @@ into the split modules below it.
 | `expr/collection_calls.py` | Collection-like method calls. |
 | `expr/jdk_calls.py` | JDK/platform call lowering that belongs in core. |
 | `expr/static_calls.py` | Static and static-import calls. |
-| `expr/jdbc_calls.py` | Supported JDBC call scaffolds. |
 | `expr/ops.py` | Operator and conditional router. |
 | `expr/assignments.py` | Assignment expressions. |
 | `expr/binary.py` | Binary operators and Java/Python operator differences. |
@@ -65,6 +64,8 @@ into the split modules below it.
 | `overload/equivalence.py` | Branch equivalence helpers. |
 | `rules/` | Pure helpers for imports, literals, naming, static imports, and type mapping. |
 | `runtime/` | Python runtime helpers required by emitted code. |
+| `framework_dispatch.py` | The only translate-facing seam for opt-in framework lowering. |
+| `../framework_plugins/` | Spring/JPA/JDBC, Bean Validation, SQLAlchemy, and annotation-map lowering implementations. |
 
 ## Choosing The Right Layer
 
@@ -80,8 +81,10 @@ translation. Runtime helpers must be small, documented by tests, and imported th
 Add a diagnostic when j2py can produce reviewable output but cannot prove semantic
 equivalence, or when it must leave a manual port point visible.
 
-Do not add framework behavior to core translation unless an ADR says it belongs there.
-Framework-specific extraction belongs in plugins; app assembly belongs in `j2py-wire`.
+Do not add framework behavior directly to core translation unless an ADR says it belongs
+there. Framework-specific extraction belongs in `j2py/framework_plugins/`; translate
+callers must go through `j2py.translate.framework_dispatch`. App assembly belongs in
+`j2py-wire`.
 
 ## Runtime Helper Rules
 

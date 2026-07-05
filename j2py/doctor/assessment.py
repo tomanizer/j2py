@@ -56,10 +56,10 @@ _CLUSTER_CATEGORY_HINTS: dict[str, list[str]] = {
         "j2py/translate/overload/dispatch.py",
         "j2py/translate/overload/__init__.py",
     ],
-    "jdbc-boundary": ["j2py/translate/expr/jdbc_calls.py"],
-    "spring-jdbc-row-mapper": ["j2py/translate/expr/jdbc_calls.py"],
-    "spring-jdbc-sqlalchemy": ["j2py/translate/expr/jdbc_calls.py"],
-    "spring-jdbc-sqlalchemy-todo": ["j2py/translate/expr/jdbc_calls.py"],
+    "jdbc-boundary": ["j2py/framework_plugins/jdbc_calls.py"],
+    "spring-jdbc-row-mapper": ["j2py/framework_plugins/jdbc_calls.py"],
+    "spring-jdbc-sqlalchemy": ["j2py/framework_plugins/jdbc_calls.py"],
+    "spring-jdbc-sqlalchemy-todo": ["j2py/framework_plugins/jdbc_calls.py"],
 }
 
 _CLUSTER_REASON_PATTERNS: tuple[tuple[str, re.Pattern[str], str | None, list[str]], ...] = (

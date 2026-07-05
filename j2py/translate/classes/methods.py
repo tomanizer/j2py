@@ -16,8 +16,7 @@ from j2py.translate.classes.members import raw_member_name
 from j2py.translate.classes.model import TYPE_DECLARATION_NODES, ParameterInfo, _modifiers
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
-from j2py.translate.framework_annotations import parameter_annotation_metadata
-from j2py.translate.framework_dispatch import resolve_method
+from j2py.translate.framework_dispatch import parameter_annotation_metadata, resolve_method
 from j2py.translate.node_utils import first_child_by_type
 from j2py.translate.rules.naming import translate_field_name, translate_method_name
 from j2py.translate.rules.types import _map_type_vars, translate_type

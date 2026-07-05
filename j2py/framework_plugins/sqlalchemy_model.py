@@ -5,18 +5,18 @@ from __future__ import annotations
 import re
 
 from j2py.config.loader import TranslationConfig
-from j2py.parse.java_ast import JavaNode
-from j2py.translate.annotation_emit import annotation_nodes
-from j2py.translate.bean_validation import is_required_field
-from j2py.translate.classes.model import FieldInfo
-from j2py.translate.diagnostics import TranslationDiagnostics
-from j2py.translate.framework_annotations import (
+from j2py.framework_plugins.annotations import (
     annotation_map_entry,
     annotation_simple_name,
     annotation_values,
     has_annotation,
     parse_annotation_int,
 )
+from j2py.framework_plugins.bean_validation import is_required_field
+from j2py.parse.java_ast import JavaNode
+from j2py.translate.annotation_emit import annotation_nodes
+from j2py.translate.classes.model import FieldInfo
+from j2py.translate.diagnostics import TranslationDiagnostics
 from j2py.translate.java_types import java_type_simple_name
 from j2py.translate.rules.naming import translate_field_name
 from j2py.translate.rules.types import element_type_from_container, java_default_value
