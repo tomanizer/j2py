@@ -215,6 +215,21 @@ def translation_closure_payload(
     }
 
 
+def stub_candidates_payload(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return external observed-surface stub handoff candidates from boundary records."""
+    candidates: dict[str, dict[str, Any]] = {}
+    for file_payload in files:
+        path = str(file_payload.get("path", ""))
+        for boundary in file_payload.get("dependency_boundaries", []):
+            if not _is_stub_candidate_boundary(boundary):
+                continue
+            reference = str(boundary["reference"])
+            candidate = candidates.setdefault(reference, _stub_candidate(boundary))
+            if path and path not in candidate["used_by"]:
+                candidate["used_by"].append(path)
+    return [_sorted_stub_candidate(candidates[key]) for key in sorted(candidates)]
+
+
 def _import_dependency_boundary(
     java_import: str,
     *,
@@ -248,6 +263,62 @@ def _import_dependency_boundary(
 def _append_unique(values: list[str], value: str) -> None:
     if value not in values:
         values.append(value)
+
+
+def _is_stub_candidate_boundary(boundary: dict[str, Any]) -> bool:
+    if boundary.get("configured_by"):
+        return False
+    return str(boundary.get("category", "")) in {
+        "third-party-dependency",
+        "external-import",
+        "framework-boundary",
+        "platform-boundary",
+    }
+
+
+def _stub_candidate(boundary: dict[str, Any]) -> dict[str, Any]:
+    candidate = {
+        "symbol": str(boundary["reference"]),
+        "reference": str(boundary["reference"]),
+        "reference_kind": str(boundary.get("reference_kind", "import")),
+        "boundary_category": str(boundary.get("category", "")),
+        "origin": str(boundary.get("origin", "")),
+        "handling": str(boundary.get("handling", "")),
+        "surface": "observed_only",
+        "requires_policy": _stub_candidate_requires_policy(boundary),
+        "used_by": [],
+        "observed_usage": [],
+        "reason": str(boundary.get("reason", "")),
+    }
+    for key in ("artifact", "group_id", "artifact_id", "version", "scope", "declared_in"):
+        if key in boundary:
+            candidate[key] = boundary[key]
+    return candidate
+
+
+def _stub_candidate_requires_policy(boundary: dict[str, Any]) -> bool:
+    return (
+        str(boundary.get("category", ""))
+        in {
+            "framework-boundary",
+            "platform-boundary",
+        }
+        or str(boundary.get("handling", "")) == "needs_policy"
+    )
+
+
+def _sorted_stub_candidate(item: dict[str, Any]) -> dict[str, Any]:
+    result = dict(item)
+    result["used_by"] = sorted(str(path) for path in item.get("used_by", []))
+    result["observed_usage"] = sorted(
+        item.get("observed_usage", []),
+        key=lambda usage: (
+            str(usage.get("kind", "")),
+            str(usage.get("member", "")),
+            int(usage.get("arity", 0)),
+        ),
+    )
+    return result
 
 
 def _sorted_closure_item(item: dict[str, Any]) -> dict[str, Any]:

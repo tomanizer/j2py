@@ -204,6 +204,7 @@ keys are:
 | `dependency_graph` | Translation order and dependency graph warnings from existing analyzer output. |
 | `dependency_registry` | Nested `schema_version: 1` project-wide Java symbol index with repo-relative declarations, source-set classification, simple-name ambiguity evidence, conservative Maven dependency metadata, and import boundary counts. |
 | `translation_closure` | Advisory project-owned closure: selected files, out-of-scope project files that should join the migration slice, wildcard ambiguity, and graph warnings. |
+| `stub_candidates` | External observed-surface stub handoff records for future `stubgen --from-assessment`; project-owned, configured, and JDK-lowered references are excluded. |
 | `project_structure` | Detected Maven/Gradle build files, source roots, test roots, generated-source roots, modules, and Java language level when declared. |
 | `annotation_inventory` | Observed Java annotation names and counts. |
 | `unresolved_imports` | Imports not covered by defaults, user config, or project declarations. |
@@ -390,7 +391,17 @@ fully. They are direct inputs for rule-layer improvements or manual review.
 
 `unresolved_imports` are imports not covered by current defaults, user config, or project
 declarations visible in the scanned source root. They are candidates for `import_map`,
-`type_map`, project stubs, framework plugins, or manual porting.
+`type_map`, translation-closure expansion, framework plugins, observed external stubs, or
+manual porting.
+
+`stub_candidates` are an explicit handoff contract for future stub generation. Each
+record names the external symbol/import, boundary category, origin, handling,
+`surface: observed_only`, `requires_policy`, `used_by` files, and `observed_usage`.
+Current observed usage is intentionally an empty list; the shape is reserved for future
+member-level evidence such as member name, kind, and arity. Project-owned dependencies
+belong in `translation_closure`, not `stub_candidates`. Configured imports and core JDK
+lowering are also excluded. Framework and platform candidates set `requires_policy: true`
+so placeholder stubs are not mistaken for a target-stack decision.
 
 ## How assessment feeds the pipeline
 
