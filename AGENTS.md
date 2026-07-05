@@ -60,14 +60,13 @@ Bean Validation, SQLAlchemy scaffolds, and annotation-map helpers) lives under
 router; collection-like calls live in `translate/expr/collection_calls.py`, JDK/platform
 calls in `translate/expr/jdk_calls.py`, and static/static-import calls in
 `translate/expr/static_calls.py`. For operators and
-conditionals, `translate/expr/ops.py` is the router; assignments, binary operators,
-ternaries, switch expressions, and unary/update expressions live in
-`translate/expr/assignments.py`, `translate/expr/binary.py`,
-`translate/expr/conditionals.py`, `translate/expr/switch.py`, and
-`translate/expr/unary.py`. For streams, `translate/stream/__init__.py` routes pipelines
-while `translate/stream/sources.py`, `translate/stream/ops.py`, and
-`translate/stream/collectors.py` own source-chain, intermediate-operation, and
-terminal-collector lowering.
+conditionals, `translate/expr/ops.py` owns the router plus ternary and unary expression
+lowering; assignments, binary operators, switch expressions, and update expressions live
+in `translate/expr/assignments.py`, `translate/expr/binary.py`,
+and `translate/expr/switch.py`. For streams,
+`translate/stream/__init__.py` routes pipelines while `translate/stream/facade.py` owns
+source-chain discovery and item naming, `translate/stream/ops.py` owns intermediate
+operations, and `translate/stream/collectors.py` owns terminal collectors.
 Deterministic name-binding work belongs in `translate/name_resolution.py`. The earlier
 selector/transform prototype has been removed. See
 [ADR 0003](docs/decisions/0003-layered-translation-pipeline.md),

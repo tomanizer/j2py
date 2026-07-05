@@ -39,19 +39,16 @@ into the split modules below it.
 | `expr/collection_calls.py` | Collection-like method calls. |
 | `expr/jdk_calls.py` | JDK/platform call lowering that belongs in core. |
 | `expr/static_calls.py` | Static and static-import calls. |
-| `expr/ops.py` | Operator and conditional router. |
+| `expr/ops.py` | Operator and conditional router, including ternary and unary expressions. |
 | `expr/assignments.py` | Assignment expressions. |
 | `expr/binary.py` | Binary operators and Java/Python operator differences. |
-| `expr/conditionals.py` | Ternary and conditional expressions. |
 | `expr/switch.py` | Switch expressions. |
-| `expr/unary.py` | Unary and update expressions. |
 | `expr/access.py` | Field, array, and member access. |
 | `expr/lambdas.py` | Lambda and functional expression shapes. |
 | `expr/objects.py` | Object creation and constructor expressions. |
 | `expr/types.py` | Casts, `instanceof`, class literals, and type expressions. |
 | `stream/__init__.py` | Lazy package facade for stream imports. |
-| `stream/facade.py` | Stream pipeline router. |
-| `stream/sources.py` | Stream source chains. |
+| `stream/facade.py` | Stream pipeline router, source-chain discovery, and item naming. |
 | `stream/ops.py` | Stream intermediate operations. |
 | `stream/collectors.py` | Stream terminal collectors. |
 | `overload/__init__.py` | Lazy package facade for overload imports. |
