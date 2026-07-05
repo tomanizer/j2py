@@ -148,6 +148,73 @@ def dependency_boundary_summary(files: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def translation_closure_payload(
+    files: list[dict[str, Any]],
+    *,
+    graph_warnings: list[str],
+) -> dict[str, Any]:
+    """Build advisory project-owned translation-closure recommendations."""
+    selected_files = sorted(str(item["path"]) for item in files)
+    required: dict[str, dict[str, Any]] = {}
+    in_scope: dict[str, dict[str, Any]] = {}
+    ambiguous: list[dict[str, Any]] = []
+    for file_payload in files:
+        used_by = str(file_payload["path"])
+        for boundary in file_payload.get("dependency_boundaries", []):
+            category = boundary.get("category")
+            handling = boundary.get("handling")
+            if category == "project-dependency" and handling == "expand_closure":
+                declared_in = str(boundary["declared_in"])
+                item = required.setdefault(
+                    declared_in,
+                    {
+                        "path": declared_in,
+                        "symbols": [],
+                        "used_by": [],
+                        "module": boundary.get("module"),
+                        "source_set": boundary.get("source_set"),
+                    },
+                )
+                _append_unique(item["symbols"], str(boundary["symbol"]))
+                _append_unique(item["used_by"], used_by)
+            elif category == "project-dependency" and handling == "in_scope":
+                symbol = str(boundary["symbol"])
+                in_scope.setdefault(
+                    symbol,
+                    {
+                        "symbol": symbol,
+                        "declared_in": boundary.get("declared_in"),
+                        "used_by": [],
+                    },
+                )
+                _append_unique(in_scope[symbol]["used_by"], used_by)
+            elif category == "project-wildcard" and boundary.get("unresolved") is True:
+                ambiguous.append(
+                    {
+                        "reference": boundary["reference"],
+                        "used_by": used_by,
+                        "candidate_symbols": boundary.get("candidate_symbols", []),
+                        "reason": boundary["reason"],
+                    }
+                )
+    return {
+        "selected_files": selected_files,
+        "required_project_files": [
+            _sorted_closure_item(item)
+            for item in sorted(required.values(), key=lambda i: i["path"])
+        ],
+        "already_in_scope": [
+            _sorted_closure_item(item)
+            for item in sorted(in_scope.values(), key=lambda i: i["symbol"])
+        ],
+        "missing_or_ambiguous_project_symbols": sorted(
+            ambiguous,
+            key=lambda item: (str(item["used_by"]), str(item["reference"])),
+        ),
+        "cycle_warnings": sorted(graph_warnings),
+    }
+
+
 def _import_dependency_boundary(
     java_import: str,
     *,
@@ -176,6 +243,19 @@ def _import_dependency_boundary(
         configured_by=configured_by,
         dependency=dependency,
     )
+
+
+def _append_unique(values: list[str], value: str) -> None:
+    if value not in values:
+        values.append(value)
+
+
+def _sorted_closure_item(item: dict[str, Any]) -> dict[str, Any]:
+    result = dict(item)
+    for key in ("symbols", "used_by"):
+        if key in result and isinstance(result[key], list):
+            result[key] = sorted(result[key])
+    return result
 
 
 def _configured_by(java_import: str, cfg: TranslationConfig) -> list[str]:

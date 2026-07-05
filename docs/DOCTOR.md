@@ -203,6 +203,7 @@ keys are:
 | `summary` | File, class, method, parse-failure, rule-coverage, warning, TODO, risk, legacy readiness, migration-readiness, equivalence-candidate, and unresolved-import counts. |
 | `dependency_graph` | Translation order and dependency graph warnings from existing analyzer output. |
 | `dependency_registry` | Nested `schema_version: 1` project-wide Java symbol index with repo-relative declarations, source-set classification, simple-name ambiguity evidence, conservative Maven dependency metadata, and import boundary counts. |
+| `translation_closure` | Advisory project-owned closure: selected files, out-of-scope project files that should join the migration slice, wildcard ambiguity, and graph warnings. |
 | `project_structure` | Detected Maven/Gradle build files, source roots, test roots, generated-source roots, modules, and Java language level when declared. |
 | `annotation_inventory` | Observed Java annotation names and counts. |
 | `unresolved_imports` | Imports not covered by defaults, user config, or project declarations. |
