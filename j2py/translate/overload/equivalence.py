@@ -9,14 +9,14 @@ from j2py.parse.java_ast import JavaNode
 from j2py.translate.classes.methods import method_body, parameter_infos
 from j2py.translate.classes.model import ParameterInfo
 from j2py.translate.overload.guards import (
-    _dispatch_guard_for_parameter,
-    _DispatchGuard,
-    _member_dispatch_key,
+    DispatchGuard,
+    dispatch_guard_for_parameter,
+    member_dispatch_key,
 )
-from j2py.translate.overload.signatures import _erased_overload_signature
+from j2py.translate.overload.signatures import erased_overload_signature
 
 
-def _deduplicate_same_body_erased_sig(
+def deduplicate_same_body_erased_sig(
     members: list[JavaNode],
     cfg: TranslationConfig,
 ) -> list[JavaNode] | None:
@@ -31,13 +31,13 @@ def _deduplicate_same_body_erased_sig(
     the narrow overloads return ``x - y`` while the wide ones return ``x < y ? -1 : 1``.
     Both honour the ``Comparator`` sign contract, and once the integral types erase to a
     single Python ``int`` the difference form cannot overflow, so the whole group collapses
-    to one method. See :func:`_comparison_body_form`.
+    to one method. See :func:`comparison_body_form`.
 
     Returns the reduced list when at least one deduplication occurs AND every same-erased-sig
     group is internally consistent (identical text or all recognised comparison forms over the
     same parameters). Returns None if deduplication is impossible or unnecessary.
     """
-    erased = [_erased_overload_signature(member, cfg) for member in members]
+    erased = [erased_overload_signature(member, cfg) for member in members]
     if len(set(erased)) == len(erased):
         return None  # already distinct — nothing to deduplicate
 
@@ -48,7 +48,7 @@ def _deduplicate_same_body_erased_sig(
     reduced: list[JavaNode] = []
 
     for member, sig in zip(members, erased, strict=True):
-        form = _comparison_body_form(member, cfg)
+        form = comparison_body_form(member, cfg)
         body = method_body(member)
         body_text = body.text.strip() if body is not None else ""
         # Recognised comparison bodies share one key so the diff/sign forms unify; everything
@@ -75,11 +75,12 @@ def _deduplicate_same_body_erased_sig(
     return reduced
 
 
-def _member_body_equivalence_key(member: JavaNode, cfg: TranslationConfig) -> str:
+def member_body_equivalence_key(member: JavaNode, cfg: TranslationConfig) -> str:
+    """Return the normalized key used to compare overload branch body equivalence."""
     minmax_key = _numeric_minmax_body_equivalence_key(member, cfg)
     if minmax_key is not None:
         return minmax_key
-    form = _comparison_body_form(member, cfg)
+    form = comparison_body_form(member, cfg)
     if form is not None:
         return _COMPARISON_BODY_KEY
     body = method_body(member)
@@ -88,7 +89,7 @@ def _member_body_equivalence_key(member: JavaNode, cfg: TranslationConfig) -> st
     return _normalised_body_text(member, cfg, body)
 
 
-def _member_body_preference_score(member: JavaNode, cfg: TranslationConfig) -> tuple[int, int]:
+def member_body_preference_score(member: JavaNode, cfg: TranslationConfig) -> tuple[int, int]:
     """Prefer representatives whose body needs the least Java-only normalisation."""
     body = method_body(member)
     if body is None:
@@ -107,7 +108,7 @@ def _member_body_preference_score(member: JavaNode, cfg: TranslationConfig) -> t
 
 def _arity_guard_signature(
     params: list[ParameterInfo],
-    guards: list[_DispatchGuard],
+    guards: list[DispatchGuard],
 ) -> tuple[int, tuple[str | None, ...]]:
     return (
         len(params),
@@ -118,7 +119,7 @@ def _arity_guard_signature(
     )
 
 
-def _collapse_equivalent_arity_guard_members(
+def collapse_equivalent_arity_guard_members(
     members: list[JavaNode],
     cfg: TranslationConfig,
 ) -> list[JavaNode] | None:
@@ -134,14 +135,14 @@ def _collapse_equivalent_arity_guard_members(
     groups: dict[tuple[object, ...], list[JavaNode]] = {}
     for member in members:
         params = parameter_infos(member, cfg)
-        guards: list[_DispatchGuard] = []
+        guards: list[DispatchGuard] = []
         for param in params:
-            guard = _dispatch_guard_for_parameter(param)
+            guard = dispatch_guard_for_parameter(param)
             if guard is None:
                 return None
             guards.append(guard)
         key = (
-            _member_dispatch_key(params, guards)
+            member_dispatch_key(params, guards)
             if any(param.is_spread for param in params)
             else _arity_guard_signature(params, guards)
         )
@@ -152,9 +153,9 @@ def _collapse_equivalent_arity_guard_members(
         if len(group_members) == 1:
             reduced.append(group_members[0])
             continue
-        if all(_comparison_body_form(member, cfg) is not None for member in group_members):
+        if all(comparison_body_form(member, cfg) is not None for member in group_members):
             return None
-        body_keys = {_member_body_equivalence_key(member, cfg) for member in group_members}
+        body_keys = {member_body_equivalence_key(member, cfg) for member in group_members}
         if len(body_keys) != 1:
             return None
         reduced.append(group_members[0])
@@ -305,7 +306,7 @@ def _compact_java_body(body_text: str) -> str:
     return re.sub(r"\s+", "", without_block_comments)
 
 
-def _comparison_body_form(member: JavaNode, cfg: TranslationConfig) -> str | None:
+def comparison_body_form(member: JavaNode, cfg: TranslationConfig) -> str | None:
     """Classify a two-argument integer comparison body, or return None.
 
     Recognises exactly the two shapes used by the JDK/Commons ``compare(T, T)`` contract,

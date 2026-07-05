@@ -1292,7 +1292,7 @@ def translate_overloaded_members(
     static_instance_static_zero_arg_names: set[str] | None = None,
     python_name_override: str | None = None,
 ) -> list[str]:
-    from j2py.translate.overload.facade import translate_overloaded_members as impl
+    from j2py.translate.overload import translate_overloaded_members as impl
 
     return impl(
         members,
@@ -1331,7 +1331,7 @@ def _overload_call_targets_for_members(
     members: list[JavaNode],
     cfg: TranslationConfig,
 ) -> dict[str, list[JavaOverloadCallTarget]]:
-    from j2py.translate.overload.facade import overload_call_targets_for_group
+    from j2py.translate.overload import overload_call_targets_for_group
 
     targets: dict[str, list[JavaOverloadCallTarget]] = {}
     for group in member_groups(members):

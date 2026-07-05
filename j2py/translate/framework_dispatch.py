@@ -7,6 +7,8 @@ boundary remains explicit and easy to audit.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from j2py.framework_plugins.annotations import (
     ClassAnnotationMapping as ClassAnnotationMapping,
 )
@@ -85,15 +87,6 @@ from j2py.framework_plugins.jdbc_calls import (
 from j2py.framework_plugins.spring_model import (
     collect_pydantic_model_class_names as collect_pydantic_model_class_names,
 )
-from j2py.framework_plugins.spring_repository import (
-    SpringDataRepositoryInfo as SpringDataRepositoryInfo,
-)
-from j2py.framework_plugins.spring_repository import (
-    spring_data_repository_info as spring_data_repository_info,
-)
-from j2py.framework_plugins.spring_repository import (
-    translate_spring_data_repository_interface as translate_spring_data_repository_interface,
-)
 from j2py.framework_plugins.spring_settings import (
     ValueField as ValueField,
 )
@@ -112,6 +105,15 @@ from j2py.framework_plugins.sqlalchemy_model import (
 from j2py.framework_plugins.sqlalchemy_model import (
     sqlalchemy_model_field_lines as sqlalchemy_model_field_lines,
 )
+
+if TYPE_CHECKING:
+    from j2py.config.loader import TranslationConfig
+    from j2py.framework_plugins.spring_repository import (
+        SpringDataRepositoryInfo as SpringDataRepositoryInfo,
+    )
+    from j2py.parse.java_ast import JavaNode
+    from j2py.translate.classes.environment import ClassTranslationEnvironment
+    from j2py.translate.diagnostics import TranslationDiagnostics
 
 __all__ = [
     "BeanValidationField",
@@ -150,3 +152,37 @@ __all__ = [
     "translate_jdbc_template_method_invocation",
     "translate_spring_data_repository_interface",
 ]
+
+
+def spring_data_repository_info(
+    node: JavaNode,
+    cfg: TranslationConfig,
+) -> SpringDataRepositoryInfo | None:
+    """Return Spring Data repository type facts via the lazy framework seam."""
+    from j2py.framework_plugins.spring_repository import spring_data_repository_info as impl
+
+    return impl(node, cfg)
+
+
+def translate_spring_data_repository_interface(
+    node: JavaNode,
+    cfg: TranslationConfig,
+    diagnostics: TranslationDiagnostics,
+    *,
+    env: ClassTranslationEnvironment,
+) -> list[str] | None:
+    """Lower a Spring Data repository interface via the lazy framework seam."""
+    from j2py.framework_plugins.spring_repository import (
+        translate_spring_data_repository_interface as impl,
+    )
+
+    return impl(node, cfg, diagnostics, env=env)
+
+
+def __getattr__(name: str) -> Any:
+    if name == "SpringDataRepositoryInfo":
+        from j2py.framework_plugins.spring_repository import SpringDataRepositoryInfo
+
+        globals()[name] = SpringDataRepositoryInfo
+        return SpringDataRepositoryInfo
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

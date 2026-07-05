@@ -8,11 +8,11 @@ from dataclasses import dataclass
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.classes.methods import method_body
 from j2py.translate.classes.model import ParameterInfo
-from j2py.translate.overload.signatures import _erase_py_type, _java_simple_type
+from j2py.translate.overload.signatures import erase_py_type, java_simple_type
 
 
 @dataclass(frozen=True)
-class _DispatchGuard:
+class DispatchGuard:
     """A runtime-checkable guard for one overload parameter."""
 
     key: str
@@ -20,10 +20,11 @@ class _DispatchGuard:
     condition_template: str | None = None
 
 
-def _member_dispatch_key(
+def member_dispatch_key(
     params: list[ParameterInfo],
-    guards: list[_DispatchGuard],
+    guards: list[DispatchGuard],
 ) -> tuple[str, ...]:
+    """Return the stable arity/type key used to group value-dispatch branches."""
     spread_index = next((index for index, param in enumerate(params) if param.is_spread), None)
     if spread_index is None:
         return ("fixed", str(len(params))) + tuple(guard.key for guard in guards)
@@ -36,10 +37,11 @@ def _member_dispatch_key(
     )
 
 
-def _varargs_value_guards_checkable(
+def varargs_value_guards_checkable(
     params: list[ParameterInfo],
-    guards: list[_DispatchGuard],
+    guards: list[DispatchGuard],
 ) -> bool:
+    """Whether a varargs overload branch can be checked by runtime value guards."""
     spread_index = next((index for index, param in enumerate(params) if param.is_spread), None)
     if spread_index is None:
         return all(guard.condition_template is not None for guard in guards)
@@ -51,9 +53,10 @@ def _varargs_value_guards_checkable(
     return spread_guard.condition_template is not None and spread_guard.specificity > 0
 
 
-def _value_dispatch_branch_order_key(
-    branch: tuple[JavaNode, list[ParameterInfo], list[_DispatchGuard]],
+def value_dispatch_branch_order_key(
+    branch: tuple[JavaNode, list[ParameterInfo], list[DispatchGuard]],
 ) -> tuple[int, int, int, int]:
+    """Sort value-dispatch branches from most specific to least specific."""
     _, params, guards = branch
     spread_index = next((index for index, param in enumerate(params) if param.is_spread), None)
     if spread_index is None:
@@ -61,7 +64,8 @@ def _value_dispatch_branch_order_key(
     return (1, -spread_index, -sum(guard.specificity for guard in guards), len(params))
 
 
-def _value_dispatch_condition(guards: list[_DispatchGuard], params: list[ParameterInfo]) -> str:
+def value_dispatch_condition(guards: list[DispatchGuard], params: list[ParameterInfo]) -> str:
+    """Render the boolean condition for one value-dispatch branch."""
     spread_index = next((index for index, param in enumerate(params) if param.is_spread), None)
     if spread_index is None:
         parts = [f"len(args) == {len(guards)}"]
@@ -88,12 +92,13 @@ def _value_dispatch_condition(guards: list[_DispatchGuard], params: list[Paramet
     return " and ".join(parts)
 
 
-def _value_dispatch_assignments(
+def value_dispatch_assignments(
     params: list[ParameterInfo],
     *,
     member: JavaNode,
     indent: str,
 ) -> list[str]:
+    """Render local assignments from ``*args`` for parameters used by a branch body."""
     body = method_body(member)
     body_text = body.text if body is not None else ""
 
@@ -128,29 +133,31 @@ def _value_dispatch_assignments(
     return lines
 
 
-def _dispatch_guard_for_parameter(param: ParameterInfo) -> _DispatchGuard | None:
-    if _java_type_is_array(param.java_type):
+def dispatch_guard_for_parameter(param: ParameterInfo) -> DispatchGuard | None:
+    """Choose the runtime-checkable guard for one Java overload parameter."""
+    if java_type_is_array(param.java_type):
         return _array_dispatch_guard(param.java_type)
 
-    simple = _java_simple_type(param.java_type)
+    simple = java_simple_type(param.java_type)
     simple_guard = _JAVA_SIMPLE_GUARDS.get(simple)
     if simple_guard is not None:
         return simple_guard
 
-    erased = _erase_py_type(param.py_type).removeprefix("*")
+    erased = erase_py_type(param.py_type).removeprefix("*")
     base = erased.split(".")[-1]
     py_guard = _PY_TYPE_GUARDS.get(base)
     if py_guard is not None:
         return py_guard
-    return _DispatchGuard(f"opaque:{base}", 0)
+    return DispatchGuard(f"opaque:{base}", 0)
 
 
-def _java_type_is_array(java_type: str) -> bool:
+def java_type_is_array(java_type: str) -> bool:
+    """Return whether a Java type string denotes an array after annotation stripping."""
     stripped = _strip_java_type_annotations(java_type)
     return stripped.endswith("[]")
 
 
-def _array_dispatch_guard(java_type: str) -> _DispatchGuard:
+def _array_dispatch_guard(java_type: str) -> DispatchGuard:
     element = _java_array_element_simple_type(java_type)
     return _JAVA_ARRAY_ELEMENT_GUARDS.get(element, _PY_TYPE_GUARDS["list"])
 
@@ -166,21 +173,21 @@ def _strip_java_type_annotations(java_type: str) -> str:
     return re.sub(r"@\w+(?:\([^)]*\))?\s*", "", java_type).strip()
 
 
-_CHAR_GUARD = _DispatchGuard(
+_CHAR_GUARD = DispatchGuard(
     "char",
     50,
     "isinstance({arg}, str) and len({arg}) == 1",
 )
 
-_JAVA_SIMPLE_GUARDS: dict[str, _DispatchGuard] = {
+_JAVA_SIMPLE_GUARDS: dict[str, DispatchGuard] = {
     "Character": _CHAR_GUARD,
-    "CharSequence": _DispatchGuard("str", 40, "isinstance({arg}, str)"),
-    "String": _DispatchGuard("str", 40, "isinstance({arg}, str)"),
+    "CharSequence": DispatchGuard("str", 40, "isinstance({arg}, str)"),
+    "String": DispatchGuard("str", 40, "isinstance({arg}, str)"),
     "char": _CHAR_GUARD,
 }
 
-_JAVA_ARRAY_ELEMENT_GUARDS: dict[str, _DispatchGuard] = {
-    "byte": _DispatchGuard(
+_JAVA_ARRAY_ELEMENT_GUARDS: dict[str, DispatchGuard] = {
+    "byte": DispatchGuard(
         "list:byte",
         40,
         (
@@ -188,7 +195,7 @@ _JAVA_ARRAY_ELEMENT_GUARDS: dict[str, _DispatchGuard] = {
             "all(isinstance(value, int) and not isinstance(value, bool) for value in {arg})"
         ),
     ),
-    "char": _DispatchGuard(
+    "char": DispatchGuard(
         "list:char",
         41,
         (
@@ -196,32 +203,32 @@ _JAVA_ARRAY_ELEMENT_GUARDS: dict[str, _DispatchGuard] = {
             "all(isinstance(value, str) and len(value) == 1 for value in {arg})"
         ),
     ),
-    "String": _DispatchGuard(
+    "String": DispatchGuard(
         "list:str",
         39,
         "isinstance({arg}, list) and all(isinstance(value, str) for value in {arg})",
     ),
 }
 
-_PY_TYPE_GUARDS: dict[str, _DispatchGuard] = {
-    "Any": _DispatchGuard("object", 0),
-    "Callable": _DispatchGuard("Callable", 35, "callable({arg})"),
-    "bool": _DispatchGuard("bool", 45, "isinstance({arg}, bool)"),
-    "callable": _DispatchGuard("Callable", 35, "callable({arg})"),
-    "dict": _DispatchGuard("dict", 35, "isinstance({arg}, dict)"),
-    "float": _DispatchGuard(
+_PY_TYPE_GUARDS: dict[str, DispatchGuard] = {
+    "Any": DispatchGuard("object", 0),
+    "Callable": DispatchGuard("Callable", 35, "callable({arg})"),
+    "bool": DispatchGuard("bool", 45, "isinstance({arg}, bool)"),
+    "callable": DispatchGuard("Callable", 35, "callable({arg})"),
+    "dict": DispatchGuard("dict", 35, "isinstance({arg}, dict)"),
+    "float": DispatchGuard(
         "float",
         35,
         "isinstance({arg}, (int, float)) and not isinstance({arg}, bool)",
     ),
-    "int": _DispatchGuard(
+    "int": DispatchGuard(
         "int",
         36,
         "isinstance({arg}, int) and not isinstance({arg}, bool)",
     ),
-    "list": _DispatchGuard("list", 35, "isinstance({arg}, list)"),
-    "object": _DispatchGuard("object", 0),
-    "set": _DispatchGuard("set", 35, "isinstance({arg}, set)"),
-    "str": _DispatchGuard("str", 40, "isinstance({arg}, str)"),
-    "type": _DispatchGuard("type", 35, "isinstance({arg}, type)"),
+    "list": DispatchGuard("list", 35, "isinstance({arg}, list)"),
+    "object": DispatchGuard("object", 0),
+    "set": DispatchGuard("set", 35, "isinstance({arg}, set)"),
+    "str": DispatchGuard("str", 40, "isinstance({arg}, str)"),
+    "type": DispatchGuard("type", 35, "isinstance({arg}, type)"),
 }

@@ -22,7 +22,8 @@ if TYPE_CHECKING:
     from j2py.translate.diagnostics import TranslationContext
 
 
-def _java_simple_type(java_type: str) -> str:
+def java_simple_type(java_type: str) -> str:
+    """Return the simple erased Java type name used by overload guard selection."""
     base = java_type.strip()
     while base.startswith("@"):
         _, _, base = base.partition(" ")
@@ -33,14 +34,15 @@ def _java_simple_type(java_type: str) -> str:
     return base.rsplit(".", 1)[-1]
 
 
-def _erased_overload_signature(member: JavaNode, cfg: TranslationConfig) -> tuple[str, ...]:
+def erased_overload_signature(member: JavaNode, cfg: TranslationConfig) -> tuple[str, ...]:
+    """Return the Python-erased parameter signature for overload collision checks."""
     return tuple(
-        ("*" if param.is_spread else "") + _erase_py_type(param.py_type)
+        ("*" if param.is_spread else "") + erase_py_type(param.py_type)
         for param in parameter_infos(member, cfg)
     )
 
 
-def _erase_py_type(py_type: str) -> str:
+def erase_py_type(py_type: str) -> str:
     """Reduce a Python annotation to the part isinstance dispatch can see."""
     text = py_type.strip()
     prefix = ""
@@ -48,7 +50,7 @@ def _erase_py_type(py_type: str) -> str:
         prefix, text = "*", text[1:].strip()
     parts = _split_top_level_union(text)
     if len(parts) > 1:
-        return prefix + " | ".join(sorted({_erase_py_type(part) for part in parts}))
+        return prefix + " | ".join(sorted({erase_py_type(part) for part in parts}))
     base = text.split("[", 1)[0].strip()
     if base in {"Callable", "typing.Callable", "collections.abc.Callable"}:
         base = "Callable"
@@ -59,7 +61,8 @@ def _split_top_level_union(text: str) -> list[str]:
     return split_top_level_annotation(text, delimiter="|")
 
 
-def _union_types(types: Iterable[str]) -> str:
+def union_types(types: Iterable[str]) -> str:
+    """Join unique type annotation strings while preserving first-seen order."""
     unique: list[str] = []
     for py_type in types:
         if py_type not in unique:
@@ -67,7 +70,8 @@ def _union_types(types: Iterable[str]) -> str:
     return " | ".join(unique)
 
 
-def _readable_signature(member: JavaNode, cfg: TranslationConfig) -> str:
+def readable_signature(member: JavaNode, cfg: TranslationConfig) -> str:
+    """Render a compact Java-member signature for diagnostics and TODO comments."""
     params = ", ".join(
         f"{'*' if param.is_spread else ''}{param.py_name}: {param.py_type}"
         for param in parameter_infos(member, cfg)
@@ -75,7 +79,8 @@ def _readable_signature(member: JavaNode, cfg: TranslationConfig) -> str:
     return f"{member_python_name(member)}({params})"
 
 
-def _has_this_delegation(member: JavaNode) -> bool:
+def has_this_delegation(member: JavaNode) -> bool:
+    """Return whether a constructor delegates to another constructor via ``this(...)``."""
     body = method_body(member)
     if body is None:
         return False
@@ -86,7 +91,7 @@ def _has_this_delegation(member: JavaNode) -> bool:
     return False
 
 
-def _overload_stubs(
+def overload_stubs(
     members: list[JavaNode],
     cfg: TranslationConfig,
     diagnostics: TranslationDiagnostics,
@@ -94,6 +99,7 @@ def _overload_stubs(
     python_name_for_member: Callable[[JavaNode], str] | None = None,
     ctx: TranslationContext | None = None,
 ) -> list[str]:
+    """Render ``typing.overload`` stubs for a Java overload group."""
     diagnostics.imports.need_typing("overload")
     lines: list[str] = []
     for member in members:
@@ -138,7 +144,7 @@ def _overload_stubs(
     return lines
 
 
-def _static_instance_overload_stubs(
+def static_instance_overload_stubs(
     members: list[JavaNode],
     *,
     canonical_name: str,
@@ -147,12 +153,14 @@ def _static_instance_overload_stubs(
     diagnostics: TranslationDiagnostics,
     ctx: TranslationContext | None = None,
 ) -> list[str]:
+    """Render overload stubs when static and instance members split Python names."""
+
     def python_name_for_member(member: JavaNode) -> str:
         if "static" in _modifiers(member):
             return static_name
         return canonical_name
 
-    return _overload_stubs(
+    return overload_stubs(
         members,
         cfg,
         diagnostics,
