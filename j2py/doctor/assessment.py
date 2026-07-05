@@ -15,6 +15,7 @@ from j2py.doctor.dependency_registry import (
     build_dependency_registry,
     dependency_boundary_summary,
     import_dependency_boundaries,
+    translation_closure_payload,
 )
 from j2py.doctor.method_signals import class_method_signal_index
 from j2py.doctor.models import DOCTOR_SCHEMA_VERSION, DoctorAssessment
@@ -134,6 +135,7 @@ def assess_project(
         for path in java_files
     ]
     dependency_registry["reference_summary"] = dependency_boundary_summary(files)
+    translation_closure = translation_closure_payload(files, graph_warnings=graph_warnings)
 
     payload = {
         "schema_version": DOCTOR_SCHEMA_VERSION,
@@ -144,6 +146,7 @@ def assess_project(
             "translation_order": [_relative_path(Path(path), source_root) for path in order],
         },
         "dependency_registry": dependency_registry,
+        "translation_closure": translation_closure,
         "project_structure": project_structure,
         "annotation_inventory": _annotation_inventory(files),
         "unresolved_imports": _unresolved_imports(files),

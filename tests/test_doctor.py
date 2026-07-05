@@ -560,6 +560,21 @@ def test_doctor_dependency_registry_indexes_project_symbols_outside_assessment_r
     assert registry["reference_summary"]["handlings"]["expand_closure"] == 1
     assert app_file["unresolved_imports"] == []
     assert payload["config_suggestions"]["import_map"] == []
+    assert payload["translation_closure"] == {
+        "selected_files": ["App.java", "Foo.java"],
+        "required_project_files": [
+            {
+                "path": "shared/src/main/java/com/acme/shared/Money.java",
+                "symbols": ["com.acme.shared.Money"],
+                "used_by": ["App.java"],
+                "module": "shared",
+                "source_set": "main",
+            }
+        ],
+        "already_in_scope": [],
+        "missing_or_ambiguous_project_symbols": [],
+        "cycle_warnings": [],
+    }
 
 
 def test_doctor_dependency_boundaries_classify_import_handling(
@@ -632,6 +647,18 @@ def test_doctor_dependency_boundaries_classify_import_handling(
         "third-party-dependency": 0,
         "external-import": 1,
     }
+    assert payload["translation_closure"]["required_project_files"] == []
+    assert payload["translation_closure"]["missing_or_ambiguous_project_symbols"] == [
+        {
+            "reference": "com.acme.shared",
+            "used_by": "com/acme/app/UsesImports.java",
+            "candidate_symbols": ["com.acme.shared.Helper"],
+            "reason": (
+                "wildcard import matches project declarations; use explicit imports "
+                "or scope expansion"
+            ),
+        }
+    ]
 
 
 def test_doctor_dependency_boundaries_use_maven_build_metadata(tmp_path: Path) -> None:
