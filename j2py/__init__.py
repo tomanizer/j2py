@@ -6,7 +6,7 @@ import importlib
 import sys
 import types
 
-__version__ = "0.8.1"
+__version__ = "0.9.0"
 
 
 class _LazyModuleAlias(types.ModuleType):
