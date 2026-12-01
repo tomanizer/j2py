@@ -32,25 +32,36 @@ harvest workflows.
 
    Copy the generated `corpus-reports/perf/PERFORMANCE_BASELINE.md` into the release
    directory after reviewing the local environment block and timings.
-4. Audit release-facing docs, comments, examples, and generated-output snippets for
+4. Review the built-in LLM default models (ADR 0026):
+
+   ```bash
+   make llm-default-check
+   ```
+
+   It lists the Anthropic and OpenAI model catalogs (using `ANTHROPIC_API_KEY` and
+   `OPENAI_API_KEY`; a provider without a key is skipped) and exits non-zero when a newer
+   Sonnet or GPT Sol model than the default exists, or a default has left the catalog.
+   Bump `DEFAULT_MODELS` / `DEFAULT_OPENAI_MODEL` in `j2py/llm/client.py` with docs and
+   changelog updates, or record why the current default stays.
+5. Audit release-facing docs, comments, examples, and generated-output snippets for
    obvious LLM artifacts, inflated marketing language, unexplained generated boilerplate,
    and other wording that does not match maintainer-owned evidence.
-5. Run:
+6. Run:
 
    ```bash
    make release-check
    ```
 
-6. Open and merge the release PR.
-7. Create a GitHub release tag, for example `v0.7.0`.
-8. Confirm PyPI trusted publishing remains configured for:
+7. Open and merge the release PR.
+8. Create a GitHub release tag, for example `v0.7.0`.
+9. Confirm PyPI trusted publishing remains configured for:
 
    - Owner/repository: `tomanizer/j2py`
    - Workflow: `.github/workflows/publish.yml`
    - Environment: `pypi`
    - PyPI project: `j2py-converter`
 
-9. Publish the GitHub release. The `Publish` workflow builds, checks, and uploads the
+10. Publish the GitHub release. The `Publish` workflow builds, checks, and uploads the
    wheel/sdist to PyPI.
 
 ## Local package checks

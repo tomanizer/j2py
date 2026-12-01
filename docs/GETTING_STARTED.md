@@ -221,7 +221,7 @@ boundary clear:
 ANTHROPIC_API_KEY=... j2py translate src/main/java/com/acme/OrderService.java
 ```
 
-Anthropic is the default provider and uses `claude-sonnet-5` unless config or `--model`
+Anthropic is the default provider and uses `claude-sonnet-5-5` unless config or `--model`
 selects another model.
 
 Gemini requires the optional extra and API key:

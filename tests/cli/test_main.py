@@ -1809,7 +1809,9 @@ def test_cli_doctor_advise_halts_on_none_assessment_payload(
     assert "Traceback" not in result.output
 
 
-def test_cli_doctor_advise_openai_requires_explicit_model(tmp_path: Path) -> None:
+def test_cli_doctor_advise_openai_compatible_endpoint_requires_explicit_model(
+    tmp_path: Path,
+) -> None:
     assessment = tmp_path / "assessment.json"
     assessment.write_text(
         json.dumps(
@@ -1831,6 +1833,8 @@ def test_cli_doctor_advise_openai_requires_explicit_model(tmp_path: Path) -> Non
             str(assessment),
             "--provider",
             "openai",
+            "--llm-base-url",
+            "https://provider.example/v1",
         ],
     )
 

@@ -261,27 +261,90 @@ def test_get_openai_client_reports_missing_optional_extra(monkeypatch) -> None:
     assert client_mod.OPENAI_EXTRA_INSTALL_HINT in message
 
 
-def test_resolve_model_defaults_by_provider() -> None:
-    assert client_mod.resolve_model("anthropic", None) == "claude-sonnet-5"
+def test_resolve_model_defaults_by_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(client_mod, "load_repo_dotenv", lambda: None)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    assert client_mod.resolve_model("anthropic", None) == "claude-sonnet-5-5"
     assert client_mod.resolve_model("gemini", None) == "gemini-3.5-flash"
     assert client_mod.resolve_model("gemini", "custom-gemini") == "custom-gemini"
+    assert client_mod.resolve_model("openai", None) == "gpt-6.2-sol"
+    assert client_mod.resolve_model("openai", None, "https://api.openai.com/v1") == "gpt-6.2-sol"
 
 
-def test_resolve_model_requires_explicit_openai_model() -> None:
+def test_resolve_model_requires_explicit_model_for_other_openai_endpoints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(client_mod, "load_repo_dotenv", lambda: None)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
     with pytest.raises(ValueError) as exc_info:
-        client_mod.resolve_model("openai", None)
+        client_mod.resolve_model("openai", None, "https://provider.example/v1")
 
     message = str(exc_info.value)
     assert "requires an explicit --model" in message
     assert "endpoint model IDs are deployment-specific" in message
     assert "--model provider-model-id" in message
-    assert client_mod.resolve_model("openai", "provider-model") == "provider-model"
+    assert (
+        client_mod.resolve_model("openai", "provider-model", "https://provider.example/v1")
+        == "provider-model"
+    )
+
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:8000/v1")
+    with pytest.raises(ValueError, match="requires an explicit --model"):
+        client_mod.resolve_model("openai", None)
 
     with pytest.raises(ValueError, match="Unsupported LLM provider"):
         client_mod.resolve_model(
             "invalid-provider",
             None,  # type: ignore[arg-type]  # Exercise runtime guard.
         )
+
+
+def test_translate_with_llm_skips_thinking_blocks_before_text(monkeypatch) -> None:
+    cache = FakeCache()
+    message = SimpleNamespace(
+        stop_reason="end_turn",
+        content=[
+            anthropic.types.ThinkingBlock(type="thinking", thinking="", signature="sig"),
+            anthropic.types.TextBlock(type="text", text="```python\ntranslated python\n```"),
+        ],
+    )
+
+    class Messages:
+        def stream(self, **kwargs: Any) -> FakeStream:
+            return FakeStream(message)
+
+    monkeypatch.setattr(client_mod, "_cache", cache)
+    monkeypatch.setattr(client_mod, "get_client", lambda: SimpleNamespace(messages=Messages()))
+
+    result = client_mod.translate_with_llm(
+        java_source="class A {}",
+        partial_python="class A:\n    pass\n",
+    )
+
+    assert result == "translated python\n"
+    assert list(cache.written.values()) == ["translated python\n"]
+
+
+def test_translate_with_llm_raises_on_anthropic_refusal_without_retry(monkeypatch) -> None:
+    cache = FakeCache()
+    calls = {"count": 0}
+
+    class Messages:
+        def stream(self, **kwargs: Any) -> FakeStream:
+            calls["count"] += 1
+            return FakeStream(SimpleNamespace(stop_reason="refusal", content=[]))
+
+    monkeypatch.setattr(client_mod, "_cache", cache)
+    monkeypatch.setattr(client_mod, "get_client", lambda: SimpleNamespace(messages=Messages()))
+
+    with pytest.raises(client_mod.LLMRefusalError):
+        client_mod.translate_with_llm(
+            java_source="class A {}",
+            partial_python="class A:\n    pass\n",
+        )
+
+    assert calls["count"] == 1
+    assert cache.written == {}
 
 
 def test_translate_with_llm_cache_key_includes_config_fingerprint(monkeypatch) -> None:
@@ -672,11 +735,54 @@ def test_translate_with_llm_calls_openai_compatible_and_writes_cache(monkeypatch
     }
     assert observed["model"] == "provider-model-id"
     assert observed["max_tokens"] == client_mod.MAX_OUTPUT_TOKENS
+    assert "max_completion_tokens" not in observed
     assert observed["messages"][0]["role"] == "system"
     assert "expert Java-to-Python translator" in observed["messages"][0]["content"]
     assert "class A {}" in observed["messages"][1]["content"]
     assert "class A:" in observed["messages"][1]["content"]
     assert list(cache.written.values()) == ["translated python\n"]
+
+
+def test_translate_with_llm_openai_api_defaults_model_and_completion_token_limit(
+    monkeypatch,
+) -> None:
+    observed: dict[str, Any] = {}
+
+    class Completions:
+        def create(self, **kwargs: Any) -> SimpleNamespace:
+            observed.update(kwargs)
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        finish_reason="stop",
+                        message=SimpleNamespace(content="```python\ntranslated python\n```"),
+                    )
+                ]
+            )
+
+    class OpenAIClient:
+        def __init__(self, **kwargs: str) -> None:
+            observed["client_kwargs"] = kwargs
+            self.chat = SimpleNamespace(completions=Completions())
+
+    _install_fake_openai(monkeypatch, client_factory=OpenAIClient)
+    monkeypatch.setattr(client_mod, "load_repo_dotenv", lambda: None)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
+    monkeypatch.setattr(client_mod, "_cache", FakeCache())
+    monkeypatch.setattr(client_mod, "_openai_clients", {})
+
+    result = client_mod.translate_with_llm(
+        java_source="class A {}",
+        partial_python="class A:\n    pass\n",
+        provider="openai",
+    )
+
+    assert result == "translated python\n"
+    assert observed["client_kwargs"] == {"api_key": "openai-key"}
+    assert observed["model"] == "gpt-6.2-sol"
+    assert observed["max_completion_tokens"] == client_mod.MAX_OUTPUT_TOKENS
+    assert "max_tokens" not in observed
 
 
 def test_translate_with_llm_gemini_records_usage(

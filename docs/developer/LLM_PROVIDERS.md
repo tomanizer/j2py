@@ -26,7 +26,7 @@ Provider changes must preserve:
   fingerprint, source, partial output, diagnostics, and feedback;
 - truncated completions are not cached;
 - missing optional provider extras fail with actionable install hints;
-- OpenAI-compatible providers require an explicit model;
+- OpenAI-compatible endpoints other than `api.openai.com` require an explicit model;
 - validation feedback is sanitized before it affects LLM cache keys.
 
 The supported provider literal currently lives in `j2py/llm/client.py` as `LLMProvider`.
@@ -37,11 +37,20 @@ Current built-in defaults live in `j2py.llm.client.DEFAULT_MODELS`:
 
 | Provider | Default policy |
 |----------|----------------|
-| `anthropic` | `claude-sonnet-5` |
+| `anthropic` | `claude-sonnet-5-5` |
 | `gemini` | `gemini-3.5-flash` |
-| `openai` | No default; endpoint model IDs are deployment-specific and must be explicit. |
+| `openai` | `DEFAULT_OPENAI_MODEL` (`gpt-6.2-sol`) for OpenAI's API only; other endpoint model IDs are deployment-specific and must be explicit. |
 
-Review provider defaults during each release prep. Because cache keys include the resolved
+Anthropic responses are read by concatenating `text` blocks, because current Claude
+models think by default and may return `thinking` blocks first. A `stop_reason` of
+`refusal` raises `LLMRefusalError`, which is neither retried nor cached. Requests to
+OpenAI's API send `max_completion_tokens` (OpenAI deprecates `max_tokens`, and the limit
+also covers reasoning tokens); other OpenAI-compatible endpoints receive `max_tokens`.
+
+Review provider defaults during each release prep with `make llm-default-check`, which
+lists the provider model catalogs and reports newer Sonnet or GPT Sol models than the
+built-in defaults. It calls provider APIs, so it is never part of `make check` or
+`make release-check`. Because cache keys include the resolved
 model and provider endpoint identity, a default-model bump naturally partitions new LLM
 responses from older cached completions.
 
