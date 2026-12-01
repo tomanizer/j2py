@@ -101,7 +101,7 @@ Tags are **approximate** — always read the diff before implementing a rule.
 - The Gemini SDK extra for packaged installs: `pip install "j2py-converter[gemini]"`.
   Contributor installs using the repository `dev` extra include it for local harvest and
   live Gemini probes.
-- `ANTHROPIC_API_KEY` for `make test-llm-e2e` (Anthropic probes)
+- `ANTHROPIC_API_KEY` or an `ant auth login` profile for `make test-llm-e2e` (Anthropic probes)
 - Optional OpenAI-compatible live translation uses `OPENAI_API_KEY`, the `openai` extra,
   and optionally `OPENAI_BASE_URL` / `--llm-base-url`; OpenAI's own API defaults to
   `gpt-6.2-sol`, other endpoints need an explicit model. The Makefile
@@ -548,7 +548,7 @@ print(len(lines), 'lines,', len(paths), 'unique sources')
 | `J2PY_LLM_USAGE` | `1` | Set to `0` to disable token usage logging |
 | `J2PY_LLM_USAGE_PATH` | `.j2py/harvest/usage.jsonl` | Alternate usage log path |
 | `J2PY_CORPUS_ROOT` | — | Main checkout path for worktrees (`.env`, `.j2py/harvest/`, `.corpus/`) |
-| `ANTHROPIC_API_KEY` | — | Required for `test-llm-e2e` |
+| `ANTHROPIC_API_KEY` | — | Required for `test-llm-e2e` unless an `ant auth login` profile is active |
 | `GEMINI_API_KEY` | — | Required for `harvest-run`, `harvest-gemini`, `harvest-promote` |
 
 ## Token usage logging (Gemini)

@@ -87,7 +87,7 @@ test-targets:  ## Run future Java-to-Python roadmap xfail targets only
 test-spring-smoke:  ## Run optional Spring PetClinic translate -> wire -> FastAPI smoke tests
 	uv run --extra spring --extra test pytest tests/integration/test_petclinic_smoke.py -m spring_smoke -v
 
-test-llm-e2e:  ## Run the on-demand live-LLM exploratory test (requires ANTHROPIC_API_KEY)
+test-llm-e2e:  ## Run the on-demand live-LLM exploratory test (requires ANTHROPIC_API_KEY or `ant auth login`)
 	@echo "Running live LLM exploratory test. This is excluded from normal make check."
 	@if [ -z "$$ANTHROPIC_API_KEY" ] && [ -f .env ]; then \
 		set -a; . ./.env; set +a; \
@@ -96,11 +96,11 @@ test-llm-e2e:  ## Run the on-demand live-LLM exploratory test (requires ANTHROPI
 		_key=$$(zsh -lic 'print -r -- $${ANTHROPIC_API_KEY}' 2>/dev/null || true); \
 		if [ -n "$$_key" ]; then export ANTHROPIC_API_KEY="$$_key"; fi; \
 	fi; \
-	if [ -z "$$ANTHROPIC_API_KEY" ]; then \
-		echo "ERROR: ANTHROPIC_API_KEY is not visible to make/pytest." >&2; \
-		echo "  If the key is in ~/.zshrc, it must be exported:" >&2; \
-		echo "    export ANTHROPIC_API_KEY=sk-..." >&2; \
-		echo "  Or copy .env.example to .env, or run: source ~/.zshrc" >&2; \
+	if [ -z "$$ANTHROPIC_API_KEY" ] && ! uv run python -c "from j2py.llm.client import anthropic_credentials_available as a; raise SystemExit(0 if a() else 1)"; then \
+		echo "ERROR: no Anthropic credentials are visible to make/pytest." >&2; \
+		echo "  Run: ant auth login   (uses an Anthropic CLI profile, no key file needed)" >&2; \
+		echo "  Or export ANTHROPIC_API_KEY=sk-... (in ~/.zshrc it must be exported)," >&2; \
+		echo "  or copy .env.example to .env." >&2; \
 		exit 1; \
 	fi; \
 	uv run --extra dev pytest -m live_llm tests/llm/test_e2e_llm.py -v -s -rs

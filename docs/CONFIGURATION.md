@@ -279,8 +279,8 @@ model = "provider-model-id"
 llm_concurrency = 4
 ```
 
-Put `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY` in the environment. Do not
-commit secrets to config files.
+Put `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY` in the environment, or use
+an `ant auth login` profile for Anthropic. Do not commit secrets to config files.
 
 ### Register framework plugins only from trusted Python config
 
@@ -471,10 +471,13 @@ with `--llm-base-url`, or supplied through `OPENAI_BASE_URL` for OpenAI-compatib
 providers.
 
 API keys are runtime secrets and should stay in environment variables such as
-`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `OPENAI_API_KEY`, not config files. Gemini and
-OpenAI-compatible providers also require installing their matching extras; Anthropic
-remains the default provider and core dependency. OpenAI-compatible providers require an
-explicit `model` because endpoint model IDs are deployment-specific. Changing any resolved
+`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `OPENAI_API_KEY`, not config files. Anthropic
+also accepts `ANTHROPIC_AUTH_TOKEN`, an `ant auth login` profile, or workload identity
+federation, resolved by the Anthropic SDK in that order after `ANTHROPIC_API_KEY`. Gemini
+and OpenAI-compatible providers also require installing their matching extras; Anthropic
+remains the default provider and core dependency. OpenAI-compatible endpoints other than
+`api.openai.com` require an explicit `model` because endpoint model IDs are
+deployment-specific. Changing any resolved
 model ID creates a separate LLM cache key, so provider default bumps do not reuse cached
 completions produced by earlier defaults.
 

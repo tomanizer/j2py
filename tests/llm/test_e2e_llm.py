@@ -33,6 +33,7 @@ import pytest
 from j2py.analyze.symbols import extract_symbols
 from j2py.config.loader import ConfigLoader
 from j2py.dotenv import load_repo_dotenv
+from j2py.llm.client import anthropic_credentials_available
 from j2py.parse.java_ast import parse_source
 from j2py.pipeline import translate_file
 from j2py.translate.diagnostics import TranslationDiagnostics
@@ -45,8 +46,8 @@ load_repo_dotenv()
 REPO_ROOT = Path(__file__).parents[2]
 SPRING_CORPUS = corpus_checkout_root() / "spring-framework"
 NEEDS_API_KEY = pytest.mark.skipif(
-    not os.environ.get("ANTHROPIC_API_KEY"),
-    reason="ANTHROPIC_API_KEY not set",
+    not anthropic_credentials_available(),
+    reason="no Anthropic credentials (ANTHROPIC_API_KEY or `ant auth login` profile)",
 )
 NEEDS_GEMINI_API_KEY = pytest.mark.skipif(
     not os.environ.get("GEMINI_API_KEY"),

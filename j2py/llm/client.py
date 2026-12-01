@@ -111,15 +111,52 @@ def _import_anthropic() -> Any:
     return anthropic
 
 
+ANTHROPIC_CREDENTIALS_HINT = (
+    "Anthropic credentials are required for LLM translation: set ANTHROPIC_API_KEY, or "
+    "run `ant auth login` to use an Anthropic CLI profile"
+)
+
+
+def _anthropic_sdk_credentials_found() -> bool:
+    """Return whether the Anthropic SDK credential chain finds a non-key credential.
+
+    The chain covers ``ANTHROPIC_AUTH_TOKEN``, an ``ant auth login`` profile
+    (``ANTHROPIC_PROFILE`` or the active profile under ``~/.config/anthropic``), and
+    workload identity federation. SDK releases without the chain report ``False``.
+    """
+    try:
+        from anthropic.lib.credentials import default_credentials
+    except ImportError:
+        return False
+    try:
+        return default_credentials() is not None
+    except Exception:  # noqa: BLE001 - a broken profile means "not usable here"
+        return False
+
+
+def anthropic_credentials_available() -> bool:
+    """Return whether an Anthropic credential is configured.
+
+    Follows the Anthropic SDK precedence: ``ANTHROPIC_API_KEY`` first, then
+    ``ANTHROPIC_AUTH_TOKEN``, an ``ant auth login`` profile, and workload identity
+    federation.
+    """
+    load_repo_dotenv()
+    if os.environ.get("ANTHROPIC_API_KEY", "").strip():
+        return True
+    return _anthropic_sdk_credentials_found()
+
+
 def get_client() -> Any:
     global _client
-    load_repo_dotenv()
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
-    if not api_key:
-        raise RuntimeError("ANTHROPIC_API_KEY is required for LLM translation")
+    if not anthropic_credentials_available():
+        raise RuntimeError(ANTHROPIC_CREDENTIALS_HINT)
     if _client is None:
         anthropic = _import_anthropic()
-        _client = anthropic.Anthropic(api_key=api_key)
+        # No explicit api_key: the SDK resolves ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN,
+        # `ant auth login` profiles, and workload identity federation itself, and
+        # refreshes profile tokens as they expire.
+        _client = anthropic.Anthropic()
     return _client
 
 

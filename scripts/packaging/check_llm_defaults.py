@@ -5,7 +5,9 @@ the Anthropic and OpenAI model catalogs and reports when a newer model in the sa
 (Claude Sonnet, GPT Sol) exists, or when a default is missing from the catalog.
 
 It calls provider APIs, so it is never part of ``make check`` or ``make release-check``.
-Run it with ``make llm-default-check``. A provider whose API key is not set is skipped.
+Run it with ``make llm-default-check``. Anthropic uses ``ANTHROPIC_API_KEY`` or an
+``ant auth login`` profile; OpenAI uses ``OPENAI_API_KEY``. A provider without
+credentials is skipped.
 
 Exit codes: 0 when every checked default is current, 1 when a default should be reviewed,
 2 when a provider catalog could not be listed (for example an invalid API key).
@@ -22,7 +24,12 @@ from datetime import datetime
 from typing import Any
 
 from j2py.dotenv import load_repo_dotenv
-from j2py.llm.client import DEFAULT_MODELS, DEFAULT_OPENAI_MODEL, OPENAI_API_HOST
+from j2py.llm.client import (
+    DEFAULT_MODELS,
+    DEFAULT_OPENAI_MODEL,
+    OPENAI_API_HOST,
+    anthropic_credentials_available,
+)
 
 ANTHROPIC_SONNET = re.compile(r"^claude-sonnet-\d+(?:-\d+)?$")
 OPENAI_SOL = re.compile(r"^gpt-\d+(?:\.\d+)?-sol$")
@@ -79,6 +86,8 @@ def check_default(
 def anthropic_catalog() -> list[CatalogModel]:
     import anthropic
 
+    # No explicit api_key: the SDK resolves ANTHROPIC_API_KEY or an `ant auth login`
+    # profile, the same way j2py's translation client does.
     return [
         CatalogModel(id=model.id, created=_timestamp(model.created_at))
         for model in anthropic.Anthropic(base_url=ANTHROPIC_API_URL).models.list()
@@ -99,6 +108,7 @@ def run(
     catalogs: dict[str, Callable[[], list[CatalogModel]]],
     env: dict[str, str],
     out: Callable[[str], None] = print,
+    extra_credentials: dict[str, Callable[[], bool]] | None = None,
 ) -> int:
     providers = [
         ("anthropic", "ANTHROPIC_API_KEY", DEFAULT_MODELS["anthropic"], ANTHROPIC_SONNET),
@@ -106,7 +116,8 @@ def run(
     ]
     status = 0
     for provider, key_name, default, line in providers:
-        if not env.get(key_name, "").strip():
+        has_extra = (extra_credentials or {}).get(provider, lambda: False)
+        if not env.get(key_name, "").strip() and not has_extra():
             out(f"{provider}: skipped ({key_name} not set); default {default}")
             continue
         try:
@@ -136,6 +147,7 @@ def main() -> int:
     return run(
         catalogs={"anthropic": anthropic_catalog, "openai": openai_catalog},
         env=dict(os.environ),
+        extra_credentials={"anthropic": anthropic_credentials_available},
     )
 
 

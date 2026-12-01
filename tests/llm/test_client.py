@@ -149,16 +149,66 @@ def test_translate_with_llm_calls_client_and_writes_cache(monkeypatch) -> None:
     assert list(cache.written.values()) == ["translated python"]
 
 
-def test_get_client_requires_api_key(monkeypatch) -> None:
+def test_get_client_requires_anthropic_credentials(monkeypatch) -> None:
+    monkeypatch.setattr(client_mod, "load_repo_dotenv", lambda: None)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(client_mod, "_anthropic_sdk_credentials_found", lambda: False)
     monkeypatch.setattr(client_mod, "_client", None)
 
-    try:
+    with pytest.raises(RuntimeError) as exc_info:
         client_mod.get_client()
-    except RuntimeError as exc:
-        assert "ANTHROPIC_API_KEY" in str(exc)
-    else:  # pragma: no cover - defensive assertion
-        raise AssertionError("expected missing API key failure")
+
+    message = str(exc_info.value)
+    assert "ANTHROPIC_API_KEY" in message
+    assert "ant auth login" in message
+
+
+def test_get_client_uses_sdk_credential_chain_without_api_key(monkeypatch) -> None:
+    constructed: list[dict[str, Any]] = []
+
+    class FakeAnthropic:
+        def __init__(self, **kwargs: Any) -> None:
+            constructed.append(kwargs)
+
+    monkeypatch.setattr(client_mod, "load_repo_dotenv", lambda: None)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(client_mod, "_anthropic_sdk_credentials_found", lambda: True)
+    monkeypatch.setattr(
+        client_mod, "_import_anthropic", lambda: SimpleNamespace(Anthropic=FakeAnthropic)
+    )
+    monkeypatch.setattr(client_mod, "_client", None)
+
+    client = client_mod.get_client()
+
+    assert isinstance(client, FakeAnthropic)
+    # No explicit api_key: the SDK resolves keys, tokens, and `ant auth login` profiles.
+    assert constructed == [{}]
+
+
+def test_anthropic_credentials_available_prefers_api_key(monkeypatch) -> None:
+    def fail() -> bool:
+        raise AssertionError("SDK chain should not be consulted when a key is set")
+
+    monkeypatch.setattr(client_mod, "load_repo_dotenv", lambda: None)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setattr(client_mod, "_anthropic_sdk_credentials_found", fail)
+
+    assert client_mod.anthropic_credentials_available() is True
+
+
+def test_sdk_credentials_found_reads_ant_profile(monkeypatch, tmp_path: Path) -> None:
+    for name in (
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_PROFILE",
+        "ANTHROPIC_FEDERATION_RULE_ID",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ANTHROPIC_CONFIG_DIR", str(tmp_path))
+    assert client_mod._anthropic_sdk_credentials_found() is False
+
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "token")
+    assert client_mod._anthropic_sdk_credentials_found() is True
 
 
 def test_get_gemini_client_requires_api_key(monkeypatch) -> None:

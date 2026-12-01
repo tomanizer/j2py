@@ -6,7 +6,7 @@ they already have to the LLM".
 
 Usage examples:
 
-    # Run on a specific file (requires ANTHROPIC_API_KEY)
+    # Run on a specific file (requires ANTHROPIC_API_KEY or an `ant auth login` profile)
     ANTHROPIC_API_KEY=... uv run python scripts/explore_llm.py path/to/Some.java
 
     # Run on the synthetic example from the e2e test
@@ -32,14 +32,17 @@ from __future__ import annotations
 
 import argparse
 import ast
-import os
 import sys
 from pathlib import Path
 from textwrap import dedent
 
 from j2py.analyze.symbols import extract_symbols
 from j2py.config.loader import ConfigLoader
-from j2py.llm.client import translate_with_llm
+from j2py.llm.client import (
+    ANTHROPIC_CREDENTIALS_HINT,
+    anthropic_credentials_available,
+    translate_with_llm,
+)
 from j2py.parse.java_ast import parse_file, parse_source
 from j2py.pipeline import _diagnostics_context, _project_context
 from j2py.translate.skeleton import translate_skeleton_with_diagnostics
@@ -95,8 +98,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        print("ERROR: ANTHROPIC_API_KEY environment variable is required.", file=sys.stderr)
+    if not anthropic_credentials_available():
+        print(f"ERROR: {ANTHROPIC_CREDENTIALS_HINT}.", file=sys.stderr)
         return 2
 
     cfg = ConfigLoader().add_defaults().build()

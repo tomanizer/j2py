@@ -221,6 +221,8 @@ boundary clear:
 ANTHROPIC_API_KEY=... j2py translate src/main/java/com/acme/OrderService.java
 ```
 
+Without a key, run `ant auth login` once; j2py then uses that Anthropic CLI profile.
+
 Anthropic is the default provider and uses `claude-sonnet-5-5` unless config or `--model`
 selects another model.
 
