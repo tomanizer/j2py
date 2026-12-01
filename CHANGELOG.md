@@ -7,7 +7,25 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-01
+
+0.9.0 is a beta minor release after 0.8.1. It adds dependency-boundary triage to
+`j2py doctor`, tiered output validation, a crash-resilience fuzz gate, faster directory
+scheduling, a unified wiring sidecar contract, and a batch of rule-layer correctness
+fixes, while moving framework lowering behind a single plugin seam. See
+`docs/releases/0.9.0/RELEASE_NOTES.md`.
+
 ### Added
+- `j2py doctor` now builds a project-wide dependency registry: a Java symbol index,
+  total import-boundary classification (configured, project-owned, project wildcard, JDK
+  lowering, framework/platform boundary, third-party dependency, unknown external),
+  deterministic Maven `pom.xml` dependency metadata without running Maven or using the
+  network, advisory `translation_closure` recommendations, observed-only
+  `stub_candidates` for stub generation, and matching HTML, `doctor diff`, and SARIF
+  reporting surfaces (#808, #829, #830, #831, #832, #833, #834, #835).
+- A deterministic crash-resilience gate runs parse, analysis, and rule translation over
+  every committed Java fixture plus seeded mutations, with `J2PY_FUZZ_ROUNDS` for deeper
+  local runs (#804).
 - A reproducible `make perf-baseline` harness now generates performance baseline JSON
   and Markdown from committed fixtures, with quick-mode smoke coverage in the release
   baseline tests (#801).
@@ -24,6 +42,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `dmypy` usage through `validation_use_mypy_daemon` or `J2PY_VALIDATE_DAEMON=1` (#802).
 
 ### Changed
+- **Breaking CLI change:** `j2py doctor` is now a command group with `assess`, `gate`,
+  `diff`, and `advise` subcommands. Replace `j2py doctor <path> ...` with
+  `j2py doctor assess <path> ...`; the bare 0.8.1 form now fails with
+  `No such command` (#765, #772).
 - Directory translation now uses dependency-counting scheduling and parallel
   parse/symbol extraction, letting independent subtrees progress without waiting for a
   slow dependency wave to finish (#800).
@@ -42,6 +64,15 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 - `j2py-wire` subcommands now share one exit-code contract: `0` for clean runs, `1` for
   warnings only, and `2` for errors. `list`, `ingest`, `generate`, and `validate` all
   report loader, ingest, and validation diagnostics through that scheme (#797).
+- Wiring sidecar Pydantic models now live in the neutral `j2py.wiring_contract` module;
+  `j2py.wire.schema` remains a compatibility re-export, and sidecar schema versioning is
+  documented in `docs/WIRING.md` (#813).
+- Spring/JPA/JDBC, Bean Validation, SQLAlchemy, annotation-map, and JDBC RowMapper
+  lowering now live under `j2py.framework_plugins`, reached from core translation only
+  through `j2py.translate.framework_dispatch`. The moved modules were internal; code
+  importing them from their old `j2py.translate.*` paths must update imports (#837).
+- Corpus and LLM harvest operational scripts moved from `scripts/` to `tools/`; Makefile
+  target names are unchanged (#840).
 
 ### Fixed
 - Defaultless Java switch expressions now lower deterministically instead of leaving a
@@ -61,6 +92,11 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   or access-order semantics remain explicit (#778).
 - Java character literals containing quote characters now emit safe Python strings, and
   selected Guava precondition static-import calls lower deterministically (#790).
+- Incremental translation now retranslates unchanged files whose state entry is missing
+  instead of reporting them as perfect-confidence skips, and carries confidence and
+  `used_llm` provenance across skipped runs (#803).
+- `j2py doctor` no longer lets a project class with the same simple name hide an
+  unrelated external import; project import ownership is now fully qualified (#809).
 
 ## 0.8.1 - 2026-06-29
 
