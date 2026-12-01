@@ -134,9 +134,9 @@ Built-in LLM model defaults are intentionally provider-specific:
 
 | Provider | Default model policy |
 |----------|----------------------|
-| `anthropic` | Defaults to `claude-sonnet-5` for quality/cost-balanced translation. |
+| `anthropic` | Defaults to `claude-sonnet-5-5` for quality/cost-balanced translation. |
 | `gemini` | Defaults to `gemini-3.5-flash`. |
-| `openai` | No built-in default; pass `model` or `--model` because endpoint model IDs are deployment-specific. |
+| `openai` | Defaults to `gpt-6.2-sol` when calls go to OpenAI's API (`api.openai.com`, the default when no base URL is set). Other OpenAI-compatible endpoints have no default; pass `model` or `--model` because endpoint model IDs are deployment-specific. |
 
 ## Validation config
 

@@ -7,6 +7,22 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ## Unreleased
 
+### Added
+- `--llm-provider openai` now defaults to `gpt-6.2-sol` when calls go to OpenAI's API (no
+  base URL, or `api.openai.com`); other OpenAI-compatible endpoints still require an
+  explicit model. Requests to OpenAI's API send `max_completion_tokens` instead of the
+  deprecated `max_tokens` (ADR 0027).
+- `make llm-default-check` reports newer Claude Sonnet or GPT Sol models than the built-in
+  defaults during release prep; it calls provider APIs and is not part of `make check`.
+
+### Changed
+- The default Anthropic LLM model is now `claude-sonnet-5-5` (ADR 0027).
+
+### Fixed
+- Anthropic LLM responses that start with `thinking` blocks no longer fail with
+  `Unexpected response block type`; j2py now reads all `text` blocks. A `refusal` stop
+  reason raises `LLMRefusalError` and is not retried or cached.
+
 ## 0.9.0 - 2026-12-01
 
 0.9.0 is a beta minor release after 0.8.1. It adds dependency-boundary triage to

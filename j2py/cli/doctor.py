@@ -396,7 +396,7 @@ def advise(
         cfg = cfg.model_copy(update={"llm_base_url": llm_base_url})
     try:
         resolved_provider, resolved_model = resolve_llm_options(cfg, provider, model)
-        resolved_model = resolve_model(resolved_provider, resolved_model)
+        resolved_model = resolve_model(resolved_provider, resolved_model, cfg.llm_base_url)
     except ValueError as exc:
         console.print(f"[red]Error:[/red] {exc}")
         raise typer.Exit(code=2) from exc

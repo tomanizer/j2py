@@ -307,7 +307,7 @@ def _translate_parsed_file(
             java_source=java_source,
             skeleton=skeleton,
             final_python=python_source,
-            model=resolve_model(llm_provider, model),
+            model=resolve_model(llm_provider, model, cfg.llm_base_url),
             coverage=coverage,
             diagnostics=skeleton_result.diagnostics,
             pre_validation=skeleton_pre_validation,

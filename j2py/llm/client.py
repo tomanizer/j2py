@@ -8,6 +8,7 @@ import os
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
+from urllib.parse import urlparse
 
 import diskcache
 from tenacity import (
@@ -64,12 +65,18 @@ _openai_clients: dict[str | None, OpenAIClient] = {}
 
 LLMProvider = Literal["anthropic", "gemini", "openai"]
 DEFAULT_MODELS: dict[Literal["anthropic", "gemini"], str] = {
-    "anthropic": "claude-sonnet-5",
+    "anthropic": "claude-sonnet-5-5",
     "gemini": "gemini-3.5-flash",
 }
+# Built-in OpenAI default. It applies only to OpenAI's own API endpoint; other
+# OpenAI-compatible endpoints use deployment-specific model IDs and still require an
+# explicit model. See ADR 0026.
+DEFAULT_OPENAI_MODEL = "gpt-6.2-sol"
+OPENAI_API_HOST = "api.openai.com"
 MODEL_HELP = (
     f"LLM model ID. Defaults: anthropic={DEFAULT_MODELS['anthropic']}, "
-    f"gemini={DEFAULT_MODELS['gemini']}; openai requires an explicit model."
+    f"gemini={DEFAULT_MODELS['gemini']}, openai={DEFAULT_OPENAI_MODEL} on "
+    f"{OPENAI_API_HOST}; other OpenAI-compatible endpoints require an explicit model."
 )
 
 
@@ -79,6 +86,14 @@ class LLMTruncationError(RuntimeError):
     Retrying does not help (the same oversized class deterministically overruns the budget),
     so this is excluded from the tenacity retry policy. The class must be split or sent in
     smaller units. The truncated text is never cached.
+    """
+
+
+class LLMRefusalError(RuntimeError):
+    """Raised when the provider declined the request (Anthropic ``stop_reason: refusal``).
+
+    Retrying the identical request is not expected to succeed, so this is excluded from
+    the tenacity retry policy. The refusal is never cached.
     """
 
 
@@ -188,6 +203,19 @@ def _resolve_openai_base_url(base_url: str | None) -> str | None:
     return stripped or None
 
 
+def is_openai_api_endpoint(base_url: str | None = None) -> bool:
+    """Return whether OpenAI-compatible calls go to OpenAI's own API.
+
+    ``base_url`` falls back to ``OPENAI_BASE_URL``; no configured URL means the OpenAI
+    SDK default, which is OpenAI's API.
+    """
+    load_repo_dotenv()
+    resolved = _resolve_openai_base_url(base_url)
+    if resolved is None:
+        return True
+    return urlparse(resolved).hostname == OPENAI_API_HOST
+
+
 def get_openai_client(base_url: str | None = None) -> OpenAIClient:
     load_repo_dotenv()
     api_key = os.environ.get("OPENAI_API_KEY")
@@ -203,16 +231,22 @@ def get_openai_client(base_url: str | None = None) -> OpenAIClient:
     return _openai_clients[resolved_base_url]
 
 
-def resolve_model(provider: LLMProvider, model: str | None) -> str:
+def resolve_model(
+    provider: LLMProvider,
+    model: str | None,
+    base_url: str | None = None,
+) -> str:
     if model:
         return model
     if provider in ("anthropic", "gemini"):
         return DEFAULT_MODELS[provider]
     if provider == "openai":
+        if is_openai_api_endpoint(base_url):
+            return DEFAULT_OPENAI_MODEL
         raise ValueError(
-            "OpenAI-compatible LLM provider requires an explicit --model value because "
-            "endpoint model IDs are deployment-specific; set model in config or pass "
-            "--model provider-model-id"
+            "OpenAI-compatible LLM provider requires an explicit --model value for "
+            f"endpoints other than {OPENAI_API_HOST} because endpoint model IDs are "
+            "deployment-specific; set model in config or pass --model provider-model-id"
         )
     raise ValueError(f"Unsupported LLM provider: {provider}")
 
@@ -341,7 +375,7 @@ def _system_text(system: list[TextPromptBlock]) -> str:
     stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=1, min=2, max=30),
     retry=retry_if_not_exception_type(
-        (LLMTruncationError, MissingGeminiExtraError, MissingOpenAIExtraError)
+        (LLMTruncationError, LLMRefusalError, MissingGeminiExtraError, MissingOpenAIExtraError)
     ),
 )
 def translate_with_llm(
@@ -381,7 +415,7 @@ def translate_with_llm(
         validation_feedback=validation_feedback,
         previous_python=previous_python,
     )
-    resolved_model = resolve_model(provider, model)
+    resolved_model = resolve_model(provider, model, base_url)
     endpoint = cache_endpoint_identity(provider, base_url)
 
     key = _cache_key(
@@ -453,7 +487,7 @@ def advise_with_doctor_assessment(
         raise ValueError("unsupported advice output format")
 
     system, messages = build_doctor_advice_prompt(evidence_json=evidence)
-    resolved_model = resolve_model(provider, model)
+    resolved_model = resolve_model(provider, model, base_url)
     endpoint = cache_endpoint_identity(provider, base_url)
 
     key = _advice_cache_key(
@@ -503,7 +537,7 @@ def advise_with_doctor_assessment(
     stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=1, min=2, max=30),
     retry=retry_if_not_exception_type(
-        (LLMTruncationError, MissingGeminiExtraError, MissingOpenAIExtraError)
+        (LLMTruncationError, LLMRefusalError, MissingGeminiExtraError, MissingOpenAIExtraError)
     ),
 )
 def review_translation_with_llm(
@@ -535,7 +569,7 @@ def review_translation_with_llm(
         source_path=source_path,
         output_path=output_path,
     )
-    resolved_model = resolve_model(provider, model)
+    resolved_model = resolve_model(provider, model, base_url)
     endpoint = cache_endpoint_identity(provider, base_url)
     key = _review_cache_key(
         provider=provider,
@@ -609,10 +643,20 @@ def _translate_with_anthropic(
             "would emit broken Python. Split the class into smaller units before retrying."
         )
 
-    first_block = response.content[0]
-    if not isinstance(first_block, anthropic.types.TextBlock):
-        raise RuntimeError(f"Unexpected response block type: {type(first_block)}")
-    return _strip_fences(first_block.text)
+    if getattr(response, "stop_reason", None) == "refusal":
+        raise LLMRefusalError(
+            "Anthropic declined the LLM request (stop_reason: refusal); the rule-layer "
+            "output is kept. Retry with a different --model if the class needs LLM help."
+        )
+
+    # Current Claude models think by default, so the response can start with thinking
+    # blocks; the translation is the concatenated text blocks.
+    text = "".join(
+        block.text for block in response.content if isinstance(block, anthropic.types.TextBlock)
+    )
+    if not text:
+        raise RuntimeError("Anthropic response did not include text output")
+    return _strip_fences(text)
 
 
 def _translate_with_gemini(*, model: str, system_text: str, contents: str) -> str:
@@ -660,13 +704,21 @@ def _translate_with_openai(
     base_url: str | None,
 ) -> str:
     client = get_openai_client(base_url)
+    # OpenAI's API deprecates ``max_tokens`` in favor of ``max_completion_tokens`` (which
+    # also bounds reasoning tokens); other OpenAI-compatible servers commonly accept only
+    # ``max_tokens``.
+    token_limit: dict[str, int] = (
+        {"max_completion_tokens": MAX_OUTPUT_TOKENS}
+        if is_openai_api_endpoint(base_url)
+        else {"max_tokens": MAX_OUTPUT_TOKENS}
+    )
     response = client.chat.completions.create(
         model=model,
         messages=[
             {"role": "system", "content": system_text},
             {"role": "user", "content": contents},
         ],
-        max_tokens=MAX_OUTPUT_TOKENS,
+        **token_limit,
     )
     choices = getattr(response, "choices", None)
     if not choices:

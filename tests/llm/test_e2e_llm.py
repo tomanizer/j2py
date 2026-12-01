@@ -226,7 +226,7 @@ def _assert_greeter_translation(result: str) -> None:
 @LIVE_LLM
 def test_prompt_cache_reports_second_call_cache_hit() -> None:
     """Two identical direct SDK calls should create then read the system prompt cache."""
-    from j2py.llm.client import get_client
+    from j2py.llm.client import DEFAULT_MODELS, get_client
     from j2py.llm.prompts import build_translation_prompt
 
     java = "public class CacheProbe { public int value() { return 1; } }"
@@ -234,7 +234,7 @@ def test_prompt_cache_reports_second_call_cache_hit() -> None:
         java_source=java,
         partial_python="class CacheProbe:\n    def value(self) -> int:\n        pass\n",
     )
-    model = os.environ.get("J2PY_LIVE_LLM_MODEL", "claude-sonnet-5")
+    model = os.environ.get("J2PY_LIVE_LLM_MODEL", DEFAULT_MODELS["anthropic"])
 
     first = get_client().messages.create(
         model=model,

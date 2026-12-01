@@ -1,7 +1,7 @@
 # ADR 0026 — Review LLM default models each release
 
 **Date:** 2026-07-04
-**Status:** Accepted
+**Status:** Accepted, amended by [ADR 0027](0027-openai-api-default-model-and-default-checks.md)
 
 ## Context
 

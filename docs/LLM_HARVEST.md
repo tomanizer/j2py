@@ -103,7 +103,8 @@ Tags are **approximate** — always read the diff before implementing a rule.
   live Gemini probes.
 - `ANTHROPIC_API_KEY` for `make test-llm-e2e` (Anthropic probes)
 - Optional OpenAI-compatible live translation uses `OPENAI_API_KEY`, the `openai` extra,
-  an explicit model, and optionally `OPENAI_BASE_URL` / `--llm-base-url`. The Makefile
+  and optionally `OPENAI_BASE_URL` / `--llm-base-url`; OpenAI's own API defaults to
+  `gpt-6.2-sol`, other endpoints need an explicit model. The Makefile
   harvest presets remain Gemini-oriented.
 - Optional: `gh` CLI authenticated for `make harvest-promote-issues`
 - See [README](../README.md) live LLM section for key setup

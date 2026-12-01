@@ -1,4 +1,4 @@
-.PHONY: help check lint format typecheck test test-equivalence equivalence-report equivalence-surface-floor-check test-behavior test-targets test-spring-smoke test-llm-e2e test-llm-gemini-e2e harvest-equivalence harvest-run harvest-gemini harvest-triage harvest-suggest-targets harvest-prune harvest-queue harvest-promote harvest-promote-issues harvest-promote-dry harvest-pipeline harvest-llm perf-baseline test-cov test-ci-py311 test-ci-py312 \
+.PHONY: help check lint format typecheck llm-default-check test test-equivalence equivalence-report equivalence-surface-floor-check test-behavior test-targets test-spring-smoke test-llm-e2e test-llm-gemini-e2e harvest-equivalence harvest-run harvest-gemini harvest-triage harvest-suggest-targets harvest-prune harvest-queue harvest-promote harvest-promote-issues harvest-promote-dry harvest-pipeline harvest-llm perf-baseline test-cov test-ci-py311 test-ci-py312 \
 	corpus-list-presets corpus-clone-all corpus-hotspots \
 	corpus-spring corpus-spring-smoke corpus-spring-update-baseline \
 	corpus-petclinic corpus-petclinic-clone corpus-petclinic-check corpus-petclinic-dense-check corpus-petclinic-update-baseline \
@@ -353,6 +353,9 @@ lock-check:  ## Fail when uv.lock is out of date with pyproject.toml
 
 version-check:  ## Fail when pyproject.toml and j2py.__version__ disagree
 	uv run python scripts/packaging/check_release_versions.py
+
+llm-default-check:  ## Release prep: report newer Sonnet/GPT Sol models than the built-in LLM defaults (calls provider APIs)
+	uv run --extra openai python scripts/packaging/check_llm_defaults.py
 
 import-smoke:  ## Verify core imports and CLI entry point
 	uv run python -c "import j2py; import j2py.parse.java_ast; import j2py.translate.rules.types"
