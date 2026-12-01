@@ -13,7 +13,12 @@ from tenacity import RetryError
 
 from j2py.config.loader import ConfigLoader
 from j2py.dotenv import load_repo_dotenv
-from j2py.llm.client import LLMProvider, gemini_api_key_problem, resolve_model
+from j2py.llm.client import (
+    LLMProvider,
+    anthropic_credentials_available,
+    gemini_api_key_problem,
+    resolve_model,
+)
 from j2py.llm.harvest import harvest_records_path, llm_harvest_enabled
 from j2py.llm.usage import (
     begin_usage_session,
@@ -97,10 +102,14 @@ def select_paths(
 
 def require_api_key(provider: LLMProvider) -> None:
     load_repo_dotenv()
+    if provider == "anthropic" and anthropic_credentials_available():
+        return
     env_var = "GEMINI_API_KEY" if provider == "gemini" else "ANTHROPIC_API_KEY"
     value = os.environ.get(env_var)
     if not value:
         print(f"ERROR: {env_var} is not set.", file=sys.stderr)
+        if provider == "anthropic":
+            print("  Or run `ant auth login` to use an Anthropic CLI profile.", file=sys.stderr)
         print(
             "  Use .env in this checkout, set J2PY_CORPUS_ROOT to a checkout with .env, "
             "or export in shell",

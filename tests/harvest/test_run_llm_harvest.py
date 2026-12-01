@@ -272,6 +272,29 @@ def test_require_api_key_exits_when_gemini_key_missing(
     assert "GEMINI_API_KEY" in capsys.readouterr().err
 
 
+def test_require_api_key_accepts_anthropic_cli_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(harvest, "load_repo_dotenv", lambda: None)
+    monkeypatch.setattr(harvest, "anthropic_credentials_available", lambda: True)
+
+    harvest.require_api_key("anthropic")
+
+
+def test_require_api_key_exits_without_anthropic_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(harvest, "load_repo_dotenv", lambda: None)
+    monkeypatch.setattr(harvest, "anthropic_credentials_available", lambda: False)
+    with pytest.raises(SystemExit) as exc:
+        harvest.require_api_key("anthropic")
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "ANTHROPIC_API_KEY" in err
+    assert "ant auth login" in err
+
+
 def test_require_api_key_exits_when_gemini_key_is_oauth_token(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

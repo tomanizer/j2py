@@ -66,7 +66,15 @@ j2py-wire --help
 python -c "import fastapi, sqlalchemy, httpx, pydantic_settings"
 ```
 
-The base package includes the Anthropic client. LLM translation requires an API key:
+The base package includes the Anthropic client. LLM translation needs provider
+credentials. For Anthropic, either sign in once with the Anthropic CLI, which stores a
+profile under `~/.config/anthropic/` that j2py picks up automatically:
+
+```bash
+ant auth login
+```
+
+or export API keys:
 
 ```bash
 export ANTHROPIC_API_KEY=...
@@ -74,6 +82,10 @@ export GEMINI_API_KEY=...
 export OPENAI_API_KEY=...
 export OPENAI_BASE_URL=https://openai-compatible.example/v1  # optional
 ```
+
+An exported `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) takes precedence over an
+`ant auth login` profile, following the Anthropic SDK order. If the key is stale, unset it
+to fall back to the profile; `ant auth status` shows which credential is active.
 
 Rule-only translation, `j2py doctor`, and corpus scoreboards do not call live LLM APIs.
 

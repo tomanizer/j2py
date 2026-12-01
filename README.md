@@ -236,10 +236,13 @@ extension package under `packages/j2py-vscode` for editor-triggered translation,
 side-by-side review, TODO diagnostics, and status-bar confidence. See
 [docs/VS_CODE.md](docs/VS_CODE.md) before relying on it in a migration workflow.
 
-LLM completion with the default Anthropic provider (requires `ANTHROPIC_API_KEY`):
+LLM completion with the default Anthropic provider (requires `ANTHROPIC_API_KEY` or an
+Anthropic CLI login via `ant auth login`):
 
 ```bash
 ANTHROPIC_API_KEY=... uv run j2py translate SomeClass.java
+# or, with no key: ant auth login, then
+uv run j2py translate SomeClass.java
 ```
 
 LLM completion with Gemini Flash requires the optional Gemini extra plus
@@ -336,7 +339,7 @@ Hygiene docs plus source-framework-specific guides.
 On-demand live LLM evaluation and harvest (excluded from `make check`):
 
 ```bash
-make test-llm-e2e              # Anthropic live probes; requires ANTHROPIC_API_KEY
+make test-llm-e2e              # Anthropic live probes; ANTHROPIC_API_KEY or `ant auth login`
 make test-llm-gemini-e2e       # Gemini live probe; requires GEMINI_API_KEY
 make harvest-promote-dry        # triage + draft pattern-family issues; no LLM
 make harvest-promote            # queue → Gemini batch → triage → draft issues

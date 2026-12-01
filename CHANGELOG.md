@@ -8,6 +8,11 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 ## Unreleased
 
 ### Added
+- Anthropic LLM calls now work with an Anthropic CLI login (`ant auth login`) as well as
+  `ANTHROPIC_API_KEY`: j2py lets the Anthropic SDK resolve credentials (API key, auth
+  token, `ant` profile, workload identity federation), and `make test-llm-e2e`,
+  `make llm-default-check`, the LLM harvest runner, and `scripts/explore_llm.py` accept a
+  profile in place of a key.
 - `--llm-provider openai` now defaults to `gpt-6.2-sol` when calls go to OpenAI's API (no
   base URL, or `api.openai.com`); other OpenAI-compatible endpoints still require an
   explicit model. Requests to OpenAI's API send `max_completion_tokens` instead of the

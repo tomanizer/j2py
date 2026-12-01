@@ -41,6 +41,13 @@ Current built-in defaults live in `j2py.llm.client.DEFAULT_MODELS`:
 | `gemini` | `gemini-3.5-flash` |
 | `openai` | `DEFAULT_OPENAI_MODEL` (`gpt-6.2-sol`) for OpenAI's API only; other endpoint model IDs are deployment-specific and must be explicit. |
 
+Anthropic credentials are resolved by the SDK, not by j2py: `get_client()` constructs
+`anthropic.Anthropic()` without an explicit key, so `ANTHROPIC_API_KEY`,
+`ANTHROPIC_AUTH_TOKEN`, an `ant auth login` profile, and workload identity federation all
+work, in that order. `anthropic_credentials_available()` runs the same chain for
+preflight checks (CLI scripts, harvest, live tests); gate on it instead of reading
+`ANTHROPIC_API_KEY` directly.
+
 Anthropic responses are read by concatenating `text` blocks, because current Claude
 models think by default and may return `thinking` blocks first. A `stop_reason` of
 `refusal` raises `LLMRefusalError`, which is neither retried nor cached. Requests to

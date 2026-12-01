@@ -79,7 +79,7 @@ Run only when explicitly requested or necessary:
 
 | Gate | Requirement |
 |------|-------------|
-| `make test-llm-e2e` | `ANTHROPIC_API_KEY`; live provider call. |
+| `make test-llm-e2e` | `ANTHROPIC_API_KEY` or `ant auth login` profile; live provider call. |
 | `make test-llm-gemini-e2e` | `GEMINI_API_KEY`; live provider call. |
 | `npm ci` in `packages/j2py-vscode` | Network unless cached. |
 | `npm run package` in `packages/j2py-vscode` | VSIX package smoke. |

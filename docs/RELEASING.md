@@ -38,8 +38,9 @@ harvest workflows.
    make llm-default-check
    ```
 
-   It lists the Anthropic and OpenAI model catalogs (using `ANTHROPIC_API_KEY` and
-   `OPENAI_API_KEY`; a provider without a key is skipped) and exits non-zero when a newer
+   It lists the Anthropic and OpenAI model catalogs (using `ANTHROPIC_API_KEY` or an
+   `ant auth login` profile, and `OPENAI_API_KEY`; a provider without credentials is
+   skipped) and exits non-zero when a newer
    Sonnet or GPT Sol model than the default exists, or a default has left the catalog.
    Bump `DEFAULT_MODELS` / `DEFAULT_OPENAI_MODEL` in `j2py/llm/client.py` with docs and
    changelog updates, or record why the current default stays.

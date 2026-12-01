@@ -133,3 +133,20 @@ def test_catalogs_are_pinned_to_provider_apis(monkeypatch) -> None:
     assert SCRIPT["openai_catalog"]() == []
     assert seen["anthropic"] == {"base_url": "https://api.anthropic.com"}
     assert seen["openai"] == {"base_url": "https://api.openai.com/v1"}
+
+
+def test_anthropic_cli_profile_counts_as_credentials() -> None:
+    lines: list[str] = []
+    status = run(
+        catalogs={"anthropic": lambda: [CatalogModel(DEFAULT_MODELS["anthropic"], 1.0)]},
+        env={},
+        out=lines.append,
+        extra_credentials={"anthropic": lambda: True},
+    )
+
+    assert status == 0
+    assert (
+        lines[0]
+        == f"anthropic: ok, default {DEFAULT_MODELS['anthropic']} is the newest in its line"
+    )
+    assert lines[1].startswith("openai: skipped")
