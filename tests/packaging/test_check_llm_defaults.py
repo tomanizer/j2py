@@ -106,3 +106,30 @@ def test_provider_error_reports_type_and_status_without_message() -> None:
     expected = "openai: ERROR could not list models: AuthError (HTTP 401); check OPENAI_API_KEY"
     assert expected in lines
     assert not any("sk-proj" in line for line in lines)
+
+
+def test_catalogs_are_pinned_to_provider_apis(monkeypatch) -> None:
+    import sys
+    from types import ModuleType, SimpleNamespace
+
+    seen: dict[str, Any] = {}
+
+    def factory(name: str) -> Any:
+        def build(**kwargs: Any) -> SimpleNamespace:
+            seen[name] = kwargs
+            return SimpleNamespace(models=SimpleNamespace(list=lambda: []))
+
+        return build
+
+    anthropic_mod = ModuleType("anthropic")
+    anthropic_mod.Anthropic = factory("anthropic")  # type: ignore[attr-defined]
+    openai_mod = ModuleType("openai")
+    openai_mod.OpenAI = factory("openai")  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "anthropic", anthropic_mod)
+    monkeypatch.setitem(sys.modules, "openai", openai_mod)
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:8000/v1")
+
+    assert SCRIPT["anthropic_catalog"]() == []
+    assert SCRIPT["openai_catalog"]() == []
+    assert seen["anthropic"] == {"base_url": "https://api.anthropic.com"}
+    assert seen["openai"] == {"base_url": "https://api.openai.com/v1"}

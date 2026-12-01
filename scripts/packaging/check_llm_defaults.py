@@ -22,10 +22,15 @@ from datetime import datetime
 from typing import Any
 
 from j2py.dotenv import load_repo_dotenv
-from j2py.llm.client import DEFAULT_MODELS, DEFAULT_OPENAI_MODEL
+from j2py.llm.client import DEFAULT_MODELS, DEFAULT_OPENAI_MODEL, OPENAI_API_HOST
 
 ANTHROPIC_SONNET = re.compile(r"^claude-sonnet-\d+(?:-\d+)?$")
 OPENAI_SOL = re.compile(r"^gpt-\d+(?:\.\d+)?-sol$")
+# Pin the catalogs to the providers' own APIs: the SDKs otherwise honor
+# ANTHROPIC_BASE_URL / OPENAI_BASE_URL, which may point at a proxy or an
+# OpenAI-compatible server whose catalog is not the one the defaults track.
+ANTHROPIC_API_URL = "https://api.anthropic.com"
+OPENAI_API_URL = f"https://{OPENAI_API_HOST}/v1"
 
 
 @dataclass(frozen=True)
@@ -76,7 +81,7 @@ def anthropic_catalog() -> list[CatalogModel]:
 
     return [
         CatalogModel(id=model.id, created=_timestamp(model.created_at))
-        for model in anthropic.Anthropic().models.list()
+        for model in anthropic.Anthropic(base_url=ANTHROPIC_API_URL).models.list()
     ]
 
 
@@ -85,7 +90,7 @@ def openai_catalog() -> list[CatalogModel]:
 
     return [
         CatalogModel(id=model.id, created=_timestamp(model.created))
-        for model in OpenAI().models.list()
+        for model in OpenAI(base_url=OPENAI_API_URL).models.list()
     ]
 
 
