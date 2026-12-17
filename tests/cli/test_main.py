@@ -2877,3 +2877,73 @@ def test_incremental_keeps_review_evidence(tmp_path: Path) -> None:
     del data["files"]["Code.java"]["evidence"]
     state.write_text(json.dumps(data))
     assert "1 re-translated" in runner.invoke(app, args).output
+
+
+@pytest.mark.parametrize("change", ["delete", "rename", "package"])
+@pytest.mark.parametrize("edited", [True, False])
+def test_stale_output_policy(tmp_path: Path, change: str, edited: bool) -> None:
+    source = tmp_path / "src"
+    source.mkdir()
+    java = source / "Old.java"
+    java.write_text("public class Old {}")
+    output = tmp_path / "out"
+    runner = CliRunner()
+    args = [
+        "translate",
+        str(source),
+        "-o",
+        str(output),
+        "--incremental",
+        "--no-llm",
+        "--no-validate",
+        "--json",
+    ]
+    assert runner.invoke(app, args).exit_code == 0
+    old = output / "Old.py"
+    untracked = output / "Other.py"
+    untracked.write_text("# mine")
+    if edited:
+        old.write_text("# reviewed")
+    if change == "package":
+        java.write_text("package moved; public class Old {}")
+    else:
+        java.unlink()
+        if change == "rename":
+            (source / "New.java").write_text("public class New {}")
+    state = output / ".j2py-state.json"
+    before = state.read_bytes()
+    preview = runner.invoke(app, [*args, "--dry-run"])
+    assert json.loads(preview.output)["stale_outputs"] == {
+        "Old.py": "edited" if edited else "clean"
+    }
+    assert state.read_bytes() == before
+    assert runner.invoke(app, args).exit_code == 0
+    assert old.exists()
+    if change != "delete":
+        assert (output / ("New.py" if change == "rename" else "moved/Old.py")).is_file()
+    assert runner.invoke(app, [*args, "--remove-stale", "Other.py"]).exit_code == 1
+    result = runner.invoke(app, [*args, "--remove-stale", "Old.py"])
+    if edited:
+        assert result.exit_code == 1
+        assert old.read_text() == "# reviewed"
+    else:
+        assert result.exit_code == 0
+        assert not old.exists()
+    assert untracked.read_text() == "# mine"
+
+
+def test_stale_case_only_rename_and_live_alias(tmp_path: Path) -> None:
+    from j2py.state import stale_outputs, state_path
+
+    old = tmp_path / "Old.py"
+    old.write_text("original")
+    state_path(tmp_path).write_text(json.dumps({"stale_outputs": {"Old.py": "original"}}))
+    new = tmp_path / "old.py"
+    if new.exists():
+        assert not stale_outputs(tmp_path, {new})
+    else:
+        new.write_text("new")
+        assert stale_outputs(tmp_path, {new}) == {"Old.py": "original"}
+    alias = tmp_path / "alias.py"
+    alias.hardlink_to(old)
+    assert not stale_outputs(tmp_path, {alias})

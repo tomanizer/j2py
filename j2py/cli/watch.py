@@ -154,6 +154,11 @@ def run_watch_translation(
         check_incremental_outputs(batch, source, output)
         write_directory_translation_results(batch, cfg)
         emit_runtime_module(output, [result.python_source for result in batch.files])
+        from j2py.state import stale_outputs, stale_status
+
+        active = {r.output_path for r in batch.files if r.output_path is not None}
+        for key, digest in stale_outputs(output, active).items():
+            typer.echo(f"Stale output ({stale_status(output, key, digest)}): {key}")
         refresh_directory_state(batch, source_root=source, output_root=output)
         timestamp = time.strftime("%H:%M:%S")
         console.print(

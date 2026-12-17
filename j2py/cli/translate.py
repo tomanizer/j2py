@@ -101,6 +101,9 @@ def translate(
         "--incremental",
         help="Skip unchanged directory files using .j2py-state.json.",
     ),
+    remove_stale: str | None = typer.Option(
+        None, "--remove-stale", help="Remove one unchanged stale Python output by relative path."
+    ),
     overwrite_edits: bool = typer.Option(
         False, "--overwrite-edits", help="Allow incremental regeneration over edited Python files."
     ),
@@ -123,6 +126,8 @@ def translate(
     ),
 ) -> None:
     """Translate a Java file or directory tree to Python."""
+    if remove_stale is not None and not (incremental and source.is_dir()):
+        raise typer.BadParameter("--remove-stale requires an incremental directory run")
     if not source.exists():
         console.print(f"[red]Error:[/red] source path not found: {source}")
         raise typer.Exit(code=1)
@@ -152,6 +157,7 @@ def translate(
             review_report,
             incremental,
             overwrite_edits,
+            remove_stale,
             workers,
             llm_concurrency,
             json_output,
@@ -348,7 +354,7 @@ def refresh_directory_state(
     source_root: Path,
     output_root: Path,
 ) -> None:
-    from j2py.state import entry_from_result, load_state, save_state, source_key
+    from j2py.state import entry_from_result, load_state, save_state, source_key, stale_outputs
 
     previous_entries = load_state(output_root)
     entries = {}
@@ -362,7 +368,8 @@ def refresh_directory_state(
                 source_root=source_root,
                 output_root=output_root,
             )
-    save_state(output_root, entries)
+    active = {output_root / entry.output_path for entry in entries.values()}
+    save_state(output_root, entries, stale=stale_outputs(output_root, active))
 
 
 def write_review_report(path: Path, results: list[TranslationResult]) -> None:
@@ -402,6 +409,7 @@ def _translate_dir(
     review_report: Path | None,
     incremental: bool,
     overwrite_edits: bool,
+    remove_stale: str | None,
     workers: int | None,
     llm_concurrency: int | None,
     json_output: bool,
@@ -409,7 +417,7 @@ def _translate_dir(
     from j2py.pipeline import translate_directory
 
     java_files = sorted(source.rglob("*.java"))
-    if not java_files:
+    if not java_files and not incremental:
         console.print("[yellow]No .java files found.[/yellow]")
         return
 
@@ -429,11 +437,27 @@ def _translate_dir(
         llm_concurrency=llm_concurrency or cfg.llm_concurrency,
         incremental=incremental,
     )
+    from j2py.state import stale_outputs, stale_status
+
+    active = {r.output_path for r in batch.files if r.output_path is not None}
+    stale = stale_outputs(output, active) if incremental else {}
+    statuses = {key: stale_status(output, key, digest) for key, digest in stale.items()}
+    if remove_stale is not None and statuses.get(remove_stale) != "clean":
+        message = "Removal requires a clean, previously generated stale Python path."
+        typer.echo(
+            json.dumps({"error": message, "stale_outputs": statuses}) if json_output else message
+        )
+        raise typer.Exit(code=1)
     if incremental and not overwrite_edits and not dry_run:
         check_incremental_outputs(batch, source, output, json_output=json_output)
     if json_output:
-        typer.echo(json.dumps(directory_payload(batch), indent=2, sort_keys=True))
+        payload = directory_payload(batch)
+        if incremental:
+            payload["stale_outputs"] = statuses
+        typer.echo(json.dumps(payload, indent=2, sort_keys=True))
     else:
+        for key, status in statuses.items():
+            typer.echo(f"Stale output ({status}): {key}")
         console.print("[bold]Translation order:[/bold]")
         for index, path in enumerate(batch.order, start=1):
             console.print(f"  {index}. {path.relative_to(source)}")
@@ -472,6 +496,13 @@ def _translate_dir(
             [result.python_source for result in batch.files],
             quiet=json_output,
         )
+        if remove_stale is not None and not any(
+            result_has_blocking_issues(r, validate=validate) for r in batch.files
+        ):
+            if stale_status(output, remove_stale, stale[remove_stale]) != "clean":
+                typer.echo("Stale file changed during translation. Removal cancelled.", err=True)
+                raise typer.Exit(code=1)
+            (output / remove_stale).unlink()
         refresh_directory_state(batch, source_root=source, output_root=output)
         if report is not None:
             from j2py.reporting.report import write_translation_report

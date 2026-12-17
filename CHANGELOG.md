@@ -18,6 +18,7 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   edited Python. Review conflicts before opting into `--overwrite-edits`.
 
 ### Added
+- Incremental translation reports stale generated Python and accepts an explicit clean path for removal.
 - Anthropic LLM calls now work with an Anthropic CLI login (`ant auth login`) as well as
   `ANTHROPIC_API_KEY`: j2py lets the Anthropic SDK resolve credentials (API key, auth
   token, `ant` profile, workload identity federation), and `make test-llm-e2e`,
