@@ -181,6 +181,7 @@ def render_dashboard(entries: list[StateEntry], *, title: str) -> str:
           <th data-type="text">Validation</th>
           <th data-type="number">TODOs</th>
           <th data-type="number">Unhandled</th>
+          <th data-type="number">Semantic warnings</th>
           <th data-type="text">LLM review</th>
         </tr>
       </thead>
@@ -329,6 +330,7 @@ def _dashboard_table_row(item: StateEntry) -> str:
   <td>{validation}</td>
   <td data-value="{item.todo_count}">{item.todo_count}</td>
   <td data-value="{item.unhandled_count}">{item.unhandled_count}</td>
+  <td>{item.semantic_warning_count if item.semantic_warning_count is not None else "unknown"}</td>
   <td data-value="{item.llm_review_count}">{_dashboard_review_cell(item)}</td>
 </tr>"""
 
@@ -379,6 +381,7 @@ def _entry_payload(item: StateEntry) -> dict[str, object]:
         "validation_ok": item.validation_ok,
         "todo_count": item.todo_count,
         "unhandled_count": item.unhandled_count,
+        "semantic_warning_count": item.semantic_warning_count,
         "llm_review_ran": item.llm_review_ran,
         "llm_review_count": item.llm_review_count,
         "llm_review_error": item.llm_review_error,

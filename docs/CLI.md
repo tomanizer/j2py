@@ -351,3 +351,10 @@ plugin names), model, review and validation options. A changed digest or a legac
 entry without one triggers regeneration subject to the edit guard. State stores
 the digest only. Use a fresh output directory after changing a custom plugin's
 implementation without changing its name.
+
+Skipped files reuse previous rule diagnostics, including warning excerpts. The
+state file also stores validation errors and review findings. Treat it as private
+project data. Editing generated Python suppresses cached output checks and LLM
+findings in the incremental result. A dashboard rebuilt solely from saved state
+reflects the original generation. Legacy entries without evidence show unknown
+warning counts and regenerate on the next incremental translation.

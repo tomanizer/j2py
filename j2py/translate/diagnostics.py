@@ -166,6 +166,13 @@ class TranslationDiagnostics:
     deferred_module_lines: list[str] = field(default_factory=list)
     framework_metadata: list[FrameworkMetadataRecord] = field(default_factory=list)
 
+    # Incremental summaries retain counts without copying every handled source fragment.
+    cached_handled_count: int = 0
+
+    @property
+    def handled_count(self) -> int:
+        return self.cached_handled_count + len(self.handled)
+
     def record(
         self,
         node: JavaNode,
@@ -209,14 +216,14 @@ class TranslationDiagnostics:
 
     @property
     def total(self) -> int:
-        return len(self.handled) + len(self.unhandled)
+        return self.handled_count + len(self.unhandled)
 
     @property
     def coverage(self) -> float:
         """Fraction of handled vs handled+unhandled nodes (warnings do not reduce this)."""
         if self.total == 0:
             return 0.0
-        return len(self.handled) / self.total
+        return self.handled_count / self.total
 
     @property
     def semantic_warning_count(self) -> int:

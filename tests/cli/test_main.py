@@ -2844,3 +2844,37 @@ def test_incremental_translation_inputs(tmp_path: Path, monkeypatch: pytest.Monk
     del data["files"]["Price.java"]["input_fingerprint"]
     state.write_text(json.dumps(data))
     assert "1 re-translated" in run(output)
+
+
+def test_incremental_keeps_review_evidence(tmp_path: Path) -> None:
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "Code.java").write_text(
+        "public class Code { public int next(char c) { return c + 1; } }"
+    )
+    out = tmp_path / "out"
+    dashboard = tmp_path / "dashboard.html"
+    args = [
+        "translate",
+        str(source),
+        "-o",
+        str(out),
+        "--no-llm",
+        "--incremental",
+        "--dashboard",
+        str(dashboard),
+        "--validation-tier",
+        "syntax",
+    ]
+    runner = CliRunner()
+    first = json.loads(runner.invoke(app, [*args, "--json"]).output)["files"][0]
+    assert first["semantic_warnings"]
+    second = json.loads(runner.invoke(app, [*args, "--json"]).output)["files"][0]
+    assert second == {**first, "skipped": True}
+    assert "warnings=1" in runner.invoke(app, args).output
+    assert '"semantic_warning_count": 1' in dashboard.read_text()
+    state = out / ".j2py-state.json"
+    data = json.loads(state.read_text())
+    del data["files"]["Code.java"]["evidence"]
+    state.write_text(json.dumps(data))
+    assert "1 re-translated" in runner.invoke(app, args).output
