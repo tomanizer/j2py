@@ -94,6 +94,8 @@ added as sibling notes here rather than mixed into the general User Docs table.
 | [releases/0.9.0/PERFORMANCE_BASELINE.md](releases/0.9.0/PERFORMANCE_BASELINE.md) | Local translation, Spring smoke, and corpus reporting performance baseline for 0.9.0. |
 | [releases/0.9.0/DIAGNOSTICS_TODO_AUDIT.md](releases/0.9.0/DIAGNOSTICS_TODO_AUDIT.md) | Diagnostics and TODO wording audit for framework and platform boundaries. |
 | [decisions/](decisions/) | ADRs `0001` through `0025`; consult [Architecture](ARCHITECTURE.md#key-design-decisions) before changing settled policy. |
-| [decisions/AUDIT-2026-06-17.md](decisions/AUDIT-2026-06-17.md) | Latest dated maturity and gap audit snapshot. |
+| [ROADMAP.md](ROADMAP.md) | Verified Migration release outcomes, quality scoreboard and backlog. |
+| [decisions/AUDIT-2026-12-17.md](decisions/AUDIT-2026-12-17.md) | Migration safety and semantic probes at 1592ed8. |
+| [decisions/AUDIT-2026-06-17.md](decisions/AUDIT-2026-06-17.md) | June maturity and gap audit snapshot. |
 | [decisions/AUDIT-2026-06-15.md](decisions/AUDIT-2026-06-15.md) | Prior maturity and gap audit snapshot. |
 | [decisions/AUDIT-2026-06-13.md](decisions/AUDIT-2026-06-13.md) | Earliest rule-layer breadth snapshot. |

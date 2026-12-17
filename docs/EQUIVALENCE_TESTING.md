@@ -325,3 +325,16 @@ By fixture:
    vs. restricting harvest to plain JUnit assertions.
 4. **Fixture refresh cadence** — nightly vs. on-translation-change; who owns the JDK
    oracle environment in CI.
+
+## Proposed user verification workflow
+
+Start with the [six audit inputs](decisions/AUDIT-2026-12-17.md) and extend the
+existing literal-oracle and behaviour harnesses. Preserve Java signature, input,
+expected value or exception, observed result and source/output digests per case.
+Keep matching, divergent, untested and blocked results distinct. Record human
+acceptance separately so approval cannot erase a discrepancy.
+
+The first pilot should extract literal cases for a pure method, compare them
+with translated Python and retain a standalone pytest regression. Require
+explicit consent and isolation for executing project code. Ordinary assessment
+must remain static. Changing either implementation invalidates prior evidence.

@@ -169,6 +169,13 @@ SARIF 2.1.0 for code-scanning or CI artifacts. See [docs/DOCTOR.md](DOCTOR.md) a
   [ADR 0024](decisions/0024-spring-extension-boundary.md)).
 - **Round-trip Java generation** — j2py is one-way.
 
+## Migration outcomes for 1.0
+
+Reviewers must be able to preserve edits, compare fresh and incremental outputs,
+see which public methods have behavioural evidence, reproduce differences and
+retain tests. Measure these outcomes using the [roadmap scoreboard](ROADMAP.md#quality-scoreboard).
+The following engineering checks remain useful throughout development.
+
 ## Success criteria
 
 1. A class with no generics, streams, or reflection translates with rule layer only
