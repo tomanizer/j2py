@@ -262,3 +262,11 @@ Avoid:
 - [Equivalence testing](EQUIVALENCE_TESTING.md) explains behavior-oriented verification.
 - [Architecture](ARCHITECTURE.md) explains where fixture and target tests fit in the
   quality model.
+
+## December audit boundaries
+
+The [six Java outcomes](decisions/AUDIT-2026-12-17.md) are literal oracles in
+`test_audit_boundary`. The paired Probe fixture records generated source for
+review. Run `make test-targets` for pending cases. When fixing a rule, inspect
+the generated fixture diff and remove the corresponding pending mark so the
+case runs in `make check`. Preserve the original Java outcome across changes.
