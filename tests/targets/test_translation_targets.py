@@ -210,7 +210,7 @@ def _pending(issue: int):
         pytest.param("half", (-5,), -2),
         pytest.param("length", ("😀",), 2, marks=_pending(867)),
         pytest.param("label", (None,), "value=null", marks=_pending(865)),
-        pytest.param("lookup", ([10, 20], -1), IndexError, marks=_pending(864)),
+        pytest.param("lookup", ([10, 20], -1), IndexError),
     ],
 )
 def test_audit_boundary(audit_probe, method, args, expected) -> None:

@@ -487,3 +487,30 @@ def test_signed_integral_operators() -> None:
     xs = [-5, 3]
     assert calc.update(xs, 0) == 1
     assert xs == [-2, 3]
+
+
+def test_array_bounds_and_single_evaluation() -> None:
+    import pytest
+
+    from tests.equivalence.harness import load_translated_module
+
+    src, _ = translate_source("""
+    public class Bounds {
+        public static int read(int[] a, int i) { return a[i]; }
+        public static void write(int[] a, int i) { a[i] = 7; }
+        public static void update(int[] a, int i) { a[i]++; }
+        public static void add(int[] a, int i) { a[i] += 5; }
+        public static int advance(int[] a, int i) { a[i++]++; return i; }
+        public static int post(int[] a, int i) { return a[i++]++; }
+    }
+    """)
+    cls = load_translated_module(src, "_Bounds").Bounds
+    values = [10, 20]
+    for method in (cls.read, cls.write, cls.update, cls.add, cls.advance, cls.post):
+        for index in (-1, 2):
+            with pytest.raises(IndexError):
+                method(values, index)
+            assert values == [10, 20]
+    assert cls.advance(values, 0) == 1
+    assert cls.post(values, 1) == 20
+    assert values == [11, 21]

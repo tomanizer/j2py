@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from j2py_runtime import _j2py_idiv, _j2py_irem
+from j2py_runtime import _j2py_idiv, _j2py_index, _j2py_irem
 
 
 class Probe:
@@ -27,4 +27,4 @@ class Probe:
 
     @staticmethod
     def lookup(values: list[int], i: int) -> int:
-        return values[i]
+        return values[_j2py_index(i)]

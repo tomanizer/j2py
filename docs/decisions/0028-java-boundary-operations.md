@@ -18,6 +18,10 @@ including MIN_VALUE divided by -1 at the inferred width. Compute remainder
 from absolute values with the dividend's sign. A zero divisor raises
 ZeroDivisionError. Materialise changing array targets for compound operations.
 
+For Java array syntax, guard dynamic indices before subscripting. Reject negative
+values with IndexError and let Python check the upper bound. Capture the array
+and index once for read-modify-write operations. Leave collection calls separate.
+
 ## Consequences
 
 Affected modules need the emitted runtime. Review unresolved Java types and

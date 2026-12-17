@@ -502,9 +502,9 @@ def test_unsigned_right_shift_assign_evaluates_array_index_once() -> None:
     )
     result = translate_skeleton_with_diagnostics(parsed, extract_symbols(parsed), CFG)
 
-    assert "_j2py_idx = self.index();" in result.source
+    assert "_j2py_index_1 = _j2py_index(self.index())" in result.source
     assert (
-        "self.values[_j2py_idx] = (self.values[_j2py_idx] & 0xFFFFFFFF) >> (1 & 0x1F)"
+        "_j2py_arr_1[_j2py_index_1] = (_j2py_arr_1[_j2py_index_1] & 0xFFFFFFFF) >> (1 & 0x1F)"
         in result.source
     )
     assert "self.values[self.index()] = (self.values[self.index()]" not in result.source
@@ -538,7 +538,7 @@ def test_unsigned_right_shift_resolves_array_element_java_type() -> None:
     )
     result = translate_skeleton_with_diagnostics(parsed, extract_symbols(parsed), CFG)
 
-    assert "return (values[i] & 0xFFFFFFFFFFFFFFFF) >> (1 & 0x3F)" in result.source
+    assert "return (values[_j2py_index(i)] & 0xFFFFFFFFFFFFFFFF) >> (1 & 0x3F)" in result.source
     assert not result.diagnostics.warnings
     assert_valid_python(result.source)
 

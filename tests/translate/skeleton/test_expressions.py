@@ -1772,7 +1772,7 @@ def test_char_array_access_with_char_index_uses_ord_index() -> None:
     )
 
     assert coverage == 1.0
-    assert "return Chars.HEX[ord(ch) & 3]" in python_source
+    assert "return Chars.HEX[_j2py_index(ord(ch) & 3)]" in python_source
     assert_valid_python(python_source)
 
 
@@ -3858,8 +3858,7 @@ def test_unsigned_right_shift_variants_keep_masks_and_warnings_visible() -> None
         "_j2py_val = self.bits; self.bits = (_j2py_val & 0xFFFFFFFFFFFFFFFF) >> (2 & 0x3F)"
     ) in result.source
     assert (
-        "_j2py_idx = 0; self.values[_j2py_idx] = "
-        "(self.values[_j2py_idx] & 0xFFFFFFFF) >> (1 & 0x1F)"
+        "_j2py_arr_1[_j2py_index_1] = (_j2py_arr_1[_j2py_index_1] & 0xFFFFFFFF) >> (1 & 0x1F)"
     ) in result.source
     assert any(
         warning.reason == "unsigned right shift assumed 32-bit int width; verify operand type"
@@ -3932,7 +3931,7 @@ def test_binary_expression_ignores_line_comments_before_operator() -> None:
     assert "unsupported binary operator" not in result.source
     assert "Third byte trailing-byte test" not in result.source
     assert "return left and right" in result.source
-    assert "or bytes_[index] >" in result.source
+    assert "or bytes_[_j2py_index(index)] >" in result.source
     assert_valid_python(result.source)
 
     namespace: dict[str, object] = {}
@@ -4540,7 +4539,7 @@ def test_update_in_local_var_declaration_is_hoisted() -> None:
     assert_valid_python(src)
 
 
-def test_postfix_update_array_access_materializes_read_before_increment() -> None:
+def test_postfix_update_array_access_preserves_original_index() -> None:
     result = translate_source_with_diagnostics(
         """
         public class PostfixSubscripts {
@@ -4574,11 +4573,11 @@ def test_postfix_update_array_access_materializes_read_before_increment() -> Non
     assert not result.diagnostics.warnings
     assert src.count("_j2py_arr_1 = self.values") == 3
     assert src.count("_j2py_index_1 = self.index") == 3
-    assert src.count("_j2py_value_1 = _j2py_arr_1[_j2py_index_1]") == 3
+    assert src.count("_j2py_value_1 = _j2py_arr_1[_j2py_index(_j2py_index_1)]") == 3
     assert src.count("self.index += 1") == 3
     assert "return _j2py_value_1" in src
     assert "value = _j2py_value_1" in src
-    assert "return lookup[_j2py_value_1]" in src
+    assert "return lookup[_j2py_index(_j2py_value_1)]" in src
     assert "self.values[self.index += 1]" not in src
     assert_valid_python(src)
 
@@ -4683,7 +4682,7 @@ def test_postfix_update_array_access_evaluates_field_target_receiver_once() -> N
     assert "_j2py_arr_1 = self.values" in src
     assert "_j2py_target_1 = self.get_cursor()" in src
     assert "_j2py_index_1 = _j2py_target_1.index" in src
-    assert "_j2py_value_1 = _j2py_arr_1[_j2py_index_1]" in src
+    assert "_j2py_value_1 = _j2py_arr_1[_j2py_index(_j2py_index_1)]" in src
     assert "_j2py_target_1.index += 1" in src
     assert src.count("self.get_cursor()") == 1
     assert_valid_python(src)
@@ -4706,7 +4705,7 @@ def test_postfix_update_array_assignment_lhs_remains_assignable() -> None:
     assert result.coverage == 1.0
     assert not result.diagnostics.unhandled
     assert "index += 1" in src
-    assert "output[(index - 1)] = 7" in src
+    assert "output[_j2py_index((index - 1))] = 7" in src
     assert "_j2py_value_" not in src
     assert_valid_python(src)
 

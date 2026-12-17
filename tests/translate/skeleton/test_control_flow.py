@@ -1303,3 +1303,19 @@ def test_var_cast_double_division_uses_true_division() -> None:
     assert coverage == 1.0
     assert "__j2py_todo__" not in python_source
     assert_valid_python(python_source)
+
+
+def test_for_array_update_rebinds_target_each_iteration() -> None:
+    from tests.equivalence.harness import load_translated_module
+
+    src, _ = translate_source("""
+        public class Loops {
+            public static void bump(int[] a) {
+                int i = 0;
+                for (; i < 3; a[i]++, i++) {}
+            }
+        }
+    """)
+    values = [1, 2, 3]
+    load_translated_module(src, "_ArrayLoop").Loops.bump(values)
+    assert values == [2, 3, 4]
