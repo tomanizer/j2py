@@ -66,7 +66,7 @@ _CLUSTER_REASON_PATTERNS: tuple[tuple[str, re.Pattern[str], str | None, list[str
     (
         "numeric-operators",
         re.compile(
-            r"division requires numeric type certainty|"
+            r"division requires numeric type certainty|integer division truncates toward zero|"
             r"integer division translated with floor division; verify truncation semantics"
         ),
         "division requires numeric type certainty",

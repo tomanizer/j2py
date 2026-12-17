@@ -59,7 +59,7 @@ def test_right_hand_division_grouping_preserved_under_multiplication() -> None:
         }
     }
     """)
-    assert "a * (b // c)" in src
+    assert "a * (_j2py_idiv(b, c))" in src
     assert "a * b // c" not in src
 
 
@@ -455,3 +455,35 @@ def test_assert_statement_translates_without_unhandled_diagnostic() -> None:
     assert "assert True" in result.source
     assert not any(d.node_type == "assert_statement" for d in result.diagnostics.unhandled)
     assert result.coverage == 1.0
+
+
+def test_signed_integral_operators() -> None:
+    import pytest
+
+    from tests.equivalence.harness import load_translated_module
+
+    src, _ = translate_source("""
+    public class Calc {
+        public static int literal() { return -5 / 2 + 5 % -2; }
+        public static long divide(long x, long y) { return x / y; }
+        public static int quotient(int x, int y) { return x / y; }
+        public static long remainder(long x, long y) { return x % y; }
+        public static int compound(int x, int y) { x %= y; return x; }
+        public static int update(int[] xs, int i) { xs[i++] /= 2; return i; }
+    }
+    """)
+    calc = load_translated_module(src, "_SignedCalc").Calc
+    for x, y, q, r in [(-5, 2, -2, -1), (5, -2, -2, 1), (-5, -2, 2, -1), (5, 2, 2, 1)]:
+        assert calc.divide(x, y) == q
+        assert calc.remainder(x, y) == calc.compound(x, y) == r
+    assert calc.literal() == -1
+    assert calc.divide(9223372036854775807, 3) == 3074457345618258602
+    assert calc.divide(-2147483648, -1) == 2147483648
+    assert calc.quotient(-2147483648, -1) == -2147483648
+    assert calc.divide(-9223372036854775808, -1) == -9223372036854775808
+    for operation in (calc.divide, calc.remainder, calc.compound):
+        with pytest.raises(ZeroDivisionError):
+            operation(1, 0)
+    xs = [-5, 3]
+    assert calc.update(xs, 0) == 1
+    assert xs == [-2, 3]

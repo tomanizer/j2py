@@ -56,6 +56,12 @@ def java_integral_width(node: JavaNode, ctx: TranslationContext) -> int | None:
 
 
 def java_expression_type(node: JavaNode, ctx: TranslationContext) -> str | None:
+    if (
+        node.type == "unary_expression"
+        and node.named_children
+        and node.children[0].text in {"-", "+", "~"}
+    ):
+        return java_expression_type(node.named_children[-1], ctx)
     if node.type in {
         "decimal_integer_literal",
         "hex_integer_literal",

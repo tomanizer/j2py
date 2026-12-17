@@ -33,7 +33,18 @@ def _expression_py_type(node: JavaNode, ctx: TranslationContext) -> str | None:
 
 def infer_expression_py_type(node: JavaNode, ctx: TranslationContext) -> str | None:
     """Best-effort static type for a Java expression node."""
-    if node.type == "decimal_integer_literal":
+    if (
+        node.type == "unary_expression"
+        and node.named_children
+        and node.children[0].text in {"-", "+", "~"}
+    ):
+        return infer_expression_py_type(node.named_children[-1], ctx)
+    if node.type in {
+        "decimal_integer_literal",
+        "hex_integer_literal",
+        "octal_integer_literal",
+        "binary_integer_literal",
+    }:
         return "int"
     if node.type in {"decimal_floating_point_literal", "floating_point_type"}:
         return "float"

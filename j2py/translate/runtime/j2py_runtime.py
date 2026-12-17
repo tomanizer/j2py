@@ -52,6 +52,7 @@ __all__ = [
     "_j2py_arraycopy",
     "_j2py_decode_int",
     "_j2py_idiv",
+    "_j2py_irem",
     "_j2py_long_hash_code",
     "_j2py_monitor",
     "_j2py_null_varargs",
@@ -355,14 +356,22 @@ class EnumSet(MutableSet[Any]):
         return cls(enum_cls=enum_cls, initial=members[low : high + 1])
 
 
-def _j2py_idiv(left: int, right: int) -> int:
+def _j2py_idiv(left: int, right: int, bits: int = 32) -> int:
     """Return Java-style integer division truncated toward zero."""
     if right == 0:
         raise ZeroDivisionError("integer division by zero")
+    if left == -(1 << (bits - 1)) and right == -1:
+        return left
     quotient = abs(left) // abs(right)
     if (left < 0) != (right < 0):
         return -quotient
     return quotient
+
+
+def _j2py_irem(left: int, right: int) -> int:
+    """Integer remainder has the dividend's sign, including for long values."""
+    magnitude = abs(left) % abs(right)
+    return -magnitude if left < 0 else magnitude
 
 
 def _j2py_long_hash_code(value: int) -> int:

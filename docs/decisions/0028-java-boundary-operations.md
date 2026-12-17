@@ -1,0 +1,29 @@
+# ADR 0028 — Java boundary operations in generated Python
+
+**Date:** 2026-12-17
+**Status:** Accepted
+
+## Context
+
+The [migration audit](AUDIT-2026-12-17.md) demonstrated differences that syntax
+and static checks cannot detect. Duplicating Java operands to compensate can
+repeat side effects.
+
+## Decision
+
+Use small, typed operations in the existing vendored runtime when a Python
+operator changes the Java result. Keep operands at the call site in source
+order. For integral division use absolute integer division with sign correction,
+including MIN_VALUE divided by -1 at the inferred width. Compute remainder
+from absolute values with the dividend's sign. A zero divisor raises
+ZeroDivisionError. Materialise changing array targets for compound operations.
+
+## Consequences
+
+Affected modules need the emitted runtime. Review unresolved Java types and
+floating remainder separately. Exercise both emitted source and literal Java
+outcomes before graduating each audit target.
+
+## References
+
+[ADR 0009](0009-two-tier-overload-translation.md), [issue 863](https://github.com/tomanizer/j2py/issues/863).

@@ -1186,8 +1186,7 @@ def test_cli_translate_json_output_is_machine_readable(tmp_path: Path) -> None:
 def test_cli_translate_surfaces_clamped_confidence_consistently(tmp_path: Path) -> None:
     source = tmp_path / "src"
     source.mkdir()
-    # int / int is currently translated with a semantic warning because Java truncates
-    # toward zero while Python floor division differs for negative values.
+    # The integer helper flags the Java to Python exception mapping.
     (source / "Division.java").write_text(
         """
         package com.example;

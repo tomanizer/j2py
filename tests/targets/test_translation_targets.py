@@ -206,8 +206,8 @@ def _pending(issue: int):
     "method,args,expected",
     [
         pytest.param("bump", (2147483647,), -2147483648, marks=_pending(866)),
-        pytest.param("remainder", (-5,), -2, marks=_pending(863)),
-        pytest.param("half", (-5,), -2, marks=_pending(863)),
+        pytest.param("remainder", (-5,), -2),
+        pytest.param("half", (-5,), -2),
         pytest.param("length", ("😀",), 2, marks=_pending(867)),
         pytest.param("label", (None,), "value=null", marks=_pending(865)),
         pytest.param("lookup", ([10, 20], -1), IndexError, marks=_pending(864)),

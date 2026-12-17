@@ -3452,11 +3452,7 @@ def test_string_concat_preserves_leading_numeric_addition() -> None:
     assert_valid_python(python_source)
 
 
-def test_integer_division_uses_floor_div_and_records_review_warning() -> None:
-    """int/int division now uses warn() (proportionate) instead of unhandled record.
-    We still produce correct // and surface the truncation note for reviewers,
-    but we do not penalize coverage or force the LLM for a fully mechanical case.
-    """
+def test_integer_division_truncates_and_records_exception_mapping() -> None:
     result = translate_source_with_diagnostics(
         """
         public class MathOps {
@@ -3473,11 +3469,11 @@ def test_integer_division_uses_floor_div_and_records_review_warning() -> None:
 
     # Coverage should not be dropped by the known int case (the float case succeeds cleanly).
     # If other unhandled exist they are unrelated to this rule.
-    assert "return n // 2" in result.source
+    assert "return _j2py_idiv(n, 2)" in result.source
     assert "return n / d" in result.source
     # The note moves to warnings (visible in CLI/diagnostics) rather than unhandled.
     reasons = [w.reason for w in result.diagnostics.warnings]
-    assert any("integer division translated with floor division" in r for r in reasons)
+    assert any("integer division truncates toward zero" in r for r in reasons)
     # The int/int case no longer drops coverage (we use warn()).
     # See test_ambiguous_division_drops_coverage for the "numeric type certainty" path.
     assert_valid_python(result.source)
@@ -3512,7 +3508,10 @@ def test_corpus_style_integral_density_division_uses_numeric_certainty() -> None
     )
 
     assert result.coverage == 1.0
-    assert "return len(cell_list) > int(len(row_space)) * len(column_space) // 2" in result.source
+    assert (
+        "return len(cell_list) > _j2py_idiv(int(len(row_space)) * len(column_space), 2)"
+        in result.source
+    )
     assert "division requires numeric type certainty" not in [
         item.reason for item in result.diagnostics.unhandled
     ]
@@ -3535,7 +3534,7 @@ def test_integral_division_uses_method_return_type_certainty() -> None:
     )
 
     assert result.coverage == 1.0
-    assert "return value // self.divisor()" in result.source
+    assert "return _j2py_idiv(value, self.divisor())" in result.source
     assert "division requires numeric type certainty" not in [
         item.reason for item in result.diagnostics.unhandled
     ]
@@ -3554,7 +3553,7 @@ def test_integral_division_uses_length_type_certainty() -> None:
     )
 
     assert result.coverage == 1.0
-    assert "return len(values) // len(text)" in result.source
+    assert "return _j2py_idiv(len(values), len(text))" in result.source
     assert "division requires numeric type certainty" not in [
         item.reason for item in result.diagnostics.unhandled
     ]
@@ -3573,7 +3572,7 @@ def test_integral_division_uses_jdk_integral_constant_certainty() -> None:
     )
 
     assert result.coverage == 1.0
-    assert "return bit_count // 64" in result.source
+    assert "return _j2py_idiv(bit_count, 64)" in result.source
     assert "Long.SIZE" not in result.source
     assert "division requires numeric type certainty" not in [
         item.reason for item in result.diagnostics.unhandled
@@ -3593,7 +3592,7 @@ def test_integral_division_uses_nested_numeric_expression_certainty() -> None:
     )
 
     assert result.coverage == 1.0
-    assert "return (len(values) - 1) // 64" in result.source
+    assert "return _j2py_idiv((len(values) - 1), 64)" in result.source
     assert "division requires numeric type certainty" not in [
         item.reason for item in result.diagnostics.unhandled
     ]
@@ -3612,7 +3611,7 @@ def test_integral_division_uses_ordinal_type_certainty() -> None:
     )
 
     assert result.coverage == 1.0
-    assert "return state.ordinal() // 64" in result.source
+    assert "return _j2py_idiv(state.ordinal(), 64)" in result.source
     assert "division requires numeric type certainty" not in [
         item.reason for item in result.diagnostics.unhandled
     ]
@@ -3631,7 +3630,7 @@ def test_integral_division_uses_array_access_element_type_certainty() -> None:
     )
 
     assert result.coverage == 1.0
-    assert "return values[0] // values[1]" in result.source
+    assert "return _j2py_idiv(values[0], values[1])" in result.source
     assert "division requires numeric type certainty" not in [
         item.reason for item in result.diagnostics.unhandled
     ]
@@ -3707,7 +3706,7 @@ def test_field_type_inference_preserves_nested_integer_division_and_long_shift()
     )
 
     assert result.coverage == 1.0
-    assert "return self.box.count // 2" in result.source
+    assert "return _j2py_idiv(self.box.count, 2)" in result.source
     assert "return (self.box.wide & 0xFFFFFFFFFFFFFFFF) >> (4 & 0x3F)" in result.source
     assert "__j2py_todo__" not in result.source
     assert not result.diagnostics.unhandled
@@ -3738,8 +3737,8 @@ def test_division_type_inference_reaches_method_and_function_returns() -> None:
     )
 
     assert result.coverage == 1.0
-    assert "return self.value() // 2" in result.source
-    assert "return self.parser.apply(text) // 2" in result.source
+    assert "return _j2py_idiv(self.value(), 2)" in result.source
+    assert "return _j2py_idiv(self.parser.apply(text), 2)" in result.source
     assert "__j2py_todo__" not in result.source
     assert_valid_python(result.source)
 
@@ -3764,7 +3763,7 @@ def test_ternary_and_object_creation_type_inference_keep_float_and_int_division_
     )
 
     assert result.coverage == 1.0
-    assert "return MathOps.Box().count // 2" in result.source
+    assert "return _j2py_idiv(MathOps.Box().count, 2)" in result.source
     assert "return (1 if flag else 2.0) / 2" in result.source
     assert "return (1 if flag else 2.0) // 2" not in result.source
     assert_valid_python(result.source)
