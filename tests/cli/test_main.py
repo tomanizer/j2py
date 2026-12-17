@@ -2766,3 +2766,36 @@ def test_incremental_preserves_python_edits(
     (source / "A.java").write_text("public class A {}")
     assert runner.invoke(app, translate).exit_code == 0
     assert "count" not in first.read_text()
+
+
+def test_incremental_reads_generated_utf8_on_non_utf8_hosts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "Sample.java").write_text("public class Sample {}")
+    output = tmp_path / "out"
+    runner = CliRunner()
+    args = [
+        "translate",
+        str(source),
+        "-o",
+        str(output),
+        "--incremental",
+        "--no-llm",
+        "--no-validate",
+    ]
+    assert runner.invoke(app, args).exit_code == 0
+    generated = output / "Sample.py"
+    generated.write_text("# Ý\n", encoding="utf-8")
+    read_text = Path.read_text
+
+    def local_read(path: Path, *args: object, **kwargs: object) -> str:
+        if path == generated and not args and "encoding" not in kwargs:
+            return read_text(path, encoding="cp1252")
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", local_read)
+    result = runner.invoke(app, [*args, "--dry-run"])
+    assert result.exit_code == 0
+    assert "Ý" in result.output
