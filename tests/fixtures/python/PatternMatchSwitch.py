@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from j2py_runtime import _j2py_string_value
+
 
 class PatternMatchSwitch:
 
@@ -12,10 +14,10 @@ class PatternMatchSwitch:
                 case str() as s if not s:
                     return "empty string"
                 case str() as s:
-                    return f"string: {s}"
+                    return f"string: {_j2py_string_value(s)}"
                 case None:
                     return "null"
                 case _:
-                    return f"other: {obj}"
+                    return f"other: {_j2py_string_value(obj)}"
         result = _j2py_switch_1(obj)
         return result

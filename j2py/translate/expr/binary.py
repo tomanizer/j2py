@@ -390,74 +390,71 @@ def _translate_null_comparison(
 
 
 def _translate_string_concat(node: JavaNode, ctx: TranslationContext) -> str | None:
-    terms = _flatten_plus(node)
-    if terms is None or not any(term.type == "string_literal" for term in terms):
+    # Only split the left spine. A parenthesized sum remains one operand.
+    terms: list[JavaNode] = []
+    first = node
+    while (parts := _binary_parts(first)) and parts[1].text == "+":
+        terms.append(parts[2])
+        first = parts[0]
+    if not terms:
         return None
-    if any(term.type == "string_literal" and "\n" in _string_literal_value(term) for term in terms):
-        return _translate_string_concat_as_addition(terms, ctx)
-
-    first_string_index = next(
-        index for index, term in enumerate(terms) if term.type == "string_literal"
+    terms.append(first)
+    terms.reverse()
+    start = next(
+        (
+            i
+            for i, term in enumerate(terms)
+            if term.type == "string_literal"
+            or (_expression_py_type(term, ctx) == "str" and not _is_char_operand(term, ctx))
+        ),
+        None,
     )
-    parts: list[str] = []
-    dynamic_parts: list[str] = []
-    start_index = 0
-    if first_string_index > 1:
-        leading_expression = " + ".join(
-            translate_expression(term, ctx) for term in terms[:first_string_index]
-        )
-        dynamic_parts.append(leading_expression)
-        parts.append(f"{{{leading_expression}}}")
-        start_index = first_string_index
+    if start is None:
+        return None
+    # Everything before Java's first string is one numeric expression.
+    if start > 1:
+        prefix = node
+        for _ in terms[start:]:
+            prefix = prefix.children[0]
+        terms = [prefix, *terms[start:]]
 
-    for term in terms[start_index:]:
+    fragments: list[str] = []
+    additions: list[str] = []
+    use_addition = False
+    for term in terms:
         if term.type == "string_literal":
-            parts.append(_string_literal_value(term).replace("{", "{{").replace("}", "}}"))
+            literal = _string_literal_value(term)
+            use_addition |= "\n" in literal
+            fragments.append(literal.replace("{", "{{").replace("}", "}}"))
+            additions.append(repr(literal))
+            continue
+        if term.type == "null_literal":
+            fragments.append("null")
+            additions.append("'null'")
+            continue
+        expression = translate_expression(term, ctx)
+        if java_expression_type(term, ctx) in {
+            "int",
+            "short",
+            "long",
+            "char",
+            "byte",
+            "float",
+            "double",
+        } or (
+            term.type == "binary_expression" and _expression_py_type(term, ctx) in {"int", "float"}
+        ):
+            additions.append(f"str({expression})")
         else:
-            expression = translate_expression(term, ctx)
-            dynamic_parts.append(expression)
-            parts.append(f"{{{expression}}}")
-    if any('"' in part or "\\" in part for part in dynamic_parts):
-        return _translate_string_concat_as_addition(terms, ctx)
-    content = "".join(parts).replace("\\", "\\\\").replace('"', '\\"')
+            ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_value")
+            expression = f"_j2py_string_value({expression})"
+            additions.append(expression)
+        use_addition |= '"' in expression or "\\" in expression
+        fragments.append(f"{{{expression}}}")
+    if use_addition:
+        return " + ".join(additions)
+    content = "".join(fragments).replace("\\", "\\\\").replace('"', '\\"')
     return f'f"{content}"'
-
-
-def _translate_string_concat_as_addition(terms: list[JavaNode], ctx: TranslationContext) -> str:
-    parts: list[str] = []
-    first_string_index = next(
-        (index for index, term in enumerate(terms) if term.type == "string_literal"),
-        0,
-    )
-    start_index = 0
-    if first_string_index > 1:
-        leading_expression = " + ".join(
-            translate_expression(term, ctx) for term in terms[:first_string_index]
-        )
-        parts.append(f"str({leading_expression})")
-        start_index = first_string_index
-
-    for term in terms[start_index:]:
-        if term.type == "string_literal":
-            parts.append(repr(_string_literal_value(term)))
-        else:
-            parts.append(f"str({translate_expression(term, ctx)})")
-    return " + ".join(parts)
-
-
-def _flatten_plus(node: JavaNode) -> list[JavaNode] | None:
-    if node.type != "binary_expression":
-        return [node]
-
-    parts = _binary_parts(node)
-    if parts is None or parts[1].text != "+":
-        return None
-
-    left = _flatten_plus(parts[0])
-    right = _flatten_plus(parts[2])
-    if left is None or right is None:
-        return None
-    return left + right
 
 
 def _string_literal_value(node: JavaNode) -> str:

@@ -310,7 +310,10 @@ def test_graduated_issue_44_overload_chains_target_fixture_translates() -> None:
     assert "dict[str, int] = {}" not in result.source
     # Builder-style forwarding overload becomes a default parameter.
     assert 'def generate(self, name: str, separator: str = "-") -> str:' in result.source
-    assert "return self.feature_name_prefix + separator + name" in result.source
+    assert (
+        'return f"{_j2py_string_value(self.feature_name_prefix)}'
+        '{_j2py_string_value(separator)}{_j2py_string_value(name)}"' in result.source
+    )
     assert_valid_python(result.source)
 
 
@@ -377,7 +380,7 @@ def test_graduated_issue_9_nested_types_target_fixture_translates() -> None:
     assert "def anonymous_writer(self, prefix: str) -> NestedTypes.Writer:" in result.source
     assert "class _J2pyAnonymous1(NestedTypes.Writer):" in result.source
     assert "def write(self, value: str) -> None:" in result.source
-    assert "print(prefix + value)" in result.source
+    assert 'print(f"{_j2py_string_value(prefix)}{_j2py_string_value(value)}")' in result.source
     assert "return _J2pyAnonymous1()" in result.source
     assert "def local_entry(self, name: str) -> object:" in result.source
     assert "class LocalEntry:" in result.source

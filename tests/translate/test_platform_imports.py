@@ -288,7 +288,10 @@ def test_implicit_java_lang_jdk_calls_do_not_become_same_package_imports() -> No
     assert "parsed = int(value)" in result.source
     assert "return (parsed + 1)" in result.source
     assert "return _j2py_long_hash_code(value)" in result.source
-    assert 'return ".".join([a, b]) + str(builder)' in result.source
+    assert (
+        'return _j2py_string_value(".".join([a, b])) + _j2py_string_value(str(builder))'
+        in result.source
+    )
     assert 'return _j2py_string_join("-", a)' in result.source
     assert 'return "".join(chars)' in result.source
     assert "_j2py_arraycopy(src, 0, dest, 1, 2)" in result.source

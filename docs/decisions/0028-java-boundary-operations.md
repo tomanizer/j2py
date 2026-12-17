@@ -22,6 +22,9 @@ For Java array syntax, guard dynamic indices before subscripting. Reject negativ
 values with IndexError and let Python check the upper bound. Capture the array
 and index once for read-modify-write operations. Leave collection calls separate.
 
+For string concatenation, preserve the left-associative numeric prefix. Convert
+nullable references once with the existing string conversion helper.
+
 ## Consequences
 
 Affected modules need the emitted runtime. Review unresolved Java types and

@@ -209,7 +209,7 @@ def _pending(issue: int):
         pytest.param("remainder", (-5,), -2),
         pytest.param("half", (-5,), -2),
         pytest.param("length", ("😀",), 2, marks=_pending(867)),
-        pytest.param("label", (None,), "value=null", marks=_pending(865)),
+        pytest.param("label", (None,), "value=null"),
         pytest.param("lookup", ([10, 20], -1), IndexError),
     ],
 )

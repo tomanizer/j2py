@@ -514,3 +514,22 @@ def test_array_bounds_and_single_evaluation() -> None:
     assert cls.advance(values, 0) == 1
     assert cls.post(values, 1) == 20
     assert values == [11, 21]
+
+
+def test_null_string_concatenation() -> None:
+    from tests.equivalence.harness import load_translated_module
+
+    src, _ = translate_source("""
+    public class Labels {
+        public static String text(String value) { return "x" + null + value; }
+        public static String join(String a, String b) { return a + b; }
+        public static String labelSum(int a, int b, String s) { return a + b + s + a + b; }
+        public static String lines(String s) { return "a\\n" + s; }
+    }
+    """)
+    labels = load_translated_module(src, "_Labels").Labels
+    assert labels.text(None) == "xnullnull"
+    assert labels.join(None, "b") == "nullb"
+    assert labels.label_sum(1, 2, None) == "3null12"
+    assert labels.label_sum(1, 2, "x") == "3x12"
+    assert labels.lines(None) == "a\nnull"

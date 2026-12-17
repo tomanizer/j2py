@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from j2py_runtime import _j2py_string_value
+
 
 class HelloWorld:
 
@@ -16,7 +18,7 @@ class HelloWorld:
     def greet_all(self, people: list[str]) -> list[str]:
         greetings: list[str] = []
         for person in people:
-            greetings.append(f"Hello, {person}!")
+            greetings.append(f"Hello, {_j2py_string_value(person)}!")
         return greetings
 
     @staticmethod
