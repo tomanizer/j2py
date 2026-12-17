@@ -1093,3 +1093,40 @@ def test_translate_with_llm_strips_fenced_response(monkeypatch: Any) -> None:
 
     assert result == "translated python\n"
     assert list(cache.written.values()) == ["translated python\n"]
+
+
+def test_offline_cli_without_writable_provider_cache(tmp_path: Path) -> None:
+    import os
+    import subprocess
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".cache").write_text("cannot create a subdirectory here")
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "Demo.java").write_text("public class Demo {}")
+    output = tmp_path / "out"
+    for args in (
+        ["--help"],
+        ["doctor", "assess", str(source)],
+        ["translate", str(source), "-o", str(output), "--no-llm", "--no-validate"],
+    ):
+        proc = subprocess.run(
+            [sys.executable, "-m", "j2py.cli.main", *args],
+            env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)},
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert proc.returncode == 0, proc.stderr
+    assert (output / "Demo.py").exists()
+
+
+def test_response_cache_opens_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import Mock
+
+    factory = Mock(return_value=FakeCache())
+    monkeypatch.setattr(client_mod, "_cache", None)
+    monkeypatch.setattr(client_mod.diskcache, "Cache", factory)
+    assert client_mod._response_cache() is client_mod._response_cache()
+    factory.assert_called_once()

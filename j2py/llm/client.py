@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
@@ -27,8 +28,18 @@ from j2py.llm.prompts import (
 )
 from j2py.llm.review import LlmReviewFinding, parse_review_findings
 
-_CACHE_DIR = Path.home() / ".cache" / "j2py" / "llm"
-_cache = diskcache.Cache(str(_CACHE_DIR))
+_cache: diskcache.Cache | None = None
+_cache_lock = threading.Lock()
+
+
+def _response_cache() -> diskcache.Cache:
+    """Open one shared provider cache on the first cache-enabled request."""
+    global _cache
+    with _cache_lock:
+        if _cache is None:
+            _cache = diskcache.Cache(str(Path.home() / ".cache" / "j2py" / "llm"))
+        return _cache
+
 
 # Output token ceiling for a single class translation. 8192 was too low for large
 # classes (silent truncation, see LLMTruncationError). 32K is well within the 64K
@@ -469,7 +480,7 @@ def translate_with_llm(
         endpoint=endpoint,
     )
     if use_cache:
-        cached: str | None = _cache.get(key)
+        cached: str | None = _response_cache().get(key)
         if cached is not None:
             if provider == "gemini":
                 from j2py.llm.usage import record_gemini_cache_hit
@@ -500,7 +511,7 @@ def translate_with_llm(
         raise ValueError(f"Unsupported LLM provider: {provider}")
 
     if use_cache:
-        _cache[key] = result
+        _response_cache()[key] = result
 
     return result
 
@@ -539,7 +550,7 @@ def advise_with_doctor_assessment(
         endpoint=endpoint,
     )
     if use_cache:
-        cached: str | None = _cache.get(key)
+        cached: str | None = _response_cache().get(key)
         if cached is not None:
             return cached
 
@@ -566,7 +577,7 @@ def advise_with_doctor_assessment(
         raise ValueError(f"Unsupported LLM provider: {provider}")
 
     if use_cache:
-        _cache[key] = result
+        _response_cache()[key] = result
     return result
 
 
@@ -624,7 +635,7 @@ def review_translation_with_llm(
         output_path=output_path,
     )
     if use_cache:
-        cached: str | None = _cache.get(key)
+        cached: str | None = _response_cache().get(key)
         if cached is not None:
             return parse_review_findings(cached)
 
@@ -652,7 +663,7 @@ def review_translation_with_llm(
 
     findings = parse_review_findings(response_text)
     if use_cache:
-        _cache[key] = response_text
+        _response_cache()[key] = response_text
     return findings
 
 
