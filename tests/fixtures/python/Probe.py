@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from j2py_runtime import _j2py_idiv, _j2py_index, _j2py_irem
+from j2py_runtime import _j2py_idiv, _j2py_index, _j2py_irem, _j2py_string_value
 
 
 class Probe:
@@ -23,7 +23,7 @@ class Probe:
 
     @staticmethod
     def label(s: str) -> str:
-        return f"value={s}"
+        return f"value={_j2py_string_value(s)}"
 
     @staticmethod
     def lookup(values: list[int], i: int) -> int:

@@ -412,7 +412,9 @@ def test_static_standard_library_methods_translate_to_python_equivalents() -> No
         "return math.pi + math.e",
         "return int(value)",
         "return int(value, 16)",
-        "return str(value) + format(value, 'b') + format(value, 'x')",
+        'return f"{_j2py_string_value(str(value))}'
+        "{_j2py_string_value(format(value, 'b'))}"
+        "{_j2py_string_value(format(value, 'x'))}\"",
         "return 2**31 - 1",
         "return float(value)",
         "from j2py_runtime import _j2py_string_value",
@@ -779,7 +781,10 @@ def test_equals_ignore_case_wraps_complex_argument_before_lower_call() -> None:
 
     assert result.coverage == 1.0
     assert not result.diagnostics.unhandled
-    assert "return value.lower() == (prefix + suffix).lower()" in result.source
+    assert (
+        'return value.lower() == (f"{_j2py_string_value(prefix)}'
+        '{_j2py_string_value(suffix)}").lower()' in result.source
+    )
     assert_valid_python(result.source)
 
 
@@ -3431,7 +3436,7 @@ def test_string_concat_with_nested_quoted_expression_remains_valid_python() -> N
     )
 
     assert coverage == 1.0
-    assert "return 'Hello ' + str(" in python_source
+    assert "return 'Hello ' + _j2py_string_value(" in python_source
     assert_valid_python(python_source)
 
 
@@ -3977,7 +3982,10 @@ def test_multiline_ternary_ignores_comments_around_string_concatenation() -> Non
 
     assert result.coverage == 1.0
     assert not result.diagnostics.unhandled
-    assert 'return f"[{name}]" if enabled else f"missing:{name}"' in result.source
+    assert (
+        'return f"[{_j2py_string_value(name)}]" if enabled '
+        'else f"missing:{_j2py_string_value(name)}"' in result.source
+    )
     assert "malformed ternary expression" not in result.source
     assert "display name" not in result.source
     assert "fallback label" not in result.source
@@ -4104,7 +4112,7 @@ def test_interface_default_and_static_methods_translate_to_protocol_bodies() -> 
     assert "class Greeter(Protocol):" in result.source
     assert "def greet(self, name: str) -> None: ..." in result.source
     assert "def greeting(self, name: str) -> str:" in result.source
-    assert 'return f"Hello {name}"' in result.source
+    assert 'return f"Hello {_j2py_string_value(name)}"' in result.source
     assert "self.greet(name)" in result.source
     assert "return self.greeting(name)" in result.source
     assert "@staticmethod" in result.source
