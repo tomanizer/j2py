@@ -11,6 +11,7 @@ import typer
 from j2py.cli.config import LLMProvider, load_config, resolve_llm_options
 from j2py.cli.output import console
 from j2py.cli.translate import (
+    check_incremental_outputs,
     emit_runtime_module,
     refresh_directory_state,
     resolve_validation_tier,
@@ -150,6 +151,7 @@ def run_watch_translation(
             llm_concurrency=cfg.llm_concurrency,
         )
         output.mkdir(parents=True, exist_ok=True)
+        check_incremental_outputs(batch, source, output)
         write_directory_translation_results(batch, cfg)
         emit_runtime_module(output, [result.python_source for result in batch.files])
         refresh_directory_state(batch, source_root=source, output_root=output)

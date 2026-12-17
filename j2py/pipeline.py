@@ -739,7 +739,7 @@ def _translate_dependency_scheduled_paths(
         entry = skip_entries[path]
         return TranslationResult(
             source_path=path,
-            python_source=output_path.read_text(),
+            python_source=output_path.read_text(encoding="utf-8"),
             used_llm=entry.used_llm,
             confidence=entry.confidence,
             output_path=output_path,
