@@ -89,7 +89,7 @@ def directory_payload(batch: DirectoryTranslationResult) -> dict[str, object]:
 
 def print_result_summary(result: TranslationResult) -> None:
     diagnostics = result.diagnostics
-    handled = len(diagnostics.handled) if diagnostics is not None else 0
+    handled = diagnostics.handled_count if diagnostics is not None else 0
     unhandled = len(diagnostics.unhandled) if diagnostics is not None else 0
     warnings = diagnostics.semantic_warning_count if diagnostics is not None else 0
     parse_note = "" if result.parse_ok else ", parse_ok=False"

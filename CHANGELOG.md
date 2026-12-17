@@ -8,6 +8,7 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 ## Unreleased
 
 ### Fixed
+- Skipped translations retain warnings and review evidence across CLI, JSON and dashboards.
 - Incremental translations invalidate stale state after configuration, version or run option changes.
 - Incremental directory translation and directory watch stop before overwriting
   edited Python. Review conflicts before opting into `--overwrite-edits`.

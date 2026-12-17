@@ -23,7 +23,7 @@ from j2py.config.loader import TranslationConfig
 from j2py.llm.review import LlmReviewFinding
 from j2py.parse.java_ast import ParsedFile, parse_file
 from j2py.state import StateEntry
-from j2py.translate.diagnostics import TranslationDiagnostics
+from j2py.translate.diagnostics import TranslationDiagnostic, TranslationDiagnostics
 from j2py.validate.checks import (
     ValidationResult,
     ValidationTier,
@@ -761,9 +761,32 @@ def _translate_dependency_scheduled_paths(
         symbols = symbols_by_path[path]
         output_path = output_root / _output_relative_path(path, symbols.package, source_root)
         entry = skip_entries[path]
+        evidence = entry.evidence
+        assert evidence is not None
+        output_bytes = output_path.read_bytes()
+        # A reviewer may have edited Python without changing Java. Only the
+        # rule diagnostics describe the Java source independently of that edit.
+        original = entry.output_sha256 == hashlib.sha256(output_bytes).hexdigest()
+        checks = evidence["validation"] if original else None
+        structure = evidence["structure"] if original else None
         return TranslationResult(
             source_path=path,
-            python_source=output_path.read_text(encoding="utf-8"),
+            python_source=output_bytes.decode("utf-8"),
+            parse_ok=evidence["parse_ok"],
+            diagnostics=TranslationDiagnostics(
+                cached_handled_count=evidence["handled"],
+                warnings=[TranslationDiagnostic(**w) for w in evidence["warnings"]],
+                unhandled=[TranslationDiagnostic(**u) for u in evidence["unhandled"]],
+            ),
+            validation=ValidationResult(path=output_path, **checks) if checks else None,
+            structural_verification=StructuralVerificationResult(**structure)
+            if structure
+            else None,
+            llm_review_ran=original and entry.llm_review_ran,
+            llm_review_error=entry.llm_review_error if original else None,
+            llm_review_findings=[LlmReviewFinding(**f) for f in evidence["findings"]]
+            if original
+            else [],
             used_llm=entry.used_llm,
             confidence=entry.confidence,
             output_path=output_path,
@@ -861,7 +884,12 @@ def _incremental_skip_entries(
         symbols = symbols_by_path[path]
         output_path = output_root / _output_relative_path(path, symbols.package, source_root)
         entry = previous.get(source_key(path, source_root))
-        if entry is None or entry.input_fingerprint != fingerprint or not output_path.exists():
+        if (
+            entry is None
+            or not entry.evidence
+            or entry.input_fingerprint != fingerprint
+            or not output_path.exists()
+        ):
             continue
         if entry.sha256 == sha256_file(path):
             unchanged[path] = entry
