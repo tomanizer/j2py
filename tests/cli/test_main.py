@@ -2718,3 +2718,84 @@ def test_cli_compare_emits_vendored_dispatch_runtime_for_generated_python(
     runtime = tmp_path / "j2py_runtime.py"
     assert runtime.exists()
     assert "class overloaded" in runtime.read_text()
+
+
+@pytest.mark.parametrize("mode", ["text", "json", "watch", "legacy"])
+def test_incremental_preserves_python_edits(
+    tmp_path: Path, mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def stop_watch(_: float) -> None:
+        raise KeyboardInterrupt
+
+    if mode == "watch":
+        monkeypatch.setattr("j2py.cli.watch.time.sleep", stop_watch)
+    source = tmp_path / "src"
+    source.mkdir()
+    output = tmp_path / "out"
+    for name in ("A", "B"):
+        (source / f"{name}.java").write_text(f"public class {name} {{}}")
+    runner = CliRunner()
+    args = [str(source), "--output", str(output), "--no-llm", "--no-validate"]
+    translate = ["translate", *args, "--incremental"]
+    assert runner.invoke(app, translate).exit_code == 0
+    state = output / ".j2py-state.json"
+    if mode == "legacy":
+        data = json.loads(state.read_text())
+        data["files"]["B.java"].pop("output_sha256", None)
+        state.write_text(json.dumps(data))
+    original = state.read_bytes()
+    edited = output / "B.py"
+    edited.write_text("# reviewer edit\n")
+    (source / "B.java").write_text("public class B {} // changed")
+    (source / "A.java").write_text("public class A { int count; }")
+    first = output / "A.py"
+    before = first.read_bytes()
+    command = ["watch", *args] if mode == "watch" else translate
+    if mode == "json":
+        command = [*translate, "--json"]
+    result = runner.invoke(app, command)
+    assert result.exit_code == 1
+    assert "B.py" in result.output
+    if mode == "json":
+        assert json.loads(result.output)["conflicts"] == ["B.py"]
+    assert edited.read_text() == "# reviewer edit\n"
+    assert first.read_bytes() == before
+    assert state.read_bytes() == original
+    assert runner.invoke(app, [*translate, "--overwrite-edits"]).exit_code == 0
+    assert "reviewer edit" not in edited.read_text()
+    (source / "A.java").write_text("public class A {}")
+    assert runner.invoke(app, translate).exit_code == 0
+    assert "count" not in first.read_text()
+
+
+def test_incremental_reads_generated_utf8_on_non_utf8_hosts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "Sample.java").write_text("public class Sample {}")
+    output = tmp_path / "out"
+    runner = CliRunner()
+    args = [
+        "translate",
+        str(source),
+        "-o",
+        str(output),
+        "--incremental",
+        "--no-llm",
+        "--no-validate",
+    ]
+    assert runner.invoke(app, args).exit_code == 0
+    generated = output / "Sample.py"
+    generated.write_text("# Ý\n", encoding="utf-8")
+    read_text = Path.read_text
+
+    def local_read(path: Path, *args: object, **kwargs: object) -> str:
+        if path == generated and not args and "encoding" not in kwargs:
+            return read_text(path, encoding="cp1252")
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", local_read)
+    result = runner.invoke(app, [*args, "--dry-run"])
+    assert result.exit_code == 0
+    assert "Ý" in result.output

@@ -101,6 +101,9 @@ def translate(
         "--incremental",
         help="Skip unchanged directory files using .j2py-state.json.",
     ),
+    overwrite_edits: bool = typer.Option(
+        False, "--overwrite-edits", help="Allow incremental regeneration over edited Python files."
+    ),
     workers: int | None = typer.Option(
         None,
         "--workers",
@@ -148,6 +151,7 @@ def translate(
             dashboard,
             review_report,
             incremental,
+            overwrite_edits,
             workers,
             llm_concurrency,
             json_output,
@@ -264,7 +268,7 @@ def emit_runtime_module(output_root: Path, sources: list[str], *, quiet: bool = 
     if not any(f"from {RUNTIME_MODULE_NAME} import " in source for source in sources):
         return
     runtime_path = output_root / f"{RUNTIME_MODULE_NAME}.py"
-    runtime_path.write_text(runtime_module_source())
+    runtime_path.write_text(runtime_module_source(), encoding="utf-8", newline="")
     if not quiet:
         console.print(f"[green]Written:[/green] {runtime_path} (j2py runtime helpers)")
 
@@ -278,9 +282,55 @@ def write_translation_result(
 
     result.output_path = output_path
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(result.python_source)
+    output_path.write_text(result.python_source, encoding="utf-8", newline="")
     if cfg.emit_wiring_metadata:
         write_wiring_metadata_sidecar(result)
+
+
+def check_incremental_outputs(
+    batch: DirectoryTranslationResult,
+    source_root: Path,
+    output_root: Path,
+    *,
+    json_output: bool = False,
+) -> None:
+    """Check the entire write set before replacing any translated file or state."""
+    from j2py.state import load_state, output_key, sha256_file, source_key
+    from j2py.translate.runtime import RUNTIME_MODULE_NAME, runtime_module_source
+
+    entries = load_state(output_root)
+    conflicts = []
+    for result in batch.files:
+        path = result.output_path
+        if result.skipped or path is None or not path.exists():
+            continue
+        entry = entries.get(source_key(result.source_path, source_root))
+        key = output_key(path, output_root)
+        # An untracked file or legacy entry has no trusted generation baseline.
+        if entry is None or entry.output_path != key or entry.output_sha256 != sha256_file(path):
+            conflicts.append(key)
+
+    runtime = output_root / f"{RUNTIME_MODULE_NAME}.py"
+    if (
+        runtime.exists()
+        and any(f"from {RUNTIME_MODULE_NAME} import " in r.python_source for r in batch.files)
+        and runtime.read_bytes() != runtime_module_source().encode("utf-8")
+    ):
+        conflicts.append(runtime.name)
+    if not conflicts:
+        return
+
+    message = (
+        "Incremental write stopped. Review edited or untracked files, then rerun "
+        "translate --incremental with --overwrite-edits to replace them."
+    )
+    if json_output:
+        typer.echo(json.dumps({"error": message, "conflicts": sorted(conflicts)}))
+    else:
+        typer.echo(message)
+        for conflict in sorted(conflicts):
+            typer.echo(f"  {conflict}")
+    raise typer.Exit(code=1)
 
 
 def write_directory_translation_results(
@@ -351,6 +401,7 @@ def _translate_dir(
     dashboard: Path | None,
     review_report: Path | None,
     incremental: bool,
+    overwrite_edits: bool,
     workers: int | None,
     llm_concurrency: int | None,
     json_output: bool,
@@ -378,6 +429,8 @@ def _translate_dir(
         llm_concurrency=llm_concurrency or cfg.llm_concurrency,
         incremental=incremental,
     )
+    if incremental and not overwrite_edits and not dry_run:
+        check_incremental_outputs(batch, source, output, json_output=json_output)
     if json_output:
         typer.echo(json.dumps(directory_payload(batch), indent=2, sort_keys=True))
     else:
