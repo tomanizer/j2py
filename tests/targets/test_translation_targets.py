@@ -12,7 +12,14 @@ from j2py.analyze.symbols import extract_symbols
 from j2py.config.loader import ConfigLoader
 from j2py.parse.java_ast import parse_file
 from j2py.translate.skeleton import translate_skeleton_with_diagnostics
-from tests.conftest import CORPUS_CONSTRUCT_FIXTURES, LLM_FIXTURES, TARGET_FIXTURES
+from tests.conftest import (
+    CORPUS_CONSTRUCT_FIXTURES,
+    JAVA_FIXTURES,
+    LLM_FIXTURES,
+    PYTHON_FIXTURES,
+    TARGET_FIXTURES,
+)
+from tests.equivalence.harness import load_translated_module
 
 CFG = ConfigLoader().add_defaults().build()
 
@@ -172,3 +179,46 @@ if FUTURE_TARGETS:
             assert fragment in result.source
         for fragment in target.forbidden_fragments:
             assert fragment not in result.source
+
+
+@pytest.fixture(scope="module")
+def audit_probe():
+    from j2py.pipeline import translate_file
+
+    result = translate_file(JAVA_FIXTURES / "Probe.java", cfg=CFG, use_llm=False, validate=False)
+    assert result.python_source == (PYTHON_FIXTURES / "Probe.py").read_text()
+    return load_translated_module(result.python_source, "_AuditProbe").Probe
+
+
+def test_audit_probe_control(audit_probe) -> None:
+    assert audit_probe.half(6) == 3
+    assert audit_probe.lookup([10, 20], 0) == 10
+
+
+def _pending(issue: int):
+    return [
+        pytest.mark.target_translation,
+        pytest.mark.xfail(reason=f"Java boundary #{issue}", strict=True, raises=AssertionError),
+    ]
+
+
+@pytest.mark.parametrize(
+    "method,args,expected",
+    [
+        pytest.param("bump", (2147483647,), -2147483648, marks=_pending(866)),
+        pytest.param("remainder", (-5,), -2, marks=_pending(863)),
+        pytest.param("half", (-5,), -2, marks=_pending(863)),
+        pytest.param("length", ("😀",), 2, marks=_pending(867)),
+        pytest.param("label", (None,), "value=null", marks=_pending(865)),
+        pytest.param("lookup", ([10, 20], -1), IndexError, marks=_pending(864)),
+    ],
+)
+def test_audit_boundary(audit_probe, method, args, expected) -> None:
+    # Java ArrayIndexOutOfBoundsException maps to Python IndexError.
+    try:
+        actual = getattr(audit_probe, method)(*args)
+    except IndexError:
+        if expected is not IndexError:
+            raise
+        actual = IndexError
+    assert actual == expected
