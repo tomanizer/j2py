@@ -36,8 +36,14 @@ def test_parenthesized_additive_operand_remains_grouped(
     guava_precedence_source: str,
 ) -> None:
     """Structural guard for the prior rule-layer fix."""
-    assert "return (old_capacity + 1) * 2" in guava_precedence_source
-    assert "return (left + right) * scale" in guava_precedence_source
+    assert (
+        "return _j2py_signed((_j2py_signed(old_capacity + 1, 32)) * 2, 32)"
+        in guava_precedence_source
+    )
+    assert (
+        "return _j2py_signed((_j2py_signed(left + right, 32)) * scale, 32)"
+        in guava_precedence_source
+    )
 
 
 @surface(JAVA_CLASS, "GuavaPrecedenceMath.expandedCapacity(int)")

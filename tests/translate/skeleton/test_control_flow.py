@@ -216,7 +216,7 @@ def test_for_statement_bidirectional_index_pattern_translates() -> None:
     assert result.coverage == 1.0
     assert not _malformed_for_diagnostics(result)
     assert "i = 1" in result.source
-    assert "j = len2 - 1" in result.source
+    assert "j = _j2py_signed(len2 - 1, 32)" in result.source
     assert "while i <= j:" in result.source
     assert "i += 1" in result.source
     assert "j -= 1" in result.source
@@ -782,7 +782,7 @@ def test_switch_statement_with_declaration_and_statement_block_translates() -> N
     assert result.coverage == 1.0
     assert not result.diagnostics.unhandled
     assert "if value == 1:" in result.source
-    assert "local = value + 1" in result.source
+    assert "local = _j2py_signed(value + 1, 32)" in result.source
     assert "return local" in result.source
     assert "else:" in result.source
     assert_valid_python(result.source)

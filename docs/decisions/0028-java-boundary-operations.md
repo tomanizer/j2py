@@ -25,6 +25,12 @@ and index once for read-modify-write operations. Leave collection calls separate
 For string concatenation, preserve the left-associative numeric prefix. Convert
 nullable references once with the existing string conversion helper.
 
+Apply two’s-complement wrap to known Java int and long sums, differences,
+products and negations before promoting a parent expression. Narrow long to
+int with the same helper. Supported Math exact calls raise OverflowError.
+Review unknown widths, floating conversions, compound updates and shifts
+separately. The helper does not change arbitrary Python arithmetic.
+
 ## Consequences
 
 Affected modules need the emitted runtime. Review unresolved Java types and

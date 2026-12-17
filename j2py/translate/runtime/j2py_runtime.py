@@ -51,6 +51,7 @@ __all__ = [
     "_j2py_array_to_string",
     "_j2py_arraycopy",
     "_j2py_decode_int",
+    "_j2py_signed",
     "_j2py_index",
     "_j2py_idiv",
     "_j2py_irem",
@@ -355,6 +356,14 @@ class EnumSet(MutableSet[Any]):
         if low > high:
             raise ValueError("from_member ordinal must be <= to_member ordinal")
         return cls(enum_cls=enum_cls, initial=members[low : high + 1])
+
+
+def _j2py_signed(value: int, bits: int, *, checked: bool = False) -> int:
+    """Apply signed Java width after one operation, or fail for Math.*Exact."""
+    sign = 1 << (bits - 1)
+    if checked and not -sign <= value < sign:
+        raise OverflowError("integer overflow")
+    return ((value + sign) % (sign << 1)) - sign
 
 
 def _j2py_index(index: int) -> int:

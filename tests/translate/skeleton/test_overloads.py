@@ -530,7 +530,7 @@ def test_untyped_numeric_width_call_site_stays_manual_with_diagnostic() -> None:
         """,
     )
 
-    assert "return Widths.pick(value + 1)" in result.source
+    assert "return Widths.pick(_j2py_signed(value + 1, 32))" in result.source
     assert any(
         warning.category == "overload_erasure_collision" and warning.facts["method"] == "pick"
         for warning in result.diagnostics.warnings

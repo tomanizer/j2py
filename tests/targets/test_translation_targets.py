@@ -205,7 +205,7 @@ def _pending(issue: int):
 @pytest.mark.parametrize(
     "method,args,expected",
     [
-        pytest.param("bump", (2147483647,), -2147483648, marks=_pending(866)),
+        pytest.param("bump", (2147483647,), -2147483648),
         pytest.param("remainder", (-5,), -2),
         pytest.param("half", (-5,), -2),
         pytest.param("length", ("😀",), 2, marks=_pending(867)),

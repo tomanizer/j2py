@@ -12,6 +12,7 @@ from j2py.translate.expr.types import infer_expression_py_type
 from j2py.translate.java_types import (
     is_integral_java_type,
     java_expression_type,
+    java_integral_width,
     java_type_simple_name,
 )
 from j2py.translate.rules.literals import normalize_java_format_literal_expr
@@ -111,6 +112,30 @@ def _translate_math_static_call(
     args: list[str],
     ctx: TranslationContext,
 ) -> str | None:
+    exact = {"addExact": "+", "subtractExact": "-", "multiplyExact": "*"}
+    expression = None
+    if method_name in exact and len(args) == 2:
+        expression = f"({args[0]}) {exact[method_name]} ({args[1]})"
+    if len(args) == 1:
+        expression = {
+            "incrementExact": f"({args[0]} + 1)",
+            "decrementExact": f"({args[0]} - 1)",
+            "negateExact": f"-({args[0]})",
+            "toIntExact": args[0],
+        }.get(method_name)
+    if expression is not None:
+        widths = [java_integral_width(arg, ctx) for arg in arg_nodes]
+        if method_name == "toIntExact":
+            widths = [32]
+        if widths and None not in widths:
+            bits = 64 if 64 in widths else 32
+            ctx.diagnostics.warn(
+                node, reason=f"Math.{method_name} overflow raises Python OverflowError"
+            )
+            ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_signed")
+            return f"_j2py_signed({expression}, {bits}, checked=True)"
+        ctx.diagnostics.warn(node, reason=f"Math.{method_name} overflow width unresolved")
+        return f"({expression})"
     return _translate_math_call(node, method_name, args, ctx)
 
 
@@ -604,16 +629,6 @@ def _translate_math_call(
         return f"max({args[0]}, {args[1]})"
     if method_name == "min" and len(args) == 2:
         return f"min({args[0]}, {args[1]})"
-    if method_name == "incrementExact" and len(args) == 1:
-        # Java throws ArithmeticException on overflow; Python ints are unbounded
-        # so the check is dropped. Flag it rather than diverge silently.
-        ctx.diagnostics.warn(
-            node,
-            reason=(
-                "Math.incrementExact overflow check not preserved; Python ints do not overflow"
-            ),
-        )
-        return f"({args[0]} + 1)"
     if method_name == "pow" and len(args) == 2:
         return f"pow({args[0]}, {args[1]})"
     if method_name in {"sqrt", "floor", "ceil", "log"} and len(args) == 1:

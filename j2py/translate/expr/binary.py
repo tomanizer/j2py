@@ -54,7 +54,17 @@ def _translate_binary_expression(node: JavaNode, ctx: TranslationContext) -> str
             return null_comparison
         left = _translate_binary_operand(left_node, operator_text, ctx, is_right=False)
         right = _translate_binary_operand(right_node, operator_text, ctx, is_right=True)
-        return f"{left} {binary_operator} {right}"
+        expression = f"{left} {binary_operator} {right}"
+        if operator_text in {"+", "-", "*"}:
+            width = java_integral_width(node, ctx)
+            if width:
+                ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_signed")
+                return f"_j2py_signed({expression}, {width})"
+            if _expression_py_type(node, ctx) == "int":
+                ctx.diagnostics.warn(
+                    node, reason="unknown Java arithmetic width; verify signed overflow"
+                )
+        return expression
 
     ctx.diagnostics.record(node, supported=False, reason="malformed binary expression")
     return f"__j2py_todo__({node.text!r})"
