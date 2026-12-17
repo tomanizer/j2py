@@ -195,20 +195,17 @@ def test_audit_probe_control(audit_probe) -> None:
     assert audit_probe.lookup([10, 20], 0) == 10
 
 
-def _pending(issue: int):
-    return [
-        pytest.mark.target_translation,
-        pytest.mark.xfail(reason=f"Java boundary #{issue}", strict=True, raises=AssertionError),
-    ]
-
-
 @pytest.mark.parametrize(
     "method,args,expected",
     [
         pytest.param("bump", (2147483647,), -2147483648),
         pytest.param("remainder", (-5,), -2),
         pytest.param("half", (-5,), -2),
-        pytest.param("length", ("😀",), 2, marks=_pending(867)),
+        pytest.param("length", ("😀",), 2),
+        pytest.param("length", ("你好",), 2),
+        pytest.param("length", ("a😀b",), 4),
+        pytest.param("length", ("",), 0),
+        pytest.param("length", ("\ud800",), 1),
         pytest.param("label", (None,), "value=null"),
         pytest.param("lookup", ([10, 20], -1), IndexError),
     ],

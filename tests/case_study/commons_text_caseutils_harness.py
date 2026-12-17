@@ -93,15 +93,12 @@ class _ArrayUtils:
 class _Character:
     """java.lang.Character statics used by CaseUtils.
 
-    Java models text as UTF-16 code units, so ``charCount`` returns 2 for supplementary
-    code points. Python ``str`` is already a sequence of code points, so within this
-    translation every element is one code point and ``char_count`` is always 1. The
-    delimiter scan therefore advances in code-point space, matching the algorithm.
+    Use UTF-16 units to match translated String.length and codePointAt.
     """
 
     @staticmethod
     def char_count(code_point: int) -> int:
-        return 1
+        return 2 if code_point >= 0x10000 else 1
 
     @staticmethod
     def to_title_case(code_point: int) -> int:

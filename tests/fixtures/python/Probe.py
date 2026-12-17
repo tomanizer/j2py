@@ -1,6 +1,13 @@
 from __future__ import annotations
 
-from j2py_runtime import _j2py_idiv, _j2py_index, _j2py_irem, _j2py_signed, _j2py_string_value
+from j2py_runtime import (
+    _j2py_idiv,
+    _j2py_index,
+    _j2py_irem,
+    _j2py_signed,
+    _j2py_string_value,
+    _j2py_utf16_length,
+)
 
 
 class Probe:
@@ -19,7 +26,7 @@ class Probe:
 
     @staticmethod
     def length(s: str) -> int:
-        return len(s)
+        return _j2py_utf16_length(s)
 
     @staticmethod
     def label(s: str) -> str:

@@ -8,6 +8,7 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 ## Unreleased
 
 ### Fixed
+- Use UTF-16 units for Java String length, charAt, codePointAt and substring.
 - Known integral arithmetic and long-to-int casts respect signed widths. Checked Math operations raise OverflowError.
 - Offline commands no longer open the provider cache during startup.
 - String concatenation renders null references as null and preserves leading numeric sums.

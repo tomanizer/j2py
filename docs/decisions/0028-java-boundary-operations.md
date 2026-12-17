@@ -31,6 +31,14 @@ int with the same helper. Supported Math exact calls raise OverflowError.
 Review unknown widths, floating conversions, compound updates and shifts
 separately. The helper does not change arbitrary Python arithmetic.
 
+Count UTF-16 code units for known String receivers using little-endian encoding
+without a byte order mark. Preserve isolated surrogates. Array length stays
+independent. Use the same offsets for charAt, substring and codePointAt.
+A char or partial slice can contain an isolated surrogate. Only codePointAt
+combines a leading surrogate with its following low surrogate at the requested
+offset. Invalid indices raise IndexError. Flag unresolved receiver types for
+review. Encoding the input per call has linear cost even for random access.
+
 ## Consequences
 
 Affected modules need the emitted runtime. Review unresolved Java types and

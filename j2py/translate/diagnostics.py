@@ -393,7 +393,11 @@ def _combine_simple_from_imports(lines: set[str]) -> set[str]:
             continue
         module, name = match.groups()
         grouped.setdefault(module, set()).add(name)
-    combined = {
-        f"from {module} import {', '.join(sorted(names))}" for module, names in grouped.items()
-    }
-    return passthrough | combined
+    for module, names in grouped.items():
+        ordered = sorted(names)
+        line = f"from {module} import {', '.join(ordered)}"
+        if module == "j2py_runtime" and len(line) > 100:
+            items = "".join(f"    {name},\n" for name in ordered)
+            line = f"from {module} import (\n{items})"
+        passthrough.add(line)
+    return passthrough

@@ -279,11 +279,15 @@ def test_implicit_java_lang_jdk_calls_do_not_become_same_package_imports() -> No
         "from com.github.zafarkhaja.semver.StringBuilder import StringBuilder" not in result.source
     )
     assert "from com.github.zafarkhaja.semver.System import System" not in result.source
-    assert "from j2py_runtime import StringBuilder" in result.source
-    assert (
-        "from j2py_runtime import StringBuilder, _j2py_arraycopy, _j2py_long_hash_code, "
-        "_j2py_signed, _j2py_string_join" in result.source
-    )
+    assert "from j2py_runtime import (\n" in result.source
+    for helper in (
+        "StringBuilder",
+        "_j2py_arraycopy",
+        "_j2py_long_hash_code",
+        "_j2py_signed",
+        "_j2py_string_join",
+    ):
+        assert f"    {helper},\n" in result.source
     assert "_j2py_string_from_value" not in result.source
     assert "parsed = int(value)" in result.source
     assert "return _j2py_signed((parsed + 1), 64, checked=True)" in result.source
@@ -409,7 +413,10 @@ def test_anonymous_comparator_fixture_has_no_bogus_platform_imports() -> None:
     assert "from j2py_runtime import Comparator" in result.source
     assert "class _J2pyAnonymous1:" in result.source
     assert "class _J2pyAnonymous1(Comparator):" not in result.source
-    assert "return (len(a) > len(b)) - (len(a) < len(b))" in result.source
+    assert (
+        "return (_j2py_utf16_length(a) > _j2py_utf16_length(b)) - "
+        "(_j2py_utf16_length(a) < _j2py_utf16_length(b))"
+    ) in result.source
 
 
 @pytest.mark.parametrize(

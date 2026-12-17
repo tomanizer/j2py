@@ -53,7 +53,8 @@ GRADUATED_HOTSPOTS = (
         source="Jackson InetSocketAddressSerializer.java",
         hotspot="malformed ternary expression",
         expected_fragments=(
-            'str_ = f"[{_j2py_string_value(str_[1:])}]" if isinstance(addr, object) else str_[1:]',
+            'str_ = f"[{_j2py_string_value(_j2py_utf16_slice(str_, 1))}]" '
+            "if isinstance(addr, object) else _j2py_utf16_slice(str_, 1)",
         ),
         forbidden_fragments=("malformed ternary expression", "__j2py_todo__"),
     ),
