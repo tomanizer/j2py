@@ -30,7 +30,8 @@ Common options:
 | `--dry-run` | Print translated output and do not write files. |
 | `--report PATH` | Write a self-contained side-by-side HTML report. |
 | `--dashboard PATH` | Write a directory dashboard from this translation run. |
-| `--incremental` | Skip unchanged directory files using `.j2py-state.json`. |
+| `--incremental` | Skip unchanged directory files and protect edited Python using `.j2py-state.json`. |
+| `--overwrite-edits` | Allow replacing all conflicting outputs scheduled for regeneration in an incremental directory run. |
 | `--workers N` | Directory translation worker threads. |
 | `--llm-concurrency N` | Maximum concurrent LLM calls during directory translation. |
 | `--llm-review` | Run an opt-in, non-mutating LLM review after translation. |
@@ -328,3 +329,19 @@ project config under the source root, then apply repeated `--config` files in co
 order. Later layers override earlier scalar values and merge mapping fields.
 
 See [Configuration](CONFIGURATION.md).
+
+
+## Protecting edited Python
+
+For directory `translate --incremental` and directory `watch`, j2py checks files
+scheduled for writing against the previous generated Python digests. If any
+file differs or lacks a trusted digest (including older state files), the batch
+stops before writing files or state and exits with code 1. With `--json`,
+`conflicts` lists paths relative to the output root. A differing runtime helper
+also blocks replacement when needed. Skipped classes retain their existing files.
+
+Back up edits or translate into a fresh directory to compare results. To discard
+all listed edits, rerun `translate --incremental` with `--overwrite-edits` and
+the original options, then restart watch. This check covers generated Python in
+incremental directory runs. Single-file commands, ordinary full translations,
+reports and metadata sidecars retain their existing overwrite behaviour.

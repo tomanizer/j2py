@@ -34,6 +34,7 @@ class StateEntry:
     llm_review_ran: bool = False
     llm_review_count: int = 0
     llm_review_error: str | None = None
+    output_sha256: str | None = None
 
 
 def state_path(output_root: Path) -> Path:
@@ -74,6 +75,7 @@ def load_state(output_root: Path) -> dict[str, StateEntry]:
     for key, raw in files.items():
         if isinstance(raw, dict):
             entries[str(key)] = StateEntry(
+                output_sha256=raw.get("output_sha256"),
                 source_path=str(raw.get("source_path", key)),
                 output_path=str(raw.get("output_path", "")),
                 sha256=str(raw.get("sha256", "")),
@@ -118,6 +120,7 @@ def entry_from_result(
     return StateEntry(
         source_path=source_key(result.source_path, source_root),
         output_path=output_key(output, output_root),
+        output_sha256=hashlib.sha256(result.python_source.encode("utf-8")).hexdigest(),
         sha256=sha256_file(result.source_path),
         translated_at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         confidence=result.confidence,
@@ -148,6 +151,7 @@ def _entry_to_json(entry: StateEntry) -> dict[str, object]:
         "source_path": entry.source_path,
         "output_path": entry.output_path,
         "sha256": entry.sha256,
+        "output_sha256": entry.output_sha256,
         "translated_at": entry.translated_at,
         "confidence": entry.confidence,
         "used_llm": entry.used_llm,
