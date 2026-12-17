@@ -118,7 +118,13 @@ def stale_outputs(output_root: Path, active: set[Path]) -> dict[str, str | None]
     for entry in payload.get("files", {}).values():
         if isinstance(entry, dict) and entry.get("output_path"):
             previous[entry["output_path"]] = entry.get("output_sha256")
-    current = {output_key(p, output_root).casefold() for p in active}
+    # Compare actual aliases, including case-insensitive and hard-linked paths.
+    current = {output_key(p, output_root) for p in active}
+    identities = set()
+    for output in active:
+        if output.is_file():
+            info = output.stat()
+            identities.add((info.st_dev, info.st_ino))
     stale: dict[str, str | None] = {}
     for key, digest in previous.items():
         rel = Path(key)
@@ -127,13 +133,15 @@ def stale_outputs(output_root: Path, active: set[Path]) -> dict[str, str | None]
             or ".." in rel.parts
             or rel.suffix != ".py"
             or str(rel) != key
-            or key.casefold() in current
+            or key in current
             or rel.name == "j2py_runtime.py"
         ):
             continue
         candidate = output_root / rel
         if candidate.is_file():
-            stale[key] = digest
+            info = candidate.stat()
+            if (info.st_dev, info.st_ino) not in identities:
+                stale[key] = digest
     return stale
 
 

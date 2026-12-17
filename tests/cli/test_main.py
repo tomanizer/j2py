@@ -2930,3 +2930,20 @@ def test_stale_output_policy(tmp_path: Path, change: str, edited: bool) -> None:
         assert result.exit_code == 0
         assert not old.exists()
     assert untracked.read_text() == "# mine"
+
+
+def test_stale_case_only_rename_and_live_alias(tmp_path: Path) -> None:
+    from j2py.state import stale_outputs, state_path
+
+    old = tmp_path / "Old.py"
+    old.write_text("original")
+    state_path(tmp_path).write_text(json.dumps({"stale_outputs": {"Old.py": "original"}}))
+    new = tmp_path / "old.py"
+    if new.exists():
+        assert not stale_outputs(tmp_path, {new})
+    else:
+        new.write_text("new")
+        assert stale_outputs(tmp_path, {new}) == {"Old.py": "original"}
+    alias = tmp_path / "alias.py"
+    alias.hardlink_to(old)
+    assert not stale_outputs(tmp_path, {alias})
