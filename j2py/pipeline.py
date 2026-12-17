@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import threading
@@ -62,6 +63,7 @@ class TranslationResult:
     llm_review_findings: list[LlmReviewFinding] = field(default_factory=list)
     llm_review_error: str | None = None
     skipped: bool = False
+    input_fingerprint: str | None = None
 
 
 @dataclass
@@ -578,6 +580,24 @@ def translate_directory(
         cfg,
         validation_use_mypy_daemon,
     )
+    from j2py import __version__
+
+    # Only persist a digest. Configuration may include private endpoint details.
+    inputs = (
+        __version__,
+        _config_fingerprint(cfg),
+        use_llm,
+        effective_model,
+        effective_provider,
+        os.environ.get("OPENAI_BASE_URL")
+        if effective_provider == "openai" and cfg.llm_base_url is None
+        else None,
+        llm_review,
+        llm_review_scope,
+        validate,
+        validation_tier,
+    )
+    fingerprint = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
     java_files = sorted(source_root.rglob("*.java"))
     effective_workers = workers if workers is not None else min(8, os.cpu_count() or 1)
     effective_workers = max(1, effective_workers)
@@ -614,6 +634,7 @@ def translate_directory(
                 symbols_by_path=symbols_by_path,
                 graph=graph,
                 previous=previous_state,
+                fingerprint=fingerprint,
             )
             if incremental
             else {}
@@ -653,6 +674,9 @@ def translate_directory(
             if result.output_path is not None and result.output_path in validation_results:
                 result.validation = validation_results[result.output_path]
                 _refresh_result_confidence(result)
+
+    for result in results:
+        result.input_fingerprint = fingerprint
 
     graph_warnings = [str(warning.message) for warning in caught]
     parse_warnings = [
@@ -828,6 +852,7 @@ def _incremental_skip_entries(
     symbols_by_path: dict[Path, FileSymbols],
     graph: nx.DiGraph,
     previous: dict[str, StateEntry],
+    fingerprint: str,
 ) -> dict[Path, StateEntry]:
     from j2py.state import sha256_file, source_key
 
@@ -836,7 +861,7 @@ def _incremental_skip_entries(
         symbols = symbols_by_path[path]
         output_path = output_root / _output_relative_path(path, symbols.package, source_root)
         entry = previous.get(source_key(path, source_root))
-        if entry is None or not output_path.exists():
+        if entry is None or entry.input_fingerprint != fingerprint or not output_path.exists():
             continue
         if entry.sha256 == sha256_file(path):
             unchanged[path] = entry
@@ -996,6 +1021,9 @@ def _structural_summary(verification: StructuralVerificationResult | None) -> st
 
 def _config_fingerprint(cfg: TranslationConfig) -> str:
     payload_data = cfg.model_dump(mode="json", exclude={"framework_plugins"})
+    # JSON serialisation of sets otherwise varies with the process hash seed.
+    for name in ("drop_imports", "drop_annotations", "strip_modifiers"):
+        payload_data[name] = sorted(payload_data[name])
     payload_data["framework_plugins"] = [plugin.name for plugin in cfg.framework_plugins]
     payload = json.dumps(payload_data, sort_keys=True)
     return payload

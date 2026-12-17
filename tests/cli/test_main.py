@@ -2799,3 +2799,48 @@ def test_incremental_reads_generated_utf8_on_non_utf8_hosts(
     result = runner.invoke(app, [*args, "--dry-run"])
     assert result.exit_code == 0
     assert "Ý" in result.output
+
+
+def test_incremental_translation_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import j2py
+
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "Price.java").write_text("class Price { public int getPrice() { return 2; } }")
+    output = tmp_path / "out"
+    config = tmp_path / "cfg.yaml"
+    config.write_text("snake_case_methods: true\n")
+    runner = CliRunner()
+
+    def run(dest: Path) -> str:
+        result = runner.invoke(
+            app,
+            [
+                "translate",
+                str(source),
+                "-o",
+                str(dest),
+                "--config",
+                str(config),
+                "--no-llm",
+                "--no-validate",
+                "--incremental",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    run(output)
+    assert "1 files skipped" in run(output)
+    config.write_text("snake_case_methods: false\n")
+    assert "1 re-translated" in run(output)
+    run(tmp_path / "clean")
+    assert (output / "Price.py").read_bytes() == (tmp_path / "clean/Price.py").read_bytes()
+    assert "getPrice" in (output / "Price.py").read_text()
+    monkeypatch.setattr(j2py, "__version__", "next")
+    assert "1 re-translated" in run(output)
+    state = output / ".j2py-state.json"
+    data = json.loads(state.read_text())
+    del data["files"]["Price.java"]["input_fingerprint"]
+    state.write_text(json.dumps(data))
+    assert "1 re-translated" in run(output)
