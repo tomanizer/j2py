@@ -13,6 +13,7 @@ against the original Java class-by-class, method-by-method.
 
 | Document | What it contains |
 |---|---|
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Verified Migration priorities, GitHub work queue and release measures |
 | [docs/README.md](docs/README.md) | User, Java framework, developer, and repo-record docs index |
 | [docs/PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md) | Product goals, user stories, non-goals, success criteria |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Pipeline stages, component responsibilities, data-flow |
@@ -188,9 +189,9 @@ Before approving or merging a PR, verify:
    `pytest -m live_llm` and the relevant provider API key. Graduated roadmap fixtures run in
    `make check`; future xfail contracts run via `make test-targets`.
 5. **Rule-layer changes have Java fixtures** — `tests/fixtures/java/*.java` + expected `tests/fixtures/python/*.py`
-6. **Confidence score honest** — `TranslationResult.confidence` reflects rule-layer
-   node coverage (`diagnostics.coverage`); semantic warnings are tracked separately
-   via `diagnostics.semantic_warning_count` and do not reduce coverage
+6. **Confidence score honest** — preserve raw node coverage in `diagnostics.coverage`.
+   Apply the review confidence caps in PRODUCT_REQUIREMENTS F4 and report behavioural
+   evidence separately. A skipped check supplies no new evidence.
 7. **Rule-layer helpers stay focused** — keep translation functions stateless where
    possible and use diagnostics when a rule cannot preserve Java semantics
 8. **Equivalence gate still passes** — `tests/equivalence/` literal-oracle tests run in
