@@ -54,6 +54,14 @@ def translate_known_static_method_invocation(
     return translator(node, method_name, arg_nodes, args, ctx)
 
 
+_UTF16_CALLS = {
+    "length": ("_j2py_utf16_length", {0}),
+    "charAt": ("_j2py_utf16_char", {1}),
+    "codePointAt": ("_j2py_utf16_point", {1}),
+    "substring": ("_j2py_utf16_slice", {1, 2}),
+}
+
+
 def translate_jdk_instance_method_invocation(
     node: JavaNode,
     *,
@@ -66,6 +74,16 @@ def translate_jdk_instance_method_invocation(
     args: str,
     ctx: TranslationContext,
 ) -> str | None:
+    if receiver_nodes and method_name in _UTF16_CALLS:
+        helper, arities = _UTF16_CALLS[method_name]
+        if len(arg_nodes) in arities:
+            java_type = java_expression_type(receiver_nodes[0], ctx)
+            if java_type in {"String", "java.lang.String"}:
+                ctx.diagnostics.imports.need_line(f"from j2py_runtime import {helper}")
+                return f"{helper}({', '.join([receiver, *arg_expressions])})"
+            ctx.diagnostics.warn(
+                node, reason=f"verify UTF-16 {method_name} for non-String receiver"
+            )
     translator = _INSTANCE_CALL_TRANSLATORS.get(method_name)
     if translator is None:
         return None

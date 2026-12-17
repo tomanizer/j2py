@@ -1645,8 +1645,8 @@ def test_static_utility_contains_not_lowered_to_in() -> None:
     assert_valid_python(python_source)
 
 
-def test_char_at_lowers_to_subscript() -> None:
-    """String.charAt(i) lowers to Python indexing, not a `.char_at(i)` method call."""
+def test_char_at_uses_utf16() -> None:
+    """String.charAt(i) returns a single UTF-16 unit."""
     python_source, coverage = translate_source(
         """
         public class Chars {
@@ -1662,8 +1662,8 @@ def test_char_at_lowers_to_subscript() -> None:
     )
 
     assert coverage == 1.0
-    assert "return text[0]" in python_source
-    assert "return text[index]" in python_source
+    assert "return _j2py_utf16_char(text, 0)" in python_source
+    assert "return _j2py_utf16_char(text, index)" in python_source
     assert "char_at" not in python_source
     assert_valid_python(python_source)
 
@@ -1685,13 +1685,13 @@ def test_char_at_compared_to_char_literal_is_str_comparison() -> None:
     )
 
     assert coverage == 1.0
-    assert 'text[len(text) - 1] == "."' in python_source
+    assert '_j2py_utf16_char(text, _j2py_utf16_length(text) - 1) == "."' in python_source
     assert "ord(" not in python_source
     assert_valid_python(python_source)
 
 
-def test_code_point_at_lowers_to_ord_subscript() -> None:
-    """String.codePointAt(i) returns the int code point, so it lowers to ord(text[i])."""
+def test_code_point_at_uses_utf16() -> None:
+    """String.codePointAt(i) returns the int code point, at a UTF-16 offset."""
     python_source, coverage = translate_source(
         """
         public class Points {
@@ -1707,8 +1707,8 @@ def test_code_point_at_lowers_to_ord_subscript() -> None:
     )
 
     assert coverage == 1.0
-    assert "return ord(text[0])" in python_source
-    assert "return ord(text[index])" in python_source
+    assert "return _j2py_utf16_point(text, 0)" in python_source
+    assert "return _j2py_utf16_point(text, index)" in python_source
     assert "code_point_at" not in python_source
     assert_valid_python(python_source)
 
@@ -1781,8 +1781,8 @@ def test_char_array_access_with_char_index_uses_ord_index() -> None:
     assert_valid_python(python_source)
 
 
-def test_substring_lowers_to_slice() -> None:
-    """String.substring(start) → s[start:] and substring(start, end) → s[start:end]."""
+def test_substring_uses_utf16_slice() -> None:
+    """Both substring overloads use UTF-16 offsets."""
     python_source, coverage = translate_source("""
     public class Slices {
         public String tail(String text, int start) { return text.substring(start); }
@@ -1791,9 +1791,9 @@ def test_substring_lowers_to_slice() -> None:
     }
     """)
     assert coverage == 1.0
-    assert "return text[start:]" in python_source
-    assert "return text[start:end]" in python_source
-    assert "return text[0:3]" in python_source
+    assert "return _j2py_utf16_slice(text, start)" in python_source
+    assert "return _j2py_utf16_slice(text, start, end)" in python_source
+    assert "return _j2py_utf16_slice(text, 0, 3)" in python_source
     assert "substring" not in python_source
     assert_valid_python(python_source)
 
@@ -3558,7 +3558,7 @@ def test_integral_division_uses_length_type_certainty() -> None:
     )
 
     assert result.coverage == 1.0
-    assert "return _j2py_idiv(len(values), len(text))" in result.source
+    assert "return _j2py_idiv(len(values), _j2py_utf16_length(text))" in result.source
     assert "division requires numeric type certainty" not in [
         item.reason for item in result.diagnostics.unhandled
     ]

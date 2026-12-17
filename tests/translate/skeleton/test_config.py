@@ -381,7 +381,7 @@ def test_wildcard_static_call_qualifies_owner_in_value_dispatched_overload() -> 
     )
 
     assert coverage == 1.0
-    assert "return Host.Validators.non_negative(len(value))" in python_source
+    assert "return Host.Validators.non_negative(_j2py_utf16_length(value))" in python_source
     assert "return Host.Validators.non_negative(value)" in python_source
     assert "return non_negative(" not in python_source
     assert_valid_python(python_source)

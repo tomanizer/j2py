@@ -568,3 +568,35 @@ def test_java_signed_widths_and_checked_math() -> None:
     ):
         with pytest.raises(OverflowError):
             method(value)
+
+
+def test_string_index_operations_use_utf16_boundaries() -> None:
+    import pytest
+
+    from tests.equivalence.harness import load_translated_module
+
+    result = translate_source_with_diagnostics("""
+    public class Units {
+        public static char unit(String s, int i) { return s.charAt(i); }
+        public static int point(String s, int i) { return s.codePointAt(i); }
+        public static String part(String s, int i, int j) { return s.substring(i, j); }
+        public static String tail(String s, int i) { return s.substring(i); }
+        public int count(String[] strings) { return strings.length; }
+        public int size(CharSequence seq) { return seq.length(); }
+    }
+    """)
+    assert "return len(strings)" in result.source
+    assert any("UTF-16 length" in w.reason for w in result.diagnostics.warnings)
+    units = load_translated_module(result.source, "_Units").Units
+    assert units.unit("a😀b", 1) == "\ud83d"
+    assert units.point("a😀b", 1) == 0x1F600
+    assert units.point("a😀b", 2) == 0xDE00
+    assert units.part("a😀b", 1, 3) == "😀"
+    assert units.tail("a😀b", 2) == "\ude00b"
+    with pytest.raises(IndexError):
+        units.unit("abc", -1)
+    with pytest.raises(IndexError):
+        units.point("😀", 2)
+    for start, end in [(-1, 2), (2, 1), (0, 4)]:
+        with pytest.raises(IndexError):
+            units.part("abc", start, end)

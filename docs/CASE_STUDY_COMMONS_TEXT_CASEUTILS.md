@@ -120,10 +120,8 @@ These are JDK / commons-lang3 symbols outside the tested `CaseUtils` logic. They
 scaffolding, not residual translator patches:
 
 - `StringUtils.isEmpty`, `ArrayUtils.isEmpty` (commons-lang3 predicates).
-- `java.lang.Character.charCount`, `toTitleCase`, `codePointAt(char[], int)`. Because
-  Python `str` is already a sequence of code points (Java models text as UTF-16 code
-  units), the stub's `charCount` is always `1`, so the delimiter scan advances in
-  code-point space and the algorithm matches.
+- `java.lang.Character.charCount`, `toTitleCase`, `codePointAt(char[], int)`. The stub counts
+  two UTF-16 units for supplementary characters and one for BMP characters.
 - `WordUtils` additionally stubs scoped `StringUtils.isBlank`, `StringUtils.defaultString`,
   `Strings.CS.indexOf`, and `Validate.isTrue`.
 
@@ -137,7 +135,7 @@ layer. Each fix below removed its patch.
 |---|---|---|---|
 | CT-1 | **Fixed** | `CaseUtils` | `new String(int[] codePoints, int offset, int count)` was not lowered — the body fell through to an empty `str()`, so `toCamelCase` always returned `""` with **no diagnostic**. The 3-arg `String(value, offset, count)` constructor now lowers per source-array element type (`int[]` → `chr` per code point, `char[]` → `"".join`, `byte[]` → decode). Fixed in `j2py/translate/expr_objects.py`; covered by `test_new_string_offset_count_constructor_lowers_per_element_kind`. |
 | CT-2 | **Fixed** | `CaseUtils` | `String.toLowerCase(Locale.ROOT)` emitted a non-existent `str.to_lower_case(Locale.ROOT)` call and left `Locale` unbound. The single-`Locale` overload of `toLowerCase`/`toUpperCase` now lowers to `str.lower()`/`str.upper()`; ASCII-equivalent locales (`Locale.ROOT`/`ENGLISH`/`US`/…) are exact, others emit a locale-sensitivity warning. Fixed in `j2py/translate/expr_jdk_calls.py`; covered by `test_to_lower_upper_case_locale_overload_lowers_to_python_case` and `test_to_lower_case_locale_sensitive_locale_warns`. |
-| CT-3 | **Fixed** | `CaseUtils` | `String.codePointAt(int)` emitted a non-existent `str.code_point_at(index)` call. Now lowers to `ord(str[index])` (mirrors `charAt`'s code-point indexing). Fixed in `j2py/translate/expr_jdk_calls.py`; covered by `test_code_point_at_lowers_to_ord_subscript`. |
+| CT-3 | **Fixed** | `CaseUtils` | `String.codePointAt(int)` emitted a non-existent `str.code_point_at(index)` call. Known strings use UTF-16 offsets and combine valid surrogate pairs. Covered by `test_code_point_at_uses_utf16`. |
 
 A fourth observation is **not** a residual patch but a known limitation:
 
@@ -151,9 +149,7 @@ A fourth observation is **not** a residual patch but a known limitation:
   relies on the same-package fallback to inject stubs at the package path
   (`org.apache.commons.lang3.Character`, `...Boolean`), so removing those imports breaks the
   gate with `NameError`. A real fix would either (a) lower the specific `Character` static
-  methods — but `charCount` is entangled with the UTF-16-vs-code-point string model (the
-  stub deliberately returns `1` because the rest of the pipeline indexes in code-point
-  space), or (b) route `java.lang.Character` to a runtime/platform shim, which is an
+  methods or (b) route `java.lang.Character` to a runtime/platform shim, which is an
   `import_map`/ADR decision rather than a name-resolution change. CT-4 is therefore left as a
   documented convention, not a defect to patch here.
 - **Surrogate-pair delimiter (excluded):** the upstream assertion

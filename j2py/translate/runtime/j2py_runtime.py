@@ -52,6 +52,10 @@ __all__ = [
     "_j2py_arraycopy",
     "_j2py_decode_int",
     "_j2py_signed",
+    "_j2py_utf16_length",
+    "_j2py_utf16_char",
+    "_j2py_utf16_point",
+    "_j2py_utf16_slice",
     "_j2py_index",
     "_j2py_idiv",
     "_j2py_irem",
@@ -356,6 +360,38 @@ class EnumSet(MutableSet[Any]):
         if low > high:
             raise ValueError("from_member ordinal must be <= to_member ordinal")
         return cls(enum_cls=enum_cls, initial=members[low : high + 1])
+
+
+def _utf16_bytes(value: str) -> bytes:
+    if value is None:
+        raise TypeError("null string")
+    return str(value).encode("utf-16-le", errors="surrogatepass")
+
+
+def _j2py_utf16_length(value: str) -> int:
+    """Return Java String.length(), including any unpaired surrogate units."""
+    return len(_utf16_bytes(value)) // 2
+
+
+def _j2py_utf16_slice(value: str, start: int, end: int | None = None) -> str:
+    data = _utf16_bytes(value)
+    if end is None:
+        end = len(data) // 2
+    if not 0 <= start <= end <= len(data) // 2:
+        raise IndexError("string index out of range")
+    return data[start * 2 : end * 2].decode("utf-16-le", errors="surrogatepass")
+
+
+def _j2py_utf16_char(value: str, index: int) -> str:
+    return _j2py_utf16_slice(value, index, index + 1)
+
+
+def _j2py_utf16_point(value: str, index: int) -> int:
+    data = _utf16_bytes(value)
+    if not 0 <= index < len(data) // 2:
+        raise IndexError("string index out of range")
+    # Decode at most two units so a valid pair combines, even next to a lone surrogate.
+    return ord(data[index * 2 : index * 2 + 4].decode("utf-16-le", errors="surrogatepass")[0])
 
 
 def _j2py_signed(value: int, bits: int, *, checked: bool = False) -> int:
