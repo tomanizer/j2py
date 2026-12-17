@@ -279,9 +279,19 @@ def _dmypy_available() -> bool:
     return shutil.which("dmypy") is not None
 
 
+def _mypy_environment() -> dict[str, str]:
+    """Make generated runtime imports resolvable before the CLI writes the module."""
+    runtime = Path(__file__).resolve().parents[1] / "translate" / "runtime"
+    paths = [str(runtime)]
+    if existing := os.environ.get("MYPYPATH"):
+        paths.append(existing)
+    return {**os.environ, "MYPYPATH": os.pathsep.join(paths)}
+
+
 def _run_plain_mypy(path: Path) -> tuple[bool, list[str]]:
     proc = subprocess.run(
         [sys.executable, "-m", "mypy", "--ignore-missing-imports", "--no-error-summary", str(path)],
+        env=_mypy_environment(),
         capture_output=True,
         text=True,
     )
@@ -299,6 +309,7 @@ def _run_dmypy(path: Path) -> tuple[bool, list[str]]:
             "--no-error-summary",
             str(path),
         ],
+        env=_mypy_environment(),
         capture_output=True,
         text=True,
     )

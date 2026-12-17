@@ -5,7 +5,7 @@ from __future__ import annotations
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.facade import translate_expression
-from j2py.translate.java_types import is_integral_java_type, java_type_of_value
+from j2py.translate.java_types import is_integral_java_type, java_expression_type
 from j2py.translate.node_utils import unwrap_parens
 from j2py.translate.rules.naming import translate_field_name
 
@@ -15,6 +15,49 @@ _ASSIGN_OR_UPDATE = {"assignment_expression", "update_expression"}
 def _next_temp_id(ctx: TranslationContext) -> int:
     ctx.temporary_counter += 1
     return ctx.temporary_counter
+
+
+def _compound_division(node: JavaNode, ctx: TranslationContext) -> tuple[str, str] | None:
+    from j2py.translate.expr.binary import _integral_division_call, _is_char_operand
+    from j2py.translate.expr.types import _expression_py_type
+
+    lhs, op, rhs = node.children[0], node.children[1].text, node.children[-1]
+    if op not in {"/=", "%="}:
+        return None
+    if (
+        not is_integral_java_type(java_expression_type(lhs, ctx))
+        or _expression_py_type(rhs, ctx) == "float"
+    ):
+        ctx.diagnostics.warn(
+            node, reason="verify non-integral or unresolved compound division and remainder"
+        )
+        return None
+    if lhs.type == "array_access":
+        array, index = lhs.named_children
+        temp = _next_temp_id(ctx)
+        ctx.hoisted_pre_stmts.append(f"_j2py_arr_{temp} = {translate_expression(array, ctx)}")
+        inner = unwrap_parens(index)
+        idx = (
+            _desugar_embedded_assign(inner, ctx)
+            if inner.type in _ASSIGN_OR_UPDATE
+            else translate_expression(index, ctx)
+        )
+        ctx.hoisted_pre_stmts.append(f"_j2py_index_{temp} = {idx}")
+        left = f"_j2py_arr_{temp}[_j2py_index_{temp}]"
+    else:
+        left = _translate_assignment_lhs(lhs, ctx)
+    right = translate_expression(rhs, ctx)
+    if _is_char_operand(rhs, ctx):
+        right = f"ord({right})"
+    value = f"ord({left})" if _is_char_operand(lhs, ctx) else left
+    call = _integral_division_call(lhs, rhs, value, right, op[0], ctx)
+    if _is_char_operand(lhs, ctx):
+        call = f"chr({call} & 65535)"
+    ctx.diagnostics.warn(
+        node,
+        reason="integer compound division translated with truncating division; check narrowing",
+    )
+    return left, call
 
 
 def _desugar_embedded_assign(node: JavaNode, ctx: TranslationContext) -> str:
@@ -36,6 +79,10 @@ def _desugar_embedded_assign(node: JavaNode, ctx: TranslationContext) -> str:
     left_node = children[0]
     operator = children[1].text
     right_node = children[-1]
+    if compound := _compound_division(node, ctx):
+        left, call = compound
+        ctx.hoisted_pre_stmts.append(f"{left} = {call}")
+        return left
     left = translate_expression(left_node, ctx)
     right = translate_expression(right_node, ctx)
     if operator == "=" and left_node.type == "identifier" and "." not in left:
@@ -44,9 +91,6 @@ def _desugar_embedded_assign(node: JavaNode, ctx: TranslationContext) -> str:
     # Compound operator or attribute/subscript LHS: hoist.
     if operator == "=":
         ctx.hoisted_pre_stmts.append(f"{left} = {right}")
-    elif operator == "/=" and is_integral_java_type(java_type_of_value(left_node, ctx)):
-        ctx.diagnostics.imports.need_idiv()
-        ctx.hoisted_pre_stmts.append(f"{left} = _j2py_idiv({left}, {right})")
     else:
         ctx.hoisted_pre_stmts.append(f"{left} {operator} {right}")
     ctx.diagnostics.warn(
@@ -193,18 +237,9 @@ def _translate_assignment_expression(node: JavaNode, ctx: TranslationContext) ->
             from j2py.translate.expr.binary import _translate_unsigned_right_shift_assign
 
             return _translate_unsigned_right_shift_assign(node, left_node, right_node, ctx)
-        if operator == "/=" and is_integral_java_type(java_type_of_value(left_node, ctx)):
-            left = translate_expression(left_node, ctx)
-            right = translate_expression(right_node, ctx)
-            ctx.diagnostics.imports.need_idiv()
-            ctx.diagnostics.warn(
-                node,
-                reason=(
-                    "integer compound division translated with truncating division; "
-                    "verify truncation semantics"
-                ),
-            )
-            return f"{left} = _j2py_idiv({left}, {right})"
+        if compound := _compound_division(node, ctx):
+            left, call = compound
+            return f"{left} = {call}"
         left = _translate_assignment_lhs(left_node, ctx)
         inner_right = unwrap_parens(right_node)
         if inner_right.type in _ASSIGN_OR_UPDATE:

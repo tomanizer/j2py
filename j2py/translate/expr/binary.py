@@ -26,8 +26,8 @@ def _translate_binary_expression(node: JavaNode, ctx: TranslationContext) -> str
     if parts is not None:
         left_node, operator_node, right_node = parts
         operator_text = operator_node.text
-        if operator_text == "/":
-            return _translate_division(node, left_node, right_node, ctx)
+        if operator_text in {"/", "%"}:
+            return _translate_division(node, left_node, right_node, operator_text, ctx)
         if operator_text == ">>>":
             return _translate_unsigned_right_shift(node, left_node, right_node, ctx)
         char_arithmetic = _translate_char_arithmetic(
@@ -253,36 +253,54 @@ def _masked_shift_distance(right: str, width: int) -> str:
     return f"({right} & {distance_mask})"
 
 
+def _integral_division_call(
+    left_node: JavaNode,
+    right_node: JavaNode,
+    left: str,
+    right: str,
+    operator: str,
+    ctx: TranslationContext,
+) -> str:
+    if operator == "%":
+        ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_irem")
+        return f"_j2py_irem({left}, {right})"
+    ctx.diagnostics.imports.need_idiv()
+    wide = 64 in (java_integral_width(left_node, ctx), java_integral_width(right_node, ctx))
+    suffix = ", 64" if wide else ""
+    return f"_j2py_idiv({left}, {right}{suffix})"
+
+
 def _translate_division(
     node: JavaNode,
     left_node: JavaNode,
     right_node: JavaNode,
+    operator: str,
     ctx: TranslationContext,
 ) -> str:
     left_type = _expression_py_type(left_node, ctx)
     right_type = _expression_py_type(right_node, ctx)
-    left = _translate_binary_operand(left_node, "/", ctx, is_right=False)
-    right = _translate_binary_operand(right_node, "/", ctx, is_right=True)
-
-    if left_type == "int" and right_type == "int":
-        # Java int division truncates; we emit correct floor division.
-        # Use warn (not unhandled) so a correct mechanical translation does not
-        # force LLM or artificially lower coverage. The note is still visible
-        # to reviewers via diagnostics.warnings and CLI output.
+    left = _translate_binary_operand(left_node, operator, ctx, is_right=False)
+    right = _translate_binary_operand(right_node, operator, ctx, is_right=True)
+    if _is_char_operand(left_node, ctx):
+        left_type, left = "int", f"ord({left})"
+    if _is_char_operand(right_node, ctx):
+        right_type, right = "int", f"ord({right})"
+    if left_type == right_type == "int":
+        if operator == "/":
+            ctx.diagnostics.warn(
+                node,
+                reason="integer division truncates toward zero; zero raises ZeroDivisionError",
+            )
+        return _integral_division_call(left_node, right_node, left, right, operator, ctx)
+    if operator == "%":
         ctx.diagnostics.warn(
             node,
-            reason="integer division translated with floor division; verify truncation semantics",
+            reason="non-integral or unknown remainder operands; verify signed remainder semantics",
         )
-        return f"{left} // {right}"
-
+        return f"{left} % {right}"
     if left_type == "float" or right_type == "float":
         return f"{left} / {right}"
-
-    ctx.diagnostics.record(
-        node,
-        supported=False,
-        reason="division requires numeric type certainty",
-    )
+    ctx.diagnostics.record(node, supported=False, reason="division requires numeric type certainty")
     return f"__j2py_todo__({node.text!r})"
 
 

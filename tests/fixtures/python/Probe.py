@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from j2py_runtime import _j2py_idiv, _j2py_irem
+
 
 class Probe:
 
@@ -9,11 +11,11 @@ class Probe:
 
     @staticmethod
     def remainder(n: int) -> int:
-        return n % 3
+        return _j2py_irem(n, 3)
 
     @staticmethod
     def half(n: int) -> int:
-        return n // 2
+        return _j2py_idiv(n, 2)
 
     @staticmethod
     def length(s: str) -> int:
