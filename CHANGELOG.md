@@ -8,6 +8,7 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 ## Unreleased
 
 ### Fixed
+- Java array subscripts reject negative indices for reads, writes and updates.
 - Signed integer division now truncates toward zero and remainder follows the dividend.
 - Skipped translations retain warnings and review evidence across CLI, JSON and dashboards.
 - Incremental translations invalidate stale state after configuration, version or run option changes.

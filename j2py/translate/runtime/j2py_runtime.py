@@ -51,6 +51,7 @@ __all__ = [
     "_j2py_array_to_string",
     "_j2py_arraycopy",
     "_j2py_decode_int",
+    "_j2py_index",
     "_j2py_idiv",
     "_j2py_irem",
     "_j2py_long_hash_code",
@@ -354,6 +355,13 @@ class EnumSet(MutableSet[Any]):
         if low > high:
             raise ValueError("from_member ordinal must be <= to_member ordinal")
         return cls(enum_cls=enum_cls, initial=members[low : high + 1])
+
+
+def _j2py_index(index: int) -> int:
+    """Reject negative Java array indices. The subscript checks the upper bound."""
+    if index < 0:
+        raise IndexError(index)
+    return index
 
 
 def _j2py_idiv(left: int, right: int, bits: int = 32) -> int:

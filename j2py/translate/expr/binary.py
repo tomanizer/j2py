@@ -224,13 +224,10 @@ def _translate_unsigned_right_shift_assign(
         return f"{left} = ({left} & {mask}) >> {_masked_shift_distance(right, width)}"
 
     if left_node.type == "array_access" and len(left_node.named_children) >= 2:
-        array_node, index_node = left_node.named_children[0], left_node.named_children[1]
-        array = translate_expression(array_node, ctx)
-        index = translate_expression(index_node, ctx)
-        distance = _masked_shift_distance(right, width)
-        return (
-            f"_j2py_idx = {index}; {array}[_j2py_idx] = ({array}[_j2py_idx] & {mask}) >> {distance}"
-        )
+        from j2py.translate.expr.assignments import _stable_target
+
+        left = _stable_target(left_node, ctx)
+        return f"{left} = ({left} & {mask}) >> {_masked_shift_distance(right, width)}"
 
     if left_node.type == "field_access" and len(left_node.named_children) == 2:
         target = translate_expression(left_node.named_children[0], ctx)

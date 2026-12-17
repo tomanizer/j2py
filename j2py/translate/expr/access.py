@@ -102,6 +102,13 @@ def _is_qualified_this_access(node: JavaNode) -> bool:
     )
 
 
+def _checked_index(index: str, ctx: TranslationContext) -> str:
+    if index.isdecimal():
+        return index
+    ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_index")
+    return f"_j2py_index({index})"
+
+
 def _translate_array_access(node: JavaNode, ctx: TranslationContext) -> str:
     children = node.named_children
     if len(children) != 2:
@@ -136,7 +143,7 @@ def _translate_array_access(node: JavaNode, ctx: TranslationContext) -> str:
         and not index_expr.startswith("ord(")
     ):
         index_expr = f"ord({index_expr})"
-    return f"{array_expr}[{index_expr}]"
+    return f"{array_expr}[{_checked_index(index_expr, ctx)}]"
 
 
 def _translate_array_initializer(node: JavaNode, ctx: TranslationContext) -> str:

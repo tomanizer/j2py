@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.expr.access import _checked_index
 from j2py.translate.expr.facade import translate_expression
 from j2py.translate.java_types import is_integral_java_type, java_expression_type
 from j2py.translate.node_utils import unwrap_parens
@@ -15,6 +16,30 @@ _ASSIGN_OR_UPDATE = {"assignment_expression", "update_expression"}
 def _next_temp_id(ctx: TranslationContext) -> int:
     ctx.temporary_counter += 1
     return ctx.temporary_counter
+
+
+def _stable_target(node: JavaNode, ctx: TranslationContext) -> str:
+    """Hold an array location for operations that read and write it."""
+    if node.type != "array_access":
+        return _translate_assignment_lhs(node, ctx)
+    array, index = node.named_children
+    temp = _next_temp_id(ctx)
+    ctx.hoisted_pre_stmts.append(f"_j2py_arr_{temp} = {translate_expression(array, ctx)}")
+    idx = _assignment_index(index, ctx)
+    ctx.hoisted_pre_stmts.append(f"_j2py_index_{temp} = {idx}")
+    return f"_j2py_arr_{temp}[_j2py_index_{temp}]"
+
+
+def _assignment_index(index: JavaNode, ctx: TranslationContext) -> str:
+    inner = unwrap_parens(index)
+    idx = (
+        _desugar_embedded_assign(inner, ctx)
+        if inner.type in _ASSIGN_OR_UPDATE
+        else translate_expression(index, ctx)
+    )
+    if java_expression_type(inner, ctx) in {"char", "Character"}:
+        return f"ord({idx})"
+    return _checked_index(idx, ctx)
 
 
 def _compound_division(node: JavaNode, ctx: TranslationContext) -> tuple[str, str] | None:
@@ -32,20 +57,7 @@ def _compound_division(node: JavaNode, ctx: TranslationContext) -> tuple[str, st
             node, reason="verify non-integral or unresolved compound division and remainder"
         )
         return None
-    if lhs.type == "array_access":
-        array, index = lhs.named_children
-        temp = _next_temp_id(ctx)
-        ctx.hoisted_pre_stmts.append(f"_j2py_arr_{temp} = {translate_expression(array, ctx)}")
-        inner = unwrap_parens(index)
-        idx = (
-            _desugar_embedded_assign(inner, ctx)
-            if inner.type in _ASSIGN_OR_UPDATE
-            else translate_expression(index, ctx)
-        )
-        ctx.hoisted_pre_stmts.append(f"_j2py_index_{temp} = {idx}")
-        left = f"_j2py_arr_{temp}[_j2py_index_{temp}]"
-    else:
-        left = _translate_assignment_lhs(lhs, ctx)
+    left = _stable_target(lhs, ctx)
     right = translate_expression(rhs, ctx)
     if _is_char_operand(rhs, ctx):
         right = f"ord({right})"
@@ -83,7 +95,7 @@ def _desugar_embedded_assign(node: JavaNode, ctx: TranslationContext) -> str:
         left, call = compound
         ctx.hoisted_pre_stmts.append(f"{left} = {call}")
         return left
-    left = translate_expression(left_node, ctx)
+    left = _stable_target(left_node, ctx)
     right = translate_expression(right_node, ctx)
     if operator == "=" and left_node.type == "identifier" and "." not in left:
         # Simple name that didn't resolve to a dotted path: walrus is idiomatic.
@@ -120,8 +132,8 @@ def _desugar_postfix_update_array_access(
     ctx.hoisted_pre_stmts.append(f"{array_temp} = {array_expr}")
     ctx.hoisted_pre_stmts.extend(target_pre_stmts)
     ctx.hoisted_pre_stmts.append(f"{index_temp} = {target}")
-    ctx.hoisted_pre_stmts.append(f"{value_temp} = {array_temp}[{read_index}]")
     ctx.hoisted_pre_stmts.append(update_stmt)
+    ctx.hoisted_pre_stmts.append(f"{value_temp} = {array_temp}[{_checked_index(read_index, ctx)}]")
     return value_temp
 
 
@@ -162,7 +174,7 @@ def _desugar_update_in_expr(node: JavaNode, ctx: TranslationContext) -> str:
     if len(children) < 2 or not named_children:
         return translate_expression(node, ctx)
     operator = next((c.text for c in children if c.text in {"++", "--"}), children[-1].text)
-    target = translate_expression(named_children[0], ctx)
+    target = _stable_target(named_children[0], ctx)
     is_prefix = children[0].text in {"++", "--"}
     delta = "1" if operator == "++" else "-1"
     op_stmt = f"{target} {'+' if operator == '++' else '-'}= 1"
@@ -197,12 +209,7 @@ def _translate_assignment_lhs(node: JavaNode, ctx: TranslationContext) -> str:
         children = node.named_children
         if len(children) == 2:
             array_expr = translate_expression(children[0], ctx)
-            index_inner = unwrap_parens(children[1])
-            if index_inner.type in _ASSIGN_OR_UPDATE:
-                index_expr = _desugar_embedded_assign(index_inner, ctx)
-            else:
-                index_expr = translate_expression(children[1], ctx)
-            return f"{array_expr}[{index_expr}]"
+            return f"{array_expr}[{_assignment_index(children[1], ctx)}]"
     return translate_expression(node, ctx)
 
 
@@ -263,7 +270,7 @@ def _translate_update_expression(node: JavaNode, ctx: TranslationContext) -> str
         (child.text for child in children if child.text in {"++", "--"}),
         children[-1].text,
     )
-    target = translate_expression(named_children[0], ctx)
+    target = _stable_target(named_children[0], ctx)
     if operator == "++":
         return f"{target} += 1"
     if operator == "--":
