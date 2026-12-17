@@ -481,6 +481,11 @@ deployment-specific. Changing any resolved
 model ID creates a separate LLM cache key, so provider default bumps do not reuse cached
 completions produced by earlier defaults.
 
+The provider cache at `~/.cache/j2py/llm` opens on the first cache-enabled LLM
+operation. CLI help, `doctor assess` and `translate --no-llm` without LLM review
+can run without a writable provider cache or API keys. Use a writable output
+directory. External validation tools may maintain their own caches.
+
 LLM review is a runtime operation rather than a project config default. Use
 `j2py translate --llm-review` / `--llm-review-scope`, or the Python API
 `translate_file(..., llm_review=True, llm_review_scope="...")`, when a run needs the
