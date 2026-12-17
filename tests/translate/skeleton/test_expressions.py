@@ -171,7 +171,7 @@ def test_same_class_static_field_reads_are_qualified_in_methods() -> None:
     assert result.coverage == 1.0
     assert not result.diagnostics.unhandled
     assert "    COUNT: int = 1" in result.source
-    assert "    DOUBLE: int = COUNT + 1" in result.source
+    assert "    DOUBLE: int = _j2py_signed(COUNT + 1, 32)" in result.source
     assert "return StaticFields.COUNT" in result.source
     assert "return COUNT" not in result.source
     assert_valid_python(result.source)
@@ -1525,7 +1525,7 @@ def test_sized_array_creation_parenthesizes_non_atomic_sizes() -> None:
     assert coverage == 1.0
     assert "return [0] * (len(data) >> 1)" in python_source
     assert 'return ["\\0"] * (size << 1)' in python_source
-    assert "return [0] * (left + right)" in python_source
+    assert "return [0] * _j2py_signed(left + right, 32)" in python_source
     assert_valid_python(python_source)
 
 
@@ -3452,7 +3452,7 @@ def test_string_concat_preserves_leading_numeric_addition() -> None:
     )
 
     assert coverage == 1.0
-    assert 'return f"{a + b}x"' in python_source
+    assert 'return f"{_j2py_signed(a + b, 32)}x"' in python_source
     assert 'return f"{a}{b}x"' not in python_source
     assert_valid_python(python_source)
 
@@ -4199,7 +4199,7 @@ def test_primitive_int_cast_emits_int_call() -> None:
     assert result.coverage == 1.0
     assert not result.diagnostics.unhandled
     assert "return int(x)  # cast: (int) - numeric narrowing" in result.source
-    assert not result.diagnostics.warnings
+    assert "verify int narrowing" in result.diagnostics.warnings[0].reason
     assert_valid_python(result.source)
 
 

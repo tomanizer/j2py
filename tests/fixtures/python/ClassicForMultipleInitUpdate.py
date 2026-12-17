@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from j2py_runtime import _j2py_signed
+
 
 class ClassicForMultipleInitUpdate:
     """Classic for-loops with multiple initializer and updater expressions."""
 
     def meet_in_middle(self, len2: int) -> bool:
         i = 1
-        j = len2 - 1
+        j = _j2py_signed(len2 - 1, 32)
         while i <= j:
             if i == j:
                 return True
@@ -19,7 +21,7 @@ class ClassicForMultipleInitUpdate:
         left = 0
         right = limit
         while left < right:
-            total += left + right
+            total += _j2py_signed(left + right, 32)
             left += 1
             right -= 1
         return total

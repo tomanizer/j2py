@@ -37,7 +37,7 @@ def test_parenthesized_arithmetic_grouping_preserved() -> None:
         }
     }
     """)
-    assert "(a + b) * 2" in src
+    assert "(_j2py_signed(a + b, 32)) * 2" in src
 
 
 def test_nested_parenthesized_grouping_preserved() -> None:
@@ -48,7 +48,7 @@ def test_nested_parenthesized_grouping_preserved() -> None:
         }
     }
     """)
-    assert "(a - b) * (c + d)" in src
+    assert "(_j2py_signed(a - b, 32)) * (_j2py_signed(c + d, 32))" in src
 
 
 def test_right_hand_division_grouping_preserved_under_multiplication() -> None:
@@ -533,3 +533,38 @@ def test_null_string_concatenation() -> None:
     assert labels.label_sum(1, 2, None) == "3null12"
     assert labels.label_sum(1, 2, "x") == "3x12"
     assert labels.lines(None) == "a\nnull"
+
+
+def test_java_signed_widths_and_checked_math() -> None:
+    import pytest
+
+    from tests.equivalence.harness import load_translated_module
+
+    src, _ = translate_source("""
+    public class Width {
+        public static int add(int x, int y) { return x + y; }
+        public static int neg(int x) { return -x; }
+        public static long sub(long x, int y) { return x - y; }
+        public static long mixed(int x, long y) { return x + 1 + y; }
+        public static long times(long x) { return x * 2; }
+        public static int narrow(long x) { return (int)x; }
+        public static int checked(int x) { return Math.incrementExact(x); }
+        public static long product(long x) { return Math.multiplyExact(x, 2); }
+        public static int convert(long x) { return Math.toIntExact(x); }
+    }
+    """)
+    cls = load_translated_module(src, "_Widths").Width
+    assert cls.add(2147483647, 1) == -2147483648
+    assert cls.neg(-2147483648) == -2147483648
+    assert cls.sub(-9223372036854775808, 1) == 9223372036854775807
+    assert cls.mixed(2147483647, 1) == -2147483647
+    assert cls.times(9223372036854775807) == -2
+    assert cls.narrow(4294967295) == -1
+    assert cls.checked(0) == 1
+    for method, value in (
+        (cls.checked, 2147483647),
+        (cls.product, 9223372036854775807),
+        (cls.convert, 2147483648),
+    ):
+        with pytest.raises(OverflowError):
+            method(value)

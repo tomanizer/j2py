@@ -576,7 +576,7 @@ def test_static_import_target_fixture_translates() -> None:
     assert result.coverage == 1.0
     assert not result.diagnostics.unhandled
     assert "import math" in result.source
-    assert "return abs(left - right)" in result.source
+    assert "return abs(_j2py_signed(left - right, 32))" in result.source
     assert "return max(left, right)" in result.source
     assert "return math.sqrt(value)" in result.source
     assert "return 2 * math.pi * radius" in result.source

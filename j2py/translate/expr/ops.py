@@ -24,6 +24,7 @@ from j2py.translate.expr.switch import _switch_label_values as _switch_label_val
 from j2py.translate.expr.switch import (
     _translate_switch_expression as _translate_switch_expression,
 )
+from j2py.translate.java_types import java_integral_width
 from j2py.translate.node_utils import ternary_expression_operands, unwrap_parens
 
 
@@ -71,6 +72,11 @@ def _translate_unary_expression(node: JavaNode, ctx: TranslationContext) -> str:
         return f"not {operand}"
     if operator in {"+", "-", "~"}:
         operand = _translate_unary_operand(operand_node, ctx)
+        if operator == "-" and not operand_node.type.endswith("_integer_literal"):
+            width = java_integral_width(operand_node, ctx)
+            if width:
+                ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_signed")
+                return f"_j2py_signed(-{operand}, {width})"
         return f"{operator}{operand}"
 
     ctx.diagnostics.record(node, supported=False, reason=f"unsupported unary operator {operator}")

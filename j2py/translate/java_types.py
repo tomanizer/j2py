@@ -49,8 +49,21 @@ def is_integral_java_type(java_type: str | None) -> bool:
 
 
 def java_integral_width(node: JavaNode, ctx: TranslationContext) -> int | None:
+    if node.type == "parenthesized_expression" and len(node.named_children) == 1:
+        return java_integral_width(node.named_children[0], ctx)
+    if node.type == "binary_expression" and len(node.children) == 3:
+        lhs, op, rhs = node.children
+        if op.text in {"+", "-", "*", "/", "%", "&", "|", "^"}:
+            left = java_integral_width(lhs, ctx)
+            right = java_integral_width(rhs, ctx)
+            if left and right:
+                return max(left, right)
+    if node.type == "field_access" and len(node.named_children) == 2:
+        owner, field = node.named_children
+        if field.text in {"MIN_VALUE", "MAX_VALUE"} and owner.text in {"Integer", "Long"}:
+            return 64 if owner.text == "Long" else 32
     java_type = java_expression_type(node, ctx)
-    if java_type is None:
+    if java_type is None or java_type.endswith("[]"):
         return None
     return java_type_width(java_type)
 

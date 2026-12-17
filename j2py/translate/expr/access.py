@@ -11,6 +11,7 @@ from j2py.translate.diagnostics import PatternBinding, TranslationContext
 from j2py.translate.expr.facade import translate_expression
 from j2py.translate.java_types import (
     java_expression_type,
+    java_integral_width,
     java_type_of_value,
     java_type_simple_name,
 )
@@ -330,6 +331,15 @@ def _translate_cast_expression(node: JavaNode, ctx: TranslationContext) -> str:
             return f"(({base} & 0xFF) ^ 0x80) - 0x80"
         if type_text == "short":
             return f"(({base} & 0xFFFF) ^ 0x8000) - 0x8000"
+        if type_text == "int":
+            width = java_integral_width(value_node, ctx)
+            if width == 64:
+                ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_signed")
+                return f"_j2py_signed({base}, 32)"
+            if width is None:
+                ctx.diagnostics.warn(
+                    node, reason="verify int narrowing from floating or unresolved input"
+                )
         return base
 
     py_type = translate_type_annotation(type_node.text, ctx)

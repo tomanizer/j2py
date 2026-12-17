@@ -131,7 +131,7 @@ def test_skeleton_preserves_arithmetic_parens() -> None:
         }
     }
     """)
-    assert "(a + b) * 2" in src
+    assert "(_j2py_signed(a + b, 32)) * 2" in src
 
 
 def test_skeleton_uses_truncating_int_divide_assign() -> None:

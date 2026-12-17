@@ -114,11 +114,14 @@ module-level class/static indexes, supplies only external JDK-style scaffolding
 |---|---:|---:|---:|
 | `ParseException` | 100% | 0 | 5 |
 | `UnexpectedElementException` | 100% | 0 | 9 |
-| `Stream` | 100% | 0 | 30 |
+| `Stream` | 100% | 0 | 28 |
 | `UnexpectedCharacterException` | 100% | 0 | 12 |
 | `Parser` | 100% | 0 | 0 |
 | `VersionParser` | 100% | 0 | 55 |
-| `Version` | 100% | 0 | 204 |
+| `Version` | 100% | 0 | 211 |
+
+Eleven warnings in `Version` flag arithmetic where the translator cannot infer
+the Java integer width. Review these expressions for overflow.
 
 **Result: 5 / 5 ported Version-core oracle cases pass** against the rule-layer
 translation:

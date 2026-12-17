@@ -1174,7 +1174,7 @@ def test_annotation_type_declaration_translates_expression_default() -> None:
 
     assert result.coverage == 1.0
     assert not result.diagnostics.unhandled
-    assert "mask: int = 1 + 2" in result.source
+    assert "mask: int = _j2py_signed(1 + 2, 32)" in result.source
     assert_valid_python(result.source)
 
 

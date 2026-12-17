@@ -282,11 +282,11 @@ def test_implicit_java_lang_jdk_calls_do_not_become_same_package_imports() -> No
     assert "from j2py_runtime import StringBuilder" in result.source
     assert (
         "from j2py_runtime import StringBuilder, _j2py_arraycopy, _j2py_long_hash_code, "
-        "_j2py_string_join" in result.source
+        "_j2py_signed, _j2py_string_join" in result.source
     )
     assert "_j2py_string_from_value" not in result.source
     assert "parsed = int(value)" in result.source
-    assert "return (parsed + 1)" in result.source
+    assert "return _j2py_signed((parsed + 1), 64, checked=True)" in result.source
     assert "return _j2py_long_hash_code(value)" in result.source
     assert (
         'return _j2py_string_value(".".join([a, b])) + _j2py_string_value(str(builder))'
