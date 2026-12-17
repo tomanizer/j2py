@@ -170,12 +170,9 @@ def _translate_for(node: JavaNode, ctx: TranslationContext, *, indent: str) -> l
     out.append(_with_expression_comments(f"{indent}while {while_expr}:", ctx))
     out.extend(translate_body(body, ctx, indent=f"{indent}    "))
     for update in updates:
-        out.append(
-            _with_expression_comments(
-                f"{indent}    {translate_expression(update, ctx)}",
-                ctx,
-            )
-        )
+        expression = translate_expression(update, ctx)
+        out.extend(_flush_hoisted_pre_stmts(ctx, f"{indent}    "))
+        out.append(_with_expression_comments(f"{indent}    {expression}", ctx))
     return out
 
 
