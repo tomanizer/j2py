@@ -358,3 +358,19 @@ project data. Editing generated Python suppresses cached output checks and LLM
 findings in the incremental result. A dashboard rebuilt solely from saved state
 reflects the original generation. Legacy entries without evidence show unknown
 warning counts and regenerate on the next incremental translation.
+
+## Renamed, moved and deleted sources
+
+Directory watch and incremental translation keep previous Python outputs when
+their destination disappears from the current translation. This includes moving
+a class between Java packages and deleting the last source. Only paths known
+from generation state are considered. Watch never deletes files.
+
+Preview with `j2py translate src -o out --no-llm --incremental --dry-run --json`.
+Review `stale_outputs` relative to the output root. Compare the new translation
+with the old file before removal. To remove one clean file, use
+`j2py translate src -o out --no-llm --incremental --remove-stale old/Price.py`.
+Use the same configuration as the original run and trusted, dedicated state
+and output directories. Do not run concurrent writers. Edited, untracked,
+symlinked and unknown-hash files require manual review even with
+`--overwrite-edits`. No folder, runtime or sidecar cleanup is implied.

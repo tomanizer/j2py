@@ -108,10 +108,51 @@ def load_state(output_root: Path) -> dict[str, StateEntry]:
     return entries
 
 
-def save_state(output_root: Path, entries: dict[str, StateEntry]) -> None:
+def stale_outputs(output_root: Path, active: set[Path]) -> dict[str, str | None]:
+    """Retain old generation hashes separately from current dashboard entries."""
+    path = state_path(output_root)
+    if not path.exists():
+        return {}
+    payload = json.loads(path.read_text())
+    previous = dict(payload.get("stale_outputs", {}))
+    for entry in payload.get("files", {}).values():
+        if isinstance(entry, dict) and entry.get("output_path"):
+            previous[entry["output_path"]] = entry.get("output_sha256")
+    current = {output_key(p, output_root).casefold() for p in active}
+    stale: dict[str, str | None] = {}
+    for key, digest in previous.items():
+        rel = Path(key)
+        if (
+            rel.is_absolute()
+            or ".." in rel.parts
+            or rel.suffix != ".py"
+            or str(rel) != key
+            or key.casefold() in current
+            or rel.name == "j2py_runtime.py"
+        ):
+            continue
+        candidate = output_root / rel
+        if candidate.is_file():
+            stale[key] = digest
+    return stale
+
+
+def stale_status(output_root: Path, key: str, digest: str | None) -> str:
+    path = output_root / key
+    if path.is_symlink() or path.resolve() != output_root.resolve() / key or not path.is_file():
+        return "unsafe"
+    if not digest:
+        return "unknown"
+    return "clean" if sha256_file(path) == digest else "edited"
+
+
+def save_state(
+    output_root: Path, entries: dict[str, StateEntry], *, stale: dict[str, str | None] | None = None
+) -> None:
     output_root.mkdir(parents=True, exist_ok=True)
     payload = {
         "version": STATE_VERSION,
+        "stale_outputs": stale or {},
         "files": {key: _entry_to_json(entry) for key, entry in sorted(entries.items())},
     }
     state_path(output_root).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
