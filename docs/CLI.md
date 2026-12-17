@@ -345,3 +345,9 @@ all listed edits, rerun `translate --incremental` with `--overwrite-edits` and
 the original options, then restart watch. This check covers generated Python in
 incremental directory runs. Single-file commands, ordinary full translations,
 reports and metadata sidecars retain their existing overwrite behaviour.
+
+Incremental state stores a digest of the j2py version, configuration (including
+plugin names), model, review and validation options. A changed digest or a legacy
+entry without one triggers regeneration subject to the edit guard. State stores
+the digest only. Use a fresh output directory after changing a custom plugin's
+implementation without changing its name.
