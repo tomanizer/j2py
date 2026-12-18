@@ -10,9 +10,10 @@ exit criterion. The harness infrastructure lives in `tests/equivalence/harness.p
 (translate → load → stub) and `tests/equivalence/comparator.py` (normalisation spec —
 float approximation, integer overflow semantics, exception mapping). Overloaded methods
 that are now backed by deterministic dispatcher behavior are included in the public
-surface; any remaining skipped rows are explicit fixture-level exclusions. `make
-test-equivalence` currently selects **1,740 equivalence items**: 1,734 passing and six
-`NumberUtils.createNumber` edge cases skipped. Run alone with:
+surface. Skipped rows are explicit fixture-level exclusions. Use the commands
+below for current counts. The [December audit](decisions/AUDIT-2026-12-17.md)
+records the baseline. Contract tests without a surface marker do not count
+towards verified signatures.
 
 ```bash
 make test-equivalence         # just the equivalence gate
@@ -338,3 +339,107 @@ The first pilot should extract literal cases for a pure method, compare them
 with translated Python and retain a standalone pytest regression. Require
 explicit consent and isolation for executing project code. Ordinary assessment
 must remain static. Changing either implementation invalidates prior evidence.
+
+### Method evidence and replay contract v1 (#868)
+
+This design extends [ADR 0014](decisions/0014-equivalence-differential-testing.md).
+The executable example lives in `tests/equivalence/test_guava_precedence_math.py`.
+It runs a trusted fixture. Project execution and pytest export belong to the
+opt-in pilot in #869. No new code runs during translation, assessment or review.
+
+#### One case, one observation
+
+Keep a replay case independent of any run. For the existing precedence fixture,
+the complete literal payload is
+
+```json
+{
+  "schema": "j2py.method.v1",
+  "signature": "com.google.common.math.GuavaPrecedenceMath#expandedCapacity(I)I",
+  "inputs": [["int", "10"]],
+  "expected": ["return", "int", "22"],
+  "origin": ["literal", "tests/equivalence/test_guava_precedence_math.py", "test_expanded_capacity_literal_oracles"]
+}
+```
+
+Use the Java binary owner name (including nested-class `$`), a hash separator,
+the original method name and the erased JVM method descriptor including return
+type. Resolve types before recording. Ambiguous overloads are blocked. Python
+names and line numbers can change independently of the Java signature.
+
+V1 targets pure static methods. Keep positional arguments in declaration order.
+Use typed pairs with a canonical string payload for signed int or long (decimal,
+no leading zeros or plus sign), boolean (true or false), and String (exact UTF-16
+units as lowercase four-digit hex per unit, no normalization). Represent a null
+reference by `["null",null]`. Validate types and ranges against the descriptor.
+Block unsupported values, including floating point and mutable objects, until
+their comparison policy is specified. A normal outcome prepends `"return"` to
+a pair. A thrown outcome is `["throw","java.lang.ArithmeticException"]`.
+Retain the observed Python exception type separately. Use the pinned exception
+mapping in §6 for comparison. Compare the normalized Python exception class
+with the mapped Java class. Keep each original qualified class name in its own
+outcome digest. Digest equality alone cannot establish exception equivalence.
+Missing mappings block the case. Do not compare
+messages, localized text or stack traces. A harness failure is never an observed
+application exception.
+
+#### Identity and invalidation
+
+Let H(kind, value) be lowercase SHA-256 hex over the ASCII bytes of
+`json.dumps(["j2py.method.v1", kind, value], ensure_ascii=True, separators=(",", ":"), allow_nan=False)`.
+Only ordered arrays, strings and null enter this encoding. Hash file content
+separately as lowercase SHA-256 hex over exact bytes, including line endings.
+
+| Identifier | Value |
+|---|---|
+| Signature | H("signature", signature) |
+| Input | H("inputs", inputs) |
+| Expected and observed outcome | H("outcome", outcome) for each, including thrown outcomes |
+| Case | H("case", [signature ID, input ID, expected ID]) |
+| Implementation | H("implementation", [Java file digest, generated Python file digest, dependency manifest digest]) |
+| Run key | H("run", [case ID, implementation ID, policy digest]) |
+
+For the manifest use H("dependencies", pairs of logical name and content
+digest sorted by name). Include the generated runtime, transitive helpers and stubs. Reject
+duplicate names and incomplete closures. The policy digest is H("policy", [runner
+version, comparator version, exception map digest, Java runtime ID, Python runtime
+ID, translation input fingerprint]). Hash the effective exception map with
+H("exceptions", sorted pairs of Java and Python names). Use stable logical names
+and version strings, excluding checkout paths, clocks and credentials. Missing
+identity fields prevent reuse. Whole-file hashing deliberately invalidates a case
+even for changes outside the method. Preserve origin and its source digest for
+audit. A changed oracle source requires re-extraction before checking the key.
+
+Store immutable attempts with a unique attempt ID, run key, component digests,
+case reference, observed outcome or blocking reason, and runner provenance.
+A matching key permits displaying a prior attempt with its original time.
+A skipped check creates no attempt. Keep historical attempts when a key changes.
+Show contradictory observations for one key as a reproducibility failure and
+block automatic reuse.
+
+| State | Evidence required |
+|---|---|
+| untested | No applicable attempt, including after invalidation |
+| blocked | An attempted check could not compare, with a reason such as timeout or missing stub |
+| match | A completed comparison agrees for this input |
+| divergent | A completed comparison disagrees, including return versus throw |
+
+Store the reviewer, decision, time and rationale against the exact attempt ID.
+An approval cannot turn a divergence into a match or transfer to a new attempt.
+Report counts by state alongside raw coverage and F4 review confidence. Never
+promote a case result to a claim about every input of a method.
+
+#### Replay the literal
+
+Run `make test-equivalence` without a JVM or provider. The fixture translates
+`(oldCapacity + 1) * 2` and compares the result for 10 with the independent
+literal 22. Removing the grouping would yield 12. A changed Python digest makes
+the old match inapplicable before execution. Replaying the same literal against
+the faulty implementation records a divergence. Changing Java, dependencies or
+comparison policy also requires a fresh run.
+
+A retained pytest case carries the typed arguments, independent expected outcome,
+origin and comparison policy. Resolve the current callable explicitly, verify
+provenance, and obtain consent before running isolated code with a timeout.
+Never execute code embedded in a record or regenerate the oracle from Python.
+Only export inputs approved for retention. Digests alone cannot replay a case.
