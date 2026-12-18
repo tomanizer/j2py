@@ -7,6 +7,8 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-18
+
 ### Fixed
 - Use UTF-16 units for Java String length, charAt, codePointAt and substring.
 - Known integral arithmetic and long-to-int casts respect signed widths. Checked Math operations raise OverflowError.
@@ -18,6 +20,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 - Incremental translations invalidate stale state after configuration, version or run option changes.
 - Incremental directory translation and directory watch stop before overwriting
   edited Python. Review conflicts before opting into `--overwrite-edits`.
+- Anthropic LLM responses that start with `thinking` blocks no longer fail with
+  `Unexpected response block type`; j2py now reads all `text` blocks. A `refusal` stop
+  reason raises `LLMRefusalError` and is not retried or cached.
 
 ### Added
 - Incremental translation reports stale generated Python and accepts an explicit clean path for removal.
@@ -35,11 +40,6 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ### Changed
 - The default Anthropic LLM model is now `claude-sonnet-5-5` (ADR 0027).
-
-### Fixed
-- Anthropic LLM responses that start with `thinking` blocks no longer fail with
-  `Unexpected response block type`; j2py now reads all `text` blocks. A `refusal` stop
-  reason raises `LLMRefusalError` and is not retried or cached.
 
 ## 0.9.0 - 2026-12-01
 
