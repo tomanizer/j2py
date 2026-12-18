@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
+import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -546,6 +549,82 @@ def _skip(invocation: JavaNode, assertion_name: str, reason: str) -> SkippedAsse
     )
 
 
+def _verify_capacity(result: HarvestResult, destination: Path) -> int:
+    """Accept one literal assertion. Never execute harvested assertion text."""
+    from j2py import __version__
+    from j2py.pipeline import _config_fingerprint, translate_file
+    from j2py.translate.runtime import runtime_module_source
+
+    if __package__:
+        from tools.harvest import method_replay
+    else:
+        import method_replay
+
+    fixture = _EQUIVALENCE_FIXTURES / "GuavaPrecedenceMath.java"
+    if (
+        result.target_class != "GuavaPrecedenceMath"
+        or _resolve_java_fixture(result.java_fixture).resolve() != fixture.resolve()
+        or result.harvested_count != 1
+        or result.skipped
+    ):
+        raise ValueError(
+            "pilot requires one literal assertion for the vendored GuavaPrecedenceMath"
+        )
+    assertion = result.harvested[0]
+    match = re.fullmatch(
+        r"assert guava_precedence_math[.]expanded_capacity[(](-?[0-9]+)[)] == (-?[0-9]+)",
+        assertion.python_assertion,
+    )
+    if not match or any(not -(2**31) <= int(n) < 2**31 for n in match.groups()):
+        raise ValueError("expected expandedCapacity(int) with an int literal oracle")
+    argument, expected = map(int, match.groups())
+    java_digest = hashlib.sha256(fixture.read_bytes()).hexdigest()
+    if java_digest != "f7d2b6a5c227c3156691ca55eaf1d47802b23de18a4a03f33788ba26aed1e9a0":
+        raise ValueError("review the changed fixture before execution")
+    translated = translate_file(fixture, cfg=_CFG, use_llm=False, validate=False)
+    record = {
+        "schema": "j2py.method.v1",
+        "signature": method_replay.SIGNATURE,
+        "java_sha256": java_digest,
+        "translation": method_replay.fingerprint(
+            "translation", [__version__, _config_fingerprint(_CFG), "rule-only", "no-validation"]
+        ),
+        "cases": [
+            {
+                "origin": [
+                    "literal",
+                    result.test_source.name,
+                    assertion.test_name,
+                    str(assertion.line),
+                    hashlib.sha256(result.test_source.read_bytes()).hexdigest(),
+                ],
+                "inputs": [["int", str(argument)]],
+                "expected": ["return", "int", str(expected)],
+            },
+            # Java int MAX_VALUE + 1 wraps to MIN_VALUE. Doubling it wraps to zero.
+            {
+                "origin": ["synthetic", "int-max"],
+                "inputs": [["int", "2147483647"]],
+                "expected": ["return", "int", "0"],
+            },
+        ],
+    }
+    destination.mkdir(parents=True, exist_ok=False)
+    for name, text in {
+        "translated.py": translated.python_source,
+        "j2py_runtime.py": runtime_module_source(),
+        "cases.json": json.dumps(record, indent=2),
+        "replay.py": Path(method_replay.__file__).read_text(encoding="utf-8"),
+    }.items():
+        (destination / name).write_bytes(text.encode("utf-8"))
+    attempts = method_replay.replay(destination)
+    report = json.dumps(attempts, indent=2)
+    (destination / "attempts.json").write_text(report, encoding="utf-8")
+    print(report)
+    states = {a["state"] for a in attempts}
+    return 2 if "blocked" in states else int("divergent" in states)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--test-source", type=Path, required=True, help="Java test source file")
@@ -556,13 +635,26 @@ def main() -> int:
         help="Vendored Java fixture filename passed to translate_rule_layer()",
     )
     parser.add_argument("--write", type=Path, default=None, help="Write the pytest draft to a file")
+    parser.add_argument(
+        "--verify-capacity",
+        type=Path,
+        metavar="NEW_DIR",
+        help="Run the reviewed expandedCapacity pilot and export a pytest bundle",
+    )
     args = parser.parse_args()
+    if args.verify_capacity and args.write:
+        parser.error("choose either --write or --verify-capacity")
 
     result = harvest_file(
         args.test_source,
         target_class=args.target_class,
         java_fixture=args.java_fixture,
     )
+    if args.verify_capacity:
+        try:
+            return _verify_capacity(result, args.verify_capacity)
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
     draft = render_pytest_draft(result)
     if args.write is None:
         print(draft)

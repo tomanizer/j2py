@@ -7,6 +7,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ## Unreleased
 
+### Added
+- The developer JUnit harvester can opt into a bounded verification run for the
+  expandedCapacity fixture and export a standalone pytest regression (#869).
+
 ## 0.10.0 - 2026-12-18
 
 ### Fixed
