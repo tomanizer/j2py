@@ -8,6 +8,7 @@ import ast
 import hashlib
 import json
 import re
+import sys
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -719,6 +720,7 @@ def _verify_method(
     reviewed: Path | None,
     dependencies: list[str],
     destination: Path,
+    generate: bool = False,
 ) -> int:
     """Compare one isolated method with independent expected results and export a bundle."""
     from j2py import __version__
@@ -743,8 +745,17 @@ def _verify_method(
         cases += _literal_cases(literals, python_name=python_name, params=params, returns=returns)
     if reviewed is not None:
         cases += _reviewed_cases(reviewed, signature=signature, java_digest=java_digest)
+    summary = None
+    if generate:
+        generated, summary = method_replay.boundaries(signature)
+        cases += generated
+        note = "sampled from" if summary["sampled"] == "true" else "all of"
+        print(
+            f"generated {summary['count']} boundary cases, {note} {summary['space']} combinations",
+            file=sys.stderr,
+        )
     if not cases:
-        raise ValueError(f"no literal or reviewed case for {signature}")
+        raise ValueError(f"no literal, reviewed or generated case for {signature}")
     for case in cases:
         next(method_replay.expand(case, params, returns))
     translated = translate_file(fixture_path, cfg=_CFG, use_llm=False, validate=False)
@@ -769,6 +780,8 @@ def _verify_method(
         ),
         "cases": cases,
     }
+    if summary:
+        record["generated"] = summary
     destination.mkdir(parents=True, exist_ok=False)
     (destination / "dependencies").mkdir()
     for name, text in {
@@ -806,6 +819,12 @@ def main() -> int:
         "--cases", type=Path, help="Reviewed synthetic cases for --verify-method (JSON)"
     )
     parser.add_argument(
+        "--boundaries",
+        action="store_true",
+        help="Add boundary inputs derived from the parameter types of --verify-method. "
+        "They have no expected outcome and are reported as untested",
+    )
+    parser.add_argument(
         "--dependency",
         action="append",
         default=[],
@@ -817,11 +836,16 @@ def main() -> int:
     )
     args = parser.parse_args()
     if args.verify_method:
-        if args.write or not args.export or not (args.test_source or args.cases):
-            parser.error("--verify-method needs --export, --test-source or --cases, and no --write")
-    elif args.cases or args.export or args.dependency or not args.test_source:
+        sourced = args.test_source or args.cases or args.boundaries
+        if args.write or not args.export or not sourced:
+            parser.error(
+                "--verify-method needs --export, one of --test-source, --cases or --boundaries, "
+                "and no --write"
+            )
+    elif args.cases or args.export or args.dependency or args.boundaries or not args.test_source:
         parser.error(
-            "--test-source is required; --cases, --dependency and --export need --verify-method"
+            "--test-source is required; --cases, --boundaries, --dependency and --export "
+            "need --verify-method"
         )
 
     result = (
@@ -841,6 +865,7 @@ def main() -> int:
                 reviewed=args.cases,
                 dependencies=args.dependency,
                 destination=args.export,
+                generate=args.boundaries,
             )
         except (ValueError, OSError) as exc:
             parser.error(str(exc))

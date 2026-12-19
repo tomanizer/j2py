@@ -40,12 +40,12 @@ interpreter, empty environment and temporary directory.
 |---|---|---|
 | Names | Only the slice, named runtime helpers and allowed builtins exist | Static check, then restricted globals |
 | Time | Ten seconds of wall time per case or domain, with a CPU limit behind it | Parent timeout, `RLIMIT_CPU` |
-| Memory | One GiB of address space | `RLIMIT_AS` on Linux |
+| Memory | One GiB of address space, and one GiB of resident memory read ten times a second | `RLIMIT_AS` on Linux, parent watch elsewhere |
 | Filesystem | No writes, deletes, renames or new files | Audit hook, `RLIMIT_FSIZE` of zero |
 | Network and processes | No sockets, subprocesses, forks or foreign calls | Audit hook, `RLIMIT_NPROC` of zero |
 
 A refused operation, a memory error or runaway recursion blocks the case with
-`denied:<event>` or `limit:<error>`. It is never a match and never a divergence.
+`denied:<event>`, `limit:<error>` or `memory-limit`. It is never a match and never a divergence.
 A refusal is recorded even if translated code catches the exception. Each
 attempt lists the resource limits the platform accepted.
 
@@ -54,8 +54,9 @@ These remain outside the guarantee:
 
 - Reading files the user can read. The child has no channel to send them
   anywhere, but the limit is not enforced by the kernel.
-- Memory on macOS and all resource limits on Windows, where the platform does
-  not apply them.
+- A hard memory cap on macOS, where only the parent watch applies and one large
+  allocation can overshoot it before the next reading. All resource limits on
+  Windows, where the platform does not apply them.
 - A deliberate escape. Python audit hooks and restricted globals do not contain
   code written to defeat them. Runtime helpers run with full builtins.
 - Denial of service within the limits, such as ten seconds of CPU per case.

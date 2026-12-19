@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -23,6 +24,10 @@ TIMEOUT = 10
 MAX_DOMAIN = 1 << 20
 COUNTEREXAMPLES = 5
 COMPARATOR = "typed-values-mapped-exceptions-v2"
+GENERATOR = "boundary-v1"
+MAX_GENERATED = 256
+GENERATED_TIMEOUT = 2
+UNKNOWN = ["unknown"]
 _PRIMITIVES = {"Z": "boolean", "B": "byte", "S": "short", "C": "char", "I": "int", "J": "long"}
 _REFERENCES = {
     "java/lang/Boolean": "Boolean",
@@ -55,7 +60,7 @@ _BITS = {"byte": 8, "short": 16, "int": 32, "long": 64}
 _VALUE_TYPES = frozenset({*_PRIMITIVES.values()})
 _ELEMENTS = _VALUE_TYPES | {"String"}
 _NULL = ["null", None]
-ISOLATION = "slice-audit-rlimit-v1"
+ISOLATION = "slice-audit-rlimit-watchdog-v2"
 MEMORY = 1 << 30
 MAX_MEMBERS = 256
 # Names a sliced method may use without a resolved dependency.
@@ -179,6 +184,8 @@ for inputs in job["inputs"]:
         row = ["refused", refused[0]]
         del refused[:]
     out.write(json.dumps(row) + "\\n")
+    if job.get("flush"):
+        out.flush()
 out.flush()
 """
 
@@ -339,7 +346,9 @@ def _typed(value: list | None, kind: str) -> list:
 def expand(case: dict, params: list[str], returns: str) -> Iterator[list[list]]:
     """Yield the typed inputs of a case, or of every point in its domain, in order."""
     expected = case["expected"]
-    if type(expected) is list and len(expected) == 3 and expected[0] == "return":
+    if expected == UNKNOWN and case.get("origin", [""])[0] == "generated" and "inputs" in case:
+        pass  # A generated input has no reference outcome until one is captured.
+    elif type(expected) is list and len(expected) == 3 and expected[0] == "return":
         neutral(returns, expected[1:])
     elif not (
         type(expected) is list
@@ -373,6 +382,73 @@ def expand(case: dict, params: list[str], returns: str) -> Iterator[list[list]]:
             [kind, _payload(kind, n)] if isinstance(n, int) else n
             for kind, n in zip(params, point, strict=True)
         ]
+
+
+_EDGE_CHARS = ["0000", "0020", "0030", "0041", "0061", "007f", "0080", "d800", "dfff", "ffff"]
+# Empty, space, digit, letters, a surrogate pair and each unpaired half.
+_EDGE_STRINGS = ["", "0020", "0030", "0041", "0061", "d83dde00", "d83d", "de00"]
+
+
+def _edges(kind: str) -> list[list]:
+    """Return the boundary values of one parameter type, in a fixed order."""
+    if kind.endswith("[]"):
+        payloads = [value[1] for value in _edges(kind[:-2])]
+        solid = [payload for payload in payloads if payload is not None]
+        return [list(_NULL), [kind, []], [kind, solid[len(solid) // 2 :][:1]], [kind, payloads]]
+    if kind in ("List", "Set", "Map"):
+        # The descriptor erases the entry type, so no entry can be derived from it.
+        return [list(_NULL), [kind.lower(), []]]
+    base = _UNBOXED.get(kind, kind)
+    if base in _BITS:
+        top = 1 << (_BITS[base] - 1)
+        values = [str(n) for n in (-top, -top + 1, -1, 0, 1, top - 2, top - 1)]
+    else:
+        values = {"boolean": ["false", "true"], "char": _EDGE_CHARS, "String": _EDGE_STRINGS}[base]
+    return ([] if kind in _VALUE_TYPES else [list(_NULL)]) + [[base, value] for value in values]
+
+
+def boundaries(signature: str) -> tuple[list[dict], dict]:
+    """Derive boundary cases from the parameter types alone, with no randomness.
+
+    Every boundary value of every parameter appears at least once. Further combinations
+    are chosen by hashing the seed, so the same signature always gives the same cases.
+    """
+    _, params, _ = parse_signature(signature)
+    seed = fingerprint("generator", [signature, GENERATOR, str(MAX_GENERATED)])
+    axes = [_edges(kind) for kind in params]
+    space = 1
+    for axis in axes:
+        space *= len(axis)
+    if space <= MAX_GENERATED:
+        chosen = list(range(space))
+    else:
+        picked = set()
+        for row in range(max(len(axis) for axis in axes)):
+            index = 0
+            for axis in axes:
+                index = index * len(axis) + row % len(axis)
+            picked.add(index)
+        counter = 0
+        while len(picked) < MAX_GENERATED:
+            picked.add(int(fingerprint("sample", [seed, str(counter)]), 16) % space)
+            counter += 1
+        chosen = sorted(picked)
+    cases = []
+    for index in chosen:
+        inputs: list = []
+        for axis in reversed(axes):
+            index, position = divmod(index, len(axis))
+            inputs.insert(0, axis[position])
+        cases.append({"origin": ["generated", GENERATOR, seed], "inputs": inputs})
+        cases[-1]["expected"] = list(UNKNOWN)
+    summary = {
+        "generator": GENERATOR,
+        "seed": seed,
+        "space": str(space),
+        "count": str(len(cases)),
+        "sampled": "true" if space > len(cases) else "false",
+    }
+    return cases, summary
 
 
 class _Module:
@@ -605,30 +681,69 @@ def slice_method(
     return ast.unparse(tree) + "\n", sorted(runtime)
 
 
-def _execute(runtime: bytes, job: dict) -> tuple[list[str], list[list[str]]]:
-    """Run every input of one case in a single child. Return its limits and completed rows."""
+class Stopped(Exception):
+    """The child was killed. Carries the reason and the rows it had completed."""
+
+    def __init__(self, reason: str, limits: list[str], rows: list[list[str]]) -> None:
+        super().__init__(reason)
+        self.reason, self.limits, self.rows = reason, limits, rows
+
+
+def _resident(pid: int) -> int:
+    """Return the resident memory of a process in bytes, or 0 when it cannot be read."""
+    try:
+        listing = subprocess.run(
+            ["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, timeout=2, check=False
+        )
+        return int(listing.stdout.strip() or 0) * 1024
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return 0
+
+
+def _execute(
+    runtime: bytes, job: dict, timeout: float = TIMEOUT
+) -> tuple[list[str], list[list[str]]]:
+    """Run the inputs of a job in a single child. Return its limits and completed rows."""
     job = dict(
         job, builtins=sorted(_BUILTINS), denied=_DENIED.split(), cpu=int(TIMEOUT) + 2, memory=MEMORY
     )
+    stopped = None
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         (root / "j2py_runtime.py").write_bytes(runtime)
-        proc = subprocess.run(
+        with subprocess.Popen(
             [sys.executable, "-I", "-S", "-B", "-c", _WORKER],
             cwd=root,
             env={},
-            input=json.dumps(job).encode("ascii"),
+            stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            timeout=TIMEOUT,
-            check=False,
-        )
-    rows = [json.loads(line) for line in proc.stdout.decode("ascii").splitlines()]
+        ) as proc:
+            started = time.monotonic()
+            sent: bytes | None = json.dumps(job).encode("ascii")
+            while True:
+                try:
+                    output = proc.communicate(sent, timeout=0.1)[0]
+                    break
+                except subprocess.TimeoutExpired:
+                    sent = None
+                # Not every platform enforces an address-space limit, so watch the child.
+                if time.monotonic() - started > timeout:
+                    stopped = "timeout"
+                elif _resident(proc.pid) > MEMORY:
+                    stopped = "memory-limit"
+                if stopped:
+                    proc.kill()
+                    output = proc.communicate()[0]
+                    break
+    lines = output.decode("ascii").split("\n")[:-1]  # Drop a row cut off by the kill.
+    rows = [json.loads(line) for line in lines]
     if any(type(row) is not list or not row for row in rows):
         raise ValueError("malformed worker output")
-    if not rows or rows[0][0] != "limits":
-        return [], []
-    return rows[0][1:], rows[1:]
+    limits, rows = (rows[0][1:], rows[1:]) if rows and rows[0][0] == "limits" else ([], [])
+    if stopped:
+        raise Stopped(stopped, limits, rows)
+    return limits, rows
 
 
 def replay(root: Path) -> list[dict]:
@@ -675,6 +790,11 @@ def replay(root: Path) -> list[dict]:
     )
     signature_id = fingerprint("signature", signature)
     points = [list(expand(case, params, returns)) for case in record["cases"]]
+    generated = [case for case in record["cases"] if case.get("origin", [""])[0] == "generated"]
+    if (generated or "generated" in record) and (generated, record.get("generated")) != boundaries(
+        signature
+    ):
+        raise ValueError("generated cases do not match their generator")
     method, blocked = None, "syntax-error"
     try:
         method, helpers = slice_method(source.decode("utf-8"), python_owner, python_name, sources)
@@ -682,29 +802,46 @@ def replay(root: Path) -> list[dict]:
         blocked = str(exc)
     except UnicodeDecodeError:
         pass
+
+    def run(
+        inputs: list, timeout: float = TIMEOUT, **options
+    ) -> tuple[list[str], list[list[str]], str]:
+        """Execute typed inputs in one child. Return limits, rows and why any row is missing."""
+        if method is None:
+            return [], [], blocked
+        job = {
+            "source": method,
+            "runtime": helpers,
+            "owner": python_owner,
+            "name": python_name,
+            "inputs": [
+                [neutral(kind, value) for kind, value in zip(params, point, strict=True)]
+                for point in inputs
+            ],
+        }
+        try:
+            return *_execute(runtime, job | options, timeout), "worker-failed"
+        except Stopped as exc:
+            return exc.limits, exc.rows, exc.reason
+        except (OSError, ValueError) as exc:
+            return [], [], type(exc).__name__
+
+    # Generated inputs share children. One that stalls is blocked and the rest resume.
+    shared: dict[int, tuple[list[str], list[list[str]], str]] = {}
+    pending = [n for n, case in enumerate(record["cases"]) if case in generated]
+    while pending:
+        limits, rows, reason = run(
+            [points[n][0] for n in pending], flush=True, timeout=GENERATED_TIMEOUT
+        )
+        rows = rows[: len(pending)]
+        for n, row in zip(pending, rows, strict=False):
+            shared[n] = (limits, [row], reason)
+        if method is None or len(rows) < len(pending):
+            shared[pending[len(rows)]] = (limits, [], reason)
+        pending = pending[len(rows) + 1 :]
     attempts = []
-    for case, inputs in zip(record["cases"], points, strict=True):
-        reason = blocked
-        rows: list[list[str]] = []
-        limits: list[str] = []
-        if method is not None:
-            job = {
-                "source": method,
-                "runtime": helpers,
-                "owner": python_owner,
-                "name": python_name,
-                "inputs": [
-                    [neutral(kind, value) for kind, value in zip(params, point, strict=True)]
-                    for point in inputs
-                ],
-            }
-            try:
-                limits, rows = _execute(runtime, job)
-                reason = "worker-failed"
-            except subprocess.TimeoutExpired:
-                reason = "timeout"
-            except (OSError, ValueError) as exc:
-                reason = type(exc).__name__
+    for number, (case, inputs) in enumerate(zip(record["cases"], points, strict=True)):
+        limits, rows, reason = shared[number] if number in shared else run(inputs)
         outcome_id = fingerprint("outcome", case["expected"])
         results = []
         for index, point in enumerate(inputs):
@@ -721,6 +858,15 @@ def replay(root: Path) -> list[dict]:
                 result.update(state="blocked", reason=reason)
             elif row[0] == "refused":
                 result.update(state="blocked", reason=row[1])
+            elif expected == UNKNOWN and (row[0] == "throw" or _conforms(row[1], returns)):
+                # Nothing to compare with yet. Keep what Python did for the reference run.
+                result.update(
+                    state="untested",
+                    reason="no-reference",
+                    python_outcome=["throw", row[1]]
+                    if row[0] == "throw"
+                    else ["return", *_typed(row[1], returns)],
+                )
             elif python_class is None:
                 # A missing mapping can neither match nor diverge.
                 result.update(state="blocked", reason=f"exception-unmapped:{expected[1]}")
@@ -778,5 +924,5 @@ def replay(root: Path) -> list[dict]:
 
 def test_method_replay() -> None:
     attempts = replay(Path(__file__).parent)
-    failures = [a for a in attempts if a["state"] != "match"]
+    failures = [a for a in attempts if a["state"] not in ("match", "untested")]
     assert not failures, json.dumps(failures, indent=2)

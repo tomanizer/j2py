@@ -525,6 +525,55 @@ overloaded name is blocked as `ambiguous-overload`, an instance method as
 These exit 2 before anything is written or run. The translated dispatcher receives
 the decoded arguments, as a Python caller would supply them.
 
+#### Generated boundary inputs
+
+`--boundaries` adds inputs derived from the parameter types alone (#887). Use it
+with or without `--cases` and `--test-source`.
+
+```bash
+uv run python tools/harvest/harvest_equivalence_tests.py \
+  --target-class CharUtils \
+  --java-fixture CharUtils.java \
+  --verify-method 'toIntValue(char)' \
+  --boundaries \
+  --export /tmp/j2py-char-boundaries
+```
+
+| Parameter type | Boundary values |
+|---|---|
+| `byte`, `short`, `int`, `long` | Minimum, minimum + 1, -1, 0, 1, maximum - 1, maximum |
+| `boolean` | `false`, `true` |
+| `char` | `0000`, space, `0`, `A`, `a`, `007f`, `0080`, `d800`, `dfff`, `ffff` |
+| `String`, `CharSequence` | null, empty, space, `0`, `A`, `a`, a surrogate pair, each unpaired half |
+| Boxed types | null and the primitive values |
+| Arrays | null, empty, one element, every element value |
+| `List`, `Set`, `Map` | null and empty. The descriptor erases the entry type. |
+
+Generation uses no randomness. The seed is
+H("generator", [signature, "boundary-v1", "256"]) and each case carries the
+origin `["generated", "boundary-v1", seed]`, apart from harvested `literal` and
+reviewed `synthetic` cases. At most 256 combinations are generated. A smaller space
+is exhausted. A larger space is sampled: every boundary value of every parameter
+appears at least once, and the remaining combinations are chosen by hashing the seed
+with a counter. The command reports which happened on standard error, and
+`cases.json` records `space`, `count` and `sampled` under `generated`. Replay
+derives the cases again from the signature and rejects a bundle whose generated cases
+differ.
+
+A generated input has no expected outcome, so its expected value is `["unknown"]`
+and its state is `untested` with reason `no-reference`. The attempt keeps what
+Python did as `python_outcome` for a later reference run (#888). It is never used as
+an expected value. Untested cases do not change the exit code and do not fail
+replay. Two outcomes need no reference:
+
+- A value the Java return type cannot hold is `divergent` with `result-not-<type>`.
+- An input that stalls or exhausts memory is `blocked` with `timeout` or
+  `memory-limit`. Generated inputs share child processes with a two-second limit.
+  The inputs after a stalled one still run.
+
+Width limits used as a size or a loop count often stall in both languages. Treat
+those blocked inputs as unverified, not as a difference.
+
 #### Dependencies
 
 The verifier never runs a generated file. It parses the file and keeps a slice: the
@@ -572,20 +621,23 @@ ten-second limit. Standard input carries only the slice and typed inputs. Only t
 runtime module is copied there. The slice runs with restricted globals. An audit
 hook refuses file writes, sockets, subprocesses and foreign calls. Resource limits
 cap CPU time, file size and child processes, and address space at one GiB on Linux.
-A refused operation blocks the case with `denied:<event>`. A memory error or runaway
-recursion blocks it with `limit:<error>`. Each attempt lists the limits the platform
-accepted.
+The parent also reads the resident memory of the child ten times a second and stops
+it above one GiB, which blocks the case with `memory-limit`. A refused operation
+blocks the case with `denied:<event>`. A memory error or runaway recursion blocks it
+with `limit:<error>`. Each attempt lists the limits the platform accepted.
 
 This is defence in depth for honest code, not a security sandbox. The child can
-still read files. macOS does not cap memory and Windows applies no resource limits.
+still read files. On macOS the memory watch is the only cap and one large allocation
+can overshoot it before the next reading. Windows applies no resource limits.
 Review the exported code before replaying it. Verify a project you do not trust
 inside a container or virtual machine without network access or credentials.
 
 The command prints JSON and writes `cases.json`, `attempts.json`, `translated.py`,
 `j2py_runtime.py`, `replay.py` and a `dependencies` directory. Preserve the whole
 directory. It contains source, inputs, test provenance and expected outputs. An existing destination is refused.
-Exit 0 means every case matched, 1 indicates divergence and 2 indicates blocked
-execution or invalid arguments. A timeout blocks the cases of that process with
+Exit 0 means no case diverged or was blocked, 1 indicates divergence and 2 indicates
+blocked execution or invalid arguments. Read the states: generated inputs without a
+reference are `untested` and still exit 0. A timeout blocks the cases of that process with
 `timeout`. A result with no typed form, such as a float or an object, blocks with
 `result-type:<type>`. An oversized or deeply nested result blocks with `result-size`.
 
