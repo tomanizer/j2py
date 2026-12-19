@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 from tools.harvest import harvest_equivalence_tests as harvester
+from tools.harvest import method_replay
 
 
 def _write_java(tmp_path: Path, body: str) -> Path:
@@ -672,4 +675,108 @@ def test_main_writes_draft_file(monkeypatch, tmp_path: Path, capsys) -> None:
     assert "Harvest summary: 1 harvested" in captured.out
     assert "def test_expanded_capacity(guava_precedence_math) -> None:" in out.read_text(
         encoding="utf-8"
+    )
+
+
+def _capacity_args(source: Path) -> list[str]:
+    return [
+        "harvest_equivalence_tests.py",
+        "--test-source",
+        str(source),
+        "--target-class",
+        "GuavaPrecedenceMath",
+        "--java-fixture",
+        "GuavaPrecedenceMath.java",
+    ]
+
+
+def test_pilot_requires_explicit_opt_in(monkeypatch, tmp_path: Path) -> None:
+    source = _write_java(
+        tmp_path,
+        """
+    class Example {
+        public void testGrowth() { assertEquals(22, GuavaPrecedenceMath.expandedCapacity(10)); }
+    }
+    """,
+    )
+    monkeypatch.setattr(method_replay, "_execute", lambda *_: pytest.fail("unexpected execution"))
+    monkeypatch.setattr(sys, "argv", _capacity_args(source))
+    assert harvester.main() == 0
+    bundle = tmp_path / "bundle"
+    monkeypatch.setattr(sys, "argv", [*_capacity_args(source), "--verify-capacity", str(bundle)])
+    source.write_text(source.read_text().replace("22,", "11 * 2,"))
+    with pytest.raises(SystemExit, match="2"):
+        harvester.main()
+    assert not bundle.exists()
+
+
+def test_pilot_standalone_replay_and_invalidation(monkeypatch, tmp_path: Path) -> None:
+    source = harvester._EQUIVALENCE_FIXTURES / "junit/GuavaPrecedenceMathTest.java"
+    bundle = tmp_path / "pilot"
+    monkeypatch.setattr(sys, "argv", [*_capacity_args(source), "--verify-capacity", str(bundle)])
+    assert harvester.main() == 0
+    saved = (bundle / "attempts.json").read_bytes()
+    attempts = json.loads(saved)
+    assert [row["state"] for row in attempts] == ["match", "match"]
+    assert [row["observed"][-1] for row in attempts] == ["22", "0"]
+    assert [row["origin"][0] for row in attempts] == ["literal", "synthetic"]
+    assert attempts[0]["case_id"] != attempts[1]["case_id"]
+    with pytest.raises(SystemExit, match="2"):
+        harvester.main()
+
+    def run_pytest():
+        return subprocess.run(
+            [sys.executable, "-I", "-m", "pytest", "-q", "--confcutdir=.", "replay.py"],
+            env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PATH": ""},
+            cwd=bundle,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    passed = run_pytest()
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+    target = bundle / "translated.py"
+    target.write_text(target.read_text().replace("old_capacity + 1", "old_capacity + 2"))
+    changed = method_replay.replay(bundle)[0]
+    assert changed["case_id"] == attempts[0]["case_id"]
+    assert changed["run_key"] != attempts[0]["run_key"]
+    assert changed["state"] == "divergent"
+    assert changed["observed"] == ["return", "int", "24"]
+    failed = run_pytest()
+    assert failed.returncode == 1 and "divergent" in failed.stdout
+    assert (bundle / "attempts.json").read_bytes() == saved
+
+
+def test_pilot_mismatch_and_blocked_execution(monkeypatch, tmp_path: Path) -> None:
+    source = _write_java(
+        tmp_path,
+        """
+    class Example {
+        public void testGrowth() { assertEquals(12, GuavaPrecedenceMath.expandedCapacity(10)); }
+    }
+    """,
+    )
+    bundle = tmp_path / "mismatch"
+    monkeypatch.setattr(sys, "argv", [*_capacity_args(source), "--verify-capacity", str(bundle)])
+    assert harvester.main() == 1
+    rows = json.loads((bundle / "attempts.json").read_bytes())
+    assert [row["state"] for row in rows] == ["divergent", "match"]
+    monkeypatch.setenv("PILOT_SECRET", "never copy")
+    target = bundle / "translated.py"
+    target.write_text(
+        target.read_text()
+        + """
+import os, sys
+assert sys.flags.isolated and sys.flags.no_site
+assert "PILOT_SECRET" not in os.environ
+assert not os.path.exists("cases.json")
+"""
+    )
+    assert method_replay.replay(bundle)[1]["state"] == "match"
+    target.write_text("while True: pass")
+    monkeypatch.setattr(method_replay, "TIMEOUT", 0.2)
+    assert all(
+        row["state"] == "blocked" and row["reason"] == "timeout"
+        for row in method_replay.replay(bundle)
     )

@@ -335,8 +335,8 @@ expected value or exception, observed result and source/output digests per case.
 Keep matching, divergent, untested and blocked results distinct. Record human
 acceptance separately so approval cannot erase a discrepancy.
 
-The first pilot should extract literal cases for a pure method, compare them
-with translated Python and retain a standalone pytest regression. Require
+The [first pilot](#run-the-expandedcapacity-pilot) compares a literal case and
+a synthetic boundary with translated Python and exports a pytest regression. Require
 explicit consent and isolation for executing project code. Ordinary assessment
 must remain static. Changing either implementation invalidates prior evidence.
 
@@ -344,8 +344,7 @@ must remain static. Changing either implementation invalidates prior evidence.
 
 This design extends [ADR 0014](decisions/0014-equivalence-differential-testing.md).
 The executable example lives in `tests/equivalence/test_guava_precedence_math.py`.
-It runs a trusted fixture. Project execution and pytest export belong to the
-opt-in pilot in #869. No new code runs during translation, assessment or review.
+It runs a trusted fixture. The opt-in pilot in #869 exports a pytest regression for this fixture. No new code runs during translation, assessment or review.
 
 #### One case, one observation
 
@@ -443,3 +442,52 @@ origin and comparison policy. Resolve the current callable explicitly, verify
 provenance, and obtain consent before running isolated code with a timeout.
 Never execute code embedded in a record or regenerate the oracle from Python.
 Only export inputs approved for retention. Digests alone cannot replay a case.
+
+### Run the expandedCapacity pilot
+
+From the repository root, choose a new directory for the retained files. This
+developer command explicitly authorizes execution of one reviewed fixture.
+The normal harvester still only drafts tests. This pilot leaves translation
+confidence, coverage, incremental state and human review decisions unchanged.
+
+```bash
+uv run --extra test python -m tools.harvest.harvest_equivalence_tests \
+  --test-source tests/fixtures/equivalence/junit/GuavaPrecedenceMathTest.java \
+  --target-class GuavaPrecedenceMath --java-fixture GuavaPrecedenceMath.java \
+  --verify-capacity /tmp/j2py-capacity
+```
+
+The harvester reads one JUnit integer assertion as data. It never executes the
+test source. It checks the path and digest of the reviewed Java implementation
+before rule-only translation. For input 10 the literal oracle is 22. For the
+synthetic input 2147483647, incrementing wraps to -2147483648 and doubling wraps
+to zero. Neither expected value comes from the generated Python.
+
+Each call runs in a separate Python process with isolated mode, site loading
+disabled, an empty inherited environment, closed standard input, a fresh temporary
+directory and a ten-second limit. Only the generated module and runtime are copied
+there. The child retains OS access to files and the network. Use trusted code
+only. Review the exported code before replaying it and use a disposable sandbox
+for any untrusted edits. This pilot cannot run arbitrary Java projects.
+
+The command prints JSON and writes `cases.json`, `attempts.json`, `translated.py`,
+`j2py_runtime.py` and `replay.py`. Preserve the whole directory. It contains source,
+literal inputs, test provenance and expected outputs. An existing destination
+is refused. Exit 0 means both cases matched, 1 indicates divergence and 2 indicates
+blocked execution or invalid pilot arguments. A timeout or worker failure blocks
+the case. This integer-only example does not compare thrown exceptions.
+
+To replay, use Python 3.11+ with pytest installed. No Java, j2py installation,
+provider credentials or original checkout is needed. The filename keeps replay
+out of ordinary pytest discovery. Invoking this file explicitly runs both cases.
+
+```bash
+python -I -m pytest -q /tmp/j2py-capacity/replay.py
+```
+
+For a negative control, copy the bundle to a new directory and change
+`old_capacity + 1` to `old_capacity + 2` in the copied `translated.py`. Run pytest
+on the copied replay file. Expect a divergence for 10 with observed 24 and
+expected 22. The case ID stays fixed and the implementation and run IDs change.
+Replay recomputes both outcomes in memory and leaves the original attempts
+untouched. Retain the original implementation when comparing attempts.

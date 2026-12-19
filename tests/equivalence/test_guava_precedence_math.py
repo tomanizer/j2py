@@ -9,11 +9,11 @@ test is expected to pass and guards against regression.
 from __future__ import annotations
 
 import hashlib
-import json
 
 import pytest
 
 from tests.equivalence.harness import FIXTURES, load_translated_module, translate_rule_layer
+from tools.harvest.method_replay import fingerprint as _fingerprint
 
 JAVA_CLASS = "GuavaPrecedenceMath.java"
 surface = pytest.mark.equivalence_surface
@@ -61,14 +61,6 @@ def test_scaled_sum_literal_oracles(guava_precedence_math) -> None:
     # A buggy ``left + right * scale`` translation would return 17 for the first case.
     assert guava_precedence_math.scaled_sum(5, 6, 2) == 22
     assert guava_precedence_math.scaled_sum(-4, 9, 3) == 15
-
-
-def _fingerprint(kind: str, value: object) -> str:
-    """Executable v1 test vector for docs/EQUIVALENCE_TESTING.md."""
-    encoded = json.dumps(
-        ["j2py.method.v1", kind, value], ensure_ascii=True, separators=(",", ":"), allow_nan=False
-    )
-    return hashlib.sha256(encoded.encode("ascii")).hexdigest()
 
 
 @pytest.mark.parametrize(
