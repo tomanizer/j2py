@@ -26,6 +26,12 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   pairs. At most 256 are generated, a sampled space is reported, and each is labelled
   `generated` and `untested` until a reference exists. The parent now stops a child
   above one GiB of resident memory (#887).
+- `--jvm-reference` captures the expected outcome of each generated input from the
+  original Java in a local JVM and records it in the exported pytest bundle, which
+  still replays without Java or j2py. A missing JDK blocks those inputs and leaves
+  literal and reviewed cases untouched. `--check-evidence` reports a bundle as stale
+  when the Java source, its translation, a dependency, the runtime or the j2py
+  version changed (#888).
 
 ## 0.10.0 - 2026-12-18
 

@@ -721,6 +721,7 @@ def _verify_method(
     dependencies: list[str],
     destination: Path,
     generate: bool = False,
+    jvm: dict[str, str | None] | None = None,
 ) -> int:
     """Compare one isolated method with independent expected results and export a bundle."""
     from j2py import __version__
@@ -756,6 +757,29 @@ def _verify_method(
         )
     if not cases:
         raise ValueError(f"no literal, reviewed or generated case for {signature}")
+    reference = None
+    unknown = [case for case in cases if case["expected"] == method_replay.UNKNOWN]
+    if jvm is not None and unknown:
+        if __package__:
+            from tools.harvest import method_reference
+        else:
+            import method_reference
+
+        sources = [fixture_path, *(_resolve_java_fixture(d) for d in dependencies)]
+        try:
+            reference, outcomes = method_reference.capture(
+                signature, sources, [case["inputs"] for case in unknown], **jvm
+            )
+        except method_reference.Unavailable as exc:
+            # A missing JDK leaves the cases blocked. It is not a failure of the method.
+            reference = {"kind": "jvm", "unavailable": str(exc)}
+            outcomes = [["blocked", str(exc)]] * len(unknown)
+            print(f"no JVM reference: {exc}", file=sys.stderr)
+        for case, outcome in zip(unknown, outcomes, strict=True):
+            if outcome[0] == "blocked":
+                case["reference"] = outcome
+            else:
+                case["expected"], case["reference"] = outcome, ["jvm"]
     for case in cases:
         next(method_replay.expand(case, params, returns))
     translated = translate_file(fixture_path, cfg=_CFG, use_llm=False, validate=False)
@@ -782,6 +806,8 @@ def _verify_method(
     }
     if summary:
         record["generated"] = summary
+    if reference:
+        record["reference"] = reference
     destination.mkdir(parents=True, exist_ok=False)
     (destination / "dependencies").mkdir()
     for name, text in {
@@ -797,6 +823,63 @@ def _verify_method(
     print(report)
     states = {a["state"] for a in attempts}
     return 2 if "blocked" in states else int("divergent" in states)
+
+
+def _check_evidence(
+    bundle: Path, *, target_class: str, java_fixture: str, dependencies: list[str]
+) -> int:
+    """Report whether a verification bundle still describes the current Java and Python."""
+    from j2py import __version__
+    from j2py.pipeline import _config_fingerprint, translate_file
+    from j2py.translate.runtime import runtime_module_source
+
+    method_replay = _method_replay()
+    record = json.loads((bundle / "cases.json").read_bytes())
+    if record.get("schema") != method_replay.SCHEMA or record["python"][0] != target_class:
+        raise ValueError(f"{bundle} is not a verification bundle for {target_class}")
+
+    def digest(data: bytes) -> str:
+        return hashlib.sha256(data).hexdigest()
+
+    def translated(path: Path) -> bytes:
+        source = translate_file(path, cfg=_CFG, use_llm=False, validate=False).python_source
+        return source.encode("utf-8")
+
+    fixture_path = _resolve_java_fixture(java_fixture)
+    reasons = []
+    if digest(fixture_path.read_bytes()) != record["java_sha256"]:
+        reasons.append("java-changed")
+    if translated(fixture_path) != (bundle / "translated.py").read_bytes():
+        reasons.append("python-changed")
+    current = {path.stem: path for path in map(_resolve_java_fixture, dependencies)}
+    for name, java_digest in record.get("dependencies", []):
+        if name not in current:
+            reasons.append(f"dependency-missing:{name}")
+        elif (
+            digest(current[name].read_bytes()) != java_digest
+            or translated(current[name]) != (bundle / "dependencies" / f"{name}.py").read_bytes()
+        ):
+            reasons.append(f"dependency-changed:{name}")
+    reasons += [
+        f"dependency-added:{name}"
+        for name in sorted(set(current) - set(dict(record.get("dependencies", []))))
+    ]
+    if runtime_module_source().encode("utf-8") != (bundle / "j2py_runtime.py").read_bytes():
+        reasons.append("runtime-changed")
+    translation = method_replay.fingerprint(
+        "translation", [__version__, _config_fingerprint(_CFG), "rule-only", "no-validation"]
+    )
+    if translation != record["translation"]:
+        reasons.append("translation-changed")
+    report = {
+        "signature": record["signature"],
+        "cases": len(record["cases"]),
+        # Stale evidence says nothing about the current code, so its cases are untested.
+        "state": "stale" if reasons else "current",
+        "reasons": reasons,
+    }
+    print(json.dumps(report, indent=2))
+    return int(bool(reasons))
 
 
 def main() -> int:
@@ -825,6 +908,16 @@ def main() -> int:
         "They have no expected outcome and are reported as untested",
     )
     parser.add_argument(
+        "--jvm-reference",
+        action="store_true",
+        help="Run the Java method in a local JVM to get the expected outcome of each "
+        "--boundaries input. Without a JDK those inputs are blocked",
+    )
+    parser.add_argument("--jvm-classpath", metavar="PATH", help="Class path for --jvm-reference")
+    parser.add_argument(
+        "--jvm-sourcepath", metavar="PATH", help="Java source path for --jvm-reference"
+    )
+    parser.add_argument(
         "--dependency",
         action="append",
         default=[],
@@ -834,7 +927,30 @@ def main() -> int:
     parser.add_argument(
         "--export", type=Path, metavar="NEW_DIR", help="New pytest bundle for --verify-method"
     )
+    parser.add_argument(
+        "--check-evidence",
+        type=Path,
+        metavar="BUNDLE",
+        help="Report whether an exported bundle is stale for the current Java and its "
+        "translation. Exit 1 when stale",
+    )
     args = parser.parse_args()
+    if (args.jvm_classpath or args.jvm_sourcepath) and not args.jvm_reference:
+        parser.error("--jvm-classpath and --jvm-sourcepath need --jvm-reference")
+    if args.jvm_reference and not (args.verify_method and args.boundaries):
+        parser.error("--jvm-reference needs --verify-method and --boundaries")
+    if args.check_evidence:
+        if args.verify_method or args.test_source or args.cases or args.export or args.boundaries:
+            parser.error("--check-evidence takes only --target-class, --java-fixture, --dependency")
+        try:
+            return _check_evidence(
+                args.check_evidence,
+                target_class=args.target_class,
+                java_fixture=args.java_fixture,
+                dependencies=args.dependency,
+            )
+        except (ValueError, OSError, KeyError) as exc:
+            parser.error(str(exc))
     if args.verify_method:
         sourced = args.test_source or args.cases or args.boundaries
         if args.write or not args.export or not sourced:
@@ -866,6 +982,9 @@ def main() -> int:
                 dependencies=args.dependency,
                 destination=args.export,
                 generate=args.boundaries,
+                jvm={"classpath": args.jvm_classpath, "sourcepath": args.jvm_sourcepath}
+                if args.jvm_reference
+                else None,
             )
         except (ValueError, OSError) as exc:
             parser.error(str(exc))

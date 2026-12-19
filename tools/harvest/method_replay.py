@@ -767,6 +767,7 @@ def replay(root: Path) -> list[dict]:
         manifest.append([f"{class_name}.py", hashlib.sha256(generated).hexdigest()])
     dependencies = fingerprint("dependencies", sorted(manifest))
     exceptions = sorted(record.get("exceptions", []))
+    reference = record.get("reference")
     mapped = dict(exceptions)
     implementation = fingerprint(
         "implementation",
@@ -782,7 +783,9 @@ def replay(root: Path) -> list[dict]:
             hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             COMPARATOR,
             fingerprint("exceptions", exceptions),
-            "literal-only",
+            fingerprint("reference", sorted(map(list, reference.items())))
+            if reference
+            else "literal-only",
             ISOLATION,
             platform.python_implementation() + platform.python_version(),
             record["translation"],
@@ -791,10 +794,14 @@ def replay(root: Path) -> list[dict]:
     signature_id = fingerprint("signature", signature)
     points = [list(expand(case, params, returns)) for case in record["cases"]]
     generated = [case for case in record["cases"] if case.get("origin", [""])[0] == "generated"]
-    if (generated or "generated" in record) and (generated, record.get("generated")) != boundaries(
-        signature
-    ):
-        raise ValueError("generated cases do not match their generator")
+    if generated or "generated" in record:
+        # A reference run may fill in the expected outcome. Origin and inputs stay derived.
+        derived, summary = boundaries(signature)
+        bare = [
+            {"origin": c["origin"], "inputs": c["inputs"], "expected": UNKNOWN} for c in generated
+        ]
+        if bare != derived or record.get("generated") != summary:
+            raise ValueError("generated cases do not match their generator")
     method, blocked = None, "syntax-error"
     try:
         method, helpers = slice_method(source.decode("utf-8"), python_owner, python_name, sources)
@@ -858,6 +865,9 @@ def replay(root: Path) -> list[dict]:
                 result.update(state="blocked", reason=reason)
             elif row[0] == "refused":
                 result.update(state="blocked", reason=row[1])
+            elif expected == UNKNOWN and case.get("reference", [""])[0] == "blocked":
+                # A reference run was requested and could not produce an outcome.
+                result.update(state="blocked", reason=case["reference"][1])
             elif expected == UNKNOWN and (row[0] == "throw" or _conforms(row[1], returns)):
                 # Nothing to compare with yet. Keep what Python did for the reference run.
                 result.update(

@@ -561,8 +561,9 @@ derives the cases again from the signature and rejects a bundle whose generated 
 differ.
 
 A generated input has no expected outcome, so its expected value is `["unknown"]`
-and its state is `untested` with reason `no-reference`. The attempt keeps what
-Python did as `python_outcome` for a later reference run (#888). It is never used as
+and its state is `untested` with reason `no-reference`, unless a
+[JVM reference](#jvm-reference-outcomes) supplies one. The attempt keeps what
+Python did as `python_outcome`. It is never used as
 an expected value. Untested cases do not change the exit code and do not fail
 replay. Two outcomes need no reference:
 
@@ -573,6 +574,72 @@ replay. Two outcomes need no reference:
 
 Width limits used as a size or a loop count often stall in both languages. Treat
 those blocked inputs as unverified, not as a difference.
+
+#### JVM reference outcomes
+
+`--jvm-reference` runs the original Java method in a local JVM to get the expected
+outcome of each generated input (#888). It is opt-in and needs `java` and `javac`
+on the path. Literal and reviewed cases never start a JVM.
+
+```bash
+uv run python tools/harvest/harvest_equivalence_tests.py \
+  --target-class CharUtils \
+  --java-fixture CharUtils.java \
+  --verify-method 'toIntValue(char)' \
+  --boundaries --jvm-reference \
+  --jvm-sourcepath .corpus/commons-lang/src/main/java \
+  --export /tmp/j2py-char-reference
+```
+
+The command compiles the Java fixture and every `--dependency` source, so the
+reference comes from the same bytes as `java_sha256`. Use `--jvm-sourcepath` or
+`--jvm-classpath` for the other classes the fixture needs. A small driver calls the
+method by reflection once per input and reports the return value or the class of the
+thrown exception. Each case that got an outcome records it as `expected` with
+`"reference": ["jvm"]` and is then compared like any other case. `cases.json` records
+the Java version, the driver digest and the digest of each class path file under
+`reference`, and they are part of the policy fingerprint.
+
+A reference that cannot be captured blocks the case. It is never a failure of the
+method and never an expected value.
+
+| Reason | Meaning |
+|---|---|
+| `jvm-unavailable` | No working `java` and `javac`. |
+| `jvm-compile-failed` | The sources do not compile. Add a source path or class path. |
+| `jvm-timeout` | The JVM did not answer within ten seconds. Later inputs still run. |
+| `jvm-failed` | The JVM stopped, or the method was not found. |
+| `reference-type` or `reference-type:<class>` | The Java result has no typed form. |
+
+The bundle replays without Java and without j2py, because replay reads the recorded
+outcomes. The JVM runs your Java with your permissions and a 512 MiB heap. It is not
+isolated like the translated Python. Capture references only for Java you trust.
+
+`BooleanUtils.toString(boolean,String,String)` matches the JVM for all 162 boundary
+combinations, and `CharUtils.toIntValue(char)` for all 10.
+
+#### Stale evidence
+
+A bundle describes one Java source and one translation. `--check-evidence` compares
+it with the current files and reports `current` or `stale`.
+
+```bash
+uv run python tools/harvest/harvest_equivalence_tests.py \
+  --target-class CharUtils \
+  --java-fixture CharUtils.java \
+  --check-evidence /tmp/j2py-char-reference
+```
+
+| Reason | What changed |
+|---|---|
+| `java-changed` | The Java source bytes |
+| `python-changed` | The rule-only translation of that source |
+| `dependency-changed:<Class>`, `dependency-missing:<Class>`, `dependency-added:<Class>` | A `--dependency` source or its translation |
+| `runtime-changed` | The generated runtime module |
+| `translation-changed` | The j2py version or configuration |
+
+Exit 0 means current and 1 means stale. Treat every case of a stale bundle as
+`untested` and export a new bundle. The check never edits the old one.
 
 #### Dependencies
 
