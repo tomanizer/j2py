@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -843,6 +844,13 @@ def test_child_isolation_and_refused_operations(monkeypatch) -> None:
     assert run("return _j2py_blocked('dependency:x')", "1") == [["refused", "dependency:x"]]
     assert run("return [[[[x]]]]", "1") == [["refused", "result-size"]]
     assert run("return x.real * 1.5", "1") == [["refused", "result-type:float"]]
+    assert method_replay._resident(os.getpid()) > 1 << 20 or sys.platform == "win32"
+    if sys.platform == "darwin":
+        # No address-space limit here, so the parent watches the child and stops it.
+        monkeypatch.setattr(method_replay, "MEMORY", 96 << 20)
+        with pytest.raises(method_replay.Stopped, match="memory-limit") as stopped:
+            run("keep = []\n        while True:\n            keep.append([x] * (1 << 20))", "1")
+        assert stopped.value.rows == []
     if sys.platform == "linux":
         assert run("return grow(x)", str(2**31 - 1), "8") == [
             ["refused", "limit:MemoryError"],
@@ -1514,3 +1522,171 @@ def test_string_literals_are_harvested_as_utf16_cases(monkeypatch, tmp_path: Pat
         ["return", "String", "003000300037"],
         ["return", "String", "d83dde00"],
     ]
+
+
+def test_boundaries_are_deterministic_and_bounded() -> None:
+    signature = "a.B#m(ILjava/lang/String;[CLjava/lang/Integer;Ljava/util/List;Z)I"
+    cases, summary = method_replay.boundaries(signature)
+    assert (cases, summary) == method_replay.boundaries(signature)
+    _, params, _ = method_replay.parse_signature(signature)
+    for case in cases:
+        assert case["origin"] == ["generated", "boundary-v1", summary["seed"]]
+        assert case["expected"] == ["unknown"]
+        for kind, value in zip(params, case["inputs"], strict=True):
+            method_replay.neutral(kind, value)
+    assert summary == {
+        "generator": "boundary-v1",
+        "seed": method_replay.fingerprint("generator", [signature, "boundary-v1", "256"]),
+        "space": str(7 * 9 * 4 * 8 * 2 * 2),
+        "count": "256",
+        "sampled": "true",
+    }
+    assert len({json.dumps(case["inputs"]) for case in cases}) == 256
+    # Every boundary value of every parameter is used, even when combinations are sampled.
+    seen = [{json.dumps(case["inputs"][n]) for case in cases} for n in range(len(params))]
+    assert seen[0] == {
+        json.dumps(["int", str(n)])
+        for n in (-(2**31), -(2**31) + 1, -1, 0, 1, 2**31 - 2, 2**31 - 1)
+    }
+    assert seen[1] == {
+        json.dumps(value)
+        for value in [["null", None]]
+        + [["String", u] for u in ("", "0020", "0030", "0041", "0061", "d83dde00", "d83d", "de00")]
+    }
+    assert json.dumps(["char[]", []]) in seen[2] and json.dumps(["null", None]) in seen[2]
+    assert json.dumps(["null", None]) in seen[3] and len(seen[3]) == 8
+    assert seen[4] == {json.dumps(["null", None]), json.dumps(["list", []])}
+    assert seen[5] == {json.dumps(["boolean", "false"]), json.dumps(["boolean", "true"])}
+
+    # Another signature has another seed. A small space is exhausted, not sampled.
+    cases, summary = method_replay.boundaries("a.B#m(BZ)I")
+    assert (summary["space"], summary["count"], summary["sampled"]) == ("14", "14", "false")
+    assert cases[0]["inputs"] == [["byte", "-128"], ["boolean", "false"]]
+    assert cases[-1]["inputs"] == [["byte", "127"], ["boolean", "true"]]
+    assert method_replay.boundaries("a.B#m()I")[1]["count"] == "1"
+
+
+def _generate(monkeypatch, capsys, tmp_path: Path, target: str, selector: str, *extra: str):
+    bundle = tmp_path / f"generated-{len(list(tmp_path.iterdir()))}"
+    fixture = extra[0] if extra and extra[0].endswith(".java") else f"{target}.java"
+    args = ["harvest_equivalence_tests.py", "--target-class", target, "--java-fixture", fixture]
+    args += ["--verify-method", selector, "--boundaries", "--export", str(bundle)]
+    monkeypatch.setattr(sys, "argv", [*args, *[e for e in extra if not e.endswith(".java")]])
+    code = harvester.main()
+    note = capsys.readouterr().err
+    return code, bundle, json.loads((bundle / "attempts.json").read_bytes()), note
+
+
+def test_generated_boundaries_are_untested_and_labelled(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    code, bundle, rows, note = _generate(
+        monkeypatch, capsys, tmp_path, "CharUtils", "toIntValue(char)"
+    )
+    assert code == 0 and note == "generated 10 boundary cases, all of 10 combinations\n"
+    assert {(row["state"], row["reason"], row["origin"][0]) for row in rows} == {
+        ("untested", "no-reference", "generated")
+    }
+    assert all("observed" not in row and row["expected"] == ["unknown"] for row in rows)
+    outcomes = {row["inputs"][0][1]: row["python_outcome"] for row in rows}
+    assert outcomes["0030"] == ["return", "int", "0"]
+    assert outcomes["d800"] == ["throw", "builtins.ValueError"]
+    record = json.loads((bundle / "cases.json").read_bytes())
+    assert record["generated"]["sampled"] == "false"
+    assert _run_replay(bundle).returncode == 0
+
+    # Generated cases must be exactly what the recorded generator derives.
+    record["cases"][0]["inputs"] = [["char", "0031"]]
+    (bundle / "cases.json").write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="do not match their generator"):
+        method_replay.replay(bundle)
+    del record["generated"]
+    (bundle / "cases.json").write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="do not match their generator"):
+        method_replay.replay(bundle)
+    record["cases"][0]["origin"] = ["synthetic", "java-source-review", "edited"]
+    (bundle / "cases.json").write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="expected outcome"):
+        method_replay.replay(bundle)
+
+    # Reviewed cases keep their own origin and verdict beside the generated ones.
+    code, _, rows, _ = _generate(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        "CharUtils",
+        "toIntValue(char)",
+        "--cases",
+        str(_CASES / "CharUtils.toIntValue.json"),
+    )
+    assert code == 0
+    assert [row["origin"][0] for row in rows] == ["synthetic"] * 12 + ["generated"] * 10
+    assert [row["state"] for row in rows] == ["match"] * 12 + ["untested"] * 10
+
+
+_EDGE = """
+package demo;
+
+public final class Edge {
+    public static int grow(int total, int step) {
+        total += step;
+        return total;
+    }
+
+    public static int spin(int target) {
+        int count = 0;
+        while (count != target) {
+            count++;
+        }
+        return count;
+    }
+
+    public static int mix(int a, int b, int c) {
+        return a > b ? c : b;
+    }
+}
+"""
+
+
+def test_boundaries_find_differences_stalls_and_sampling(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    java = tmp_path / "Edge.java"
+    java.write_text(_EDGE)
+    # No reference is needed to see a value that a Java int cannot hold.
+    code, _, rows, note = _generate(monkeypatch, capsys, tmp_path, "Edge", "grow", str(java))
+    assert code == 1 and note.startswith("generated 49 boundary cases, all of 49")
+    wide = [row for row in rows if row["state"] == "divergent"]
+    assert {row["reason"] for row in wide} == {"result-not-int"}
+    assert [["int", "2147483647"], ["int", "1"]] in [row["inputs"] for row in wide]
+    assert len(wide) == 12 and len(rows) - len(wide) == 37
+
+    # An input that stalls is blocked. The inputs after it still run.
+    monkeypatch.setattr(method_replay, "GENERATED_TIMEOUT", 0.6)
+    code, _, rows, _ = _generate(monkeypatch, capsys, tmp_path, "Edge", "spin", str(java))
+    assert code == 2
+    assert [(row["inputs"][0][1], row["state"], row["reason"]) for row in rows] == [
+        ("-2147483648", "blocked", "timeout"),
+        ("-2147483647", "blocked", "timeout"),
+        ("-1", "blocked", "timeout"),
+        ("0", "untested", "no-reference"),
+        ("1", "untested", "no-reference"),
+        ("2147483646", "blocked", "timeout"),
+        ("2147483647", "blocked", "timeout"),
+    ]
+
+    code, bundle, rows, note = _generate(monkeypatch, capsys, tmp_path, "Edge", "mix", str(java))
+    assert code == 0 and note == "generated 256 boundary cases, sampled from 343 combinations\n"
+    assert len(rows) == 256 and {row["state"] for row in rows} == {"untested"}
+    assert json.loads((bundle / "cases.json").read_bytes())["generated"]["sampled"] == "true"
+
+
+def test_boundaries_need_a_verified_method(monkeypatch, capsys, tmp_path: Path) -> None:
+    source = _write_java(tmp_path, "class Example {}")
+    args = ["harvest_equivalence_tests.py", "--target-class", "CharUtils", "--java-fixture"]
+    monkeypatch.setattr(
+        sys, "argv", [*args, "CharUtils.java", "--test-source", str(source), "--boundaries"]
+    )
+    with pytest.raises(SystemExit):
+        harvester.main()
+    assert "--boundaries" in capsys.readouterr().err

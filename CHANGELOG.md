@@ -21,6 +21,11 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   and maps, compares thrown exceptions through the exception map and selects one
   overload by its Java parameter types. A missing class blocks only the inputs that
   reach it (#886).
+- `--boundaries` adds deterministic boundary inputs derived from the parameter types
+  to method verification: width limits, zero, sign changes, empty, null and surrogate
+  pairs. At most 256 are generated, a sampled space is reported, and each is labelled
+  `generated` and `untested` until a reference exists. The parent now stops a child
+  above one GiB of resident memory (#887).
 
 ## 0.10.0 - 2026-12-18
 
