@@ -1,0 +1,84 @@
+{
+  "signature": "org.apache.commons.lang3.BooleanUtils#toString(ZLjava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+  "java_sha256": "ca82c9a1b5930dc2d43b6607fabc7a0be14c3e3a808f3167a65027fb1ad8f85f",
+  "cases": [
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "true returns trueString"
+      ],
+      "inputs": [
+        [
+          "boolean",
+          "true"
+        ],
+        [
+          "String",
+          "007900650073"
+        ],
+        [
+          "null",
+          null
+        ]
+      ],
+      "expected": [
+        "return",
+        "String",
+        "007900650073"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "false returns falseString, which may be null"
+      ],
+      "inputs": [
+        [
+          "boolean",
+          "false"
+        ],
+        [
+          "String",
+          "007900650073"
+        ],
+        [
+          "null",
+          null
+        ]
+      ],
+      "expected": [
+        "return",
+        "null",
+        null
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "false returns falseString"
+      ],
+      "inputs": [
+        [
+          "boolean",
+          "false"
+        ],
+        [
+          "String",
+          "0079"
+        ],
+        [
+          "String",
+          "006ed83dde00"
+        ]
+      ],
+      "expected": [
+        "return",
+        "String",
+        "006ed83dde00"
+      ]
+    }
+  ]
+}

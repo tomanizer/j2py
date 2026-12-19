@@ -780,9 +780,7 @@ def _job(body: str, inputs: list[str]) -> dict:
         "runtime": [name for name in names if f"{name}(" in body],
         "owner": "Probe",
         "name": "run",
-        "params": ["int"],
-        "returns": "int",
-        "inputs": [[value] for value in inputs],
+        "inputs": [[["integer", value]] for value in inputs],
     }
 
 
@@ -825,19 +823,30 @@ def test_child_isolation_and_refused_operations(monkeypatch) -> None:
         assert {"CPU", "FSIZE", "CORE"} <= set(limits) or sys.platform == "win32"
         return rows
 
-    assert run("return read(x)", "1") == [["return", "int", "5"]]
+    assert run("return read(x)", "1") == [["return", ["integer", "5"], "int"]]
     assert run("return touch(x)", "1", "2") == [["refused", "denied:open"]] * 2
     assert run("return dial(x)", "1")[0][1].startswith("denied:socket.")
     assert run("return spawn(x)", "1") == [["refused", "denied:os.system"]]
     # A refusal is reported even when translated code catches the exception.
     assert run("return swallow(x)", "1") == [["refused", "denied:os.remove"]]
-    assert run("return [x][5]", "1") == [["throw", "builtins.IndexError"]]
+    assert run("return [x][5]", "1")[0][:3] == [
+        "throw",
+        "builtins.IndexError",
+        "builtins.LookupError",
+    ]
     # Translated code sees only the slice, the named helpers and the allowed builtins.
-    assert run("return run", "1") == run("return open", "1") == [["throw", "builtins.NameError"]]
+    assert (
+        run("return run", "1")[0][:2]
+        == run("return open", "1")[0][:2]
+        == ["throw", "builtins.NameError"]
+    )
+    assert run("return _j2py_blocked('dependency:x')", "1") == [["refused", "dependency:x"]]
+    assert run("return [[[[x]]]]", "1") == [["refused", "result-size"]]
+    assert run("return x.real * 1.5", "1") == [["refused", "result-type:float"]]
     if sys.platform == "linux":
         assert run("return grow(x)", str(2**31 - 1), "8") == [
             ["refused", "limit:MemoryError"],
-            ["return", "int", "8"],
+            ["return", ["integer", "8"], "int"],
         ]
 
 
@@ -872,8 +881,12 @@ def test_mismatch_and_blocked_execution(monkeypatch, tmp_path: Path) -> None:
     thrown = outcome("raise ValueError(old_capacity)")
     assert (thrown["state"], thrown["reason"]) == ("divergent", "return-versus-throw")
     assert thrown["python_exception"] == "builtins.ValueError" and "observed" not in thrown
-    assert outcome("return 2**31")["reason"] == "result-type:int"
-    assert outcome("return True")["reason"] == "result-type:bool"
+    # A value Java could not have returned is a difference, not a tooling failure.
+    wide = outcome("return 2**31")
+    assert (wide["state"], wide["reason"]) == ("divergent", "result-not-int")
+    assert wide["python_result"] == ["integer", "2147483648"] and "observed" not in wide
+    assert outcome("return True")["reason"] == "result-not-int"
+    assert outcome("return 1.5")["reason"] == "result-type:float"
     assert outcome("raise SystemExit(0)")["reason"] == "dependency:SystemExit"
     assert outcome("return open('x')")["reason"] == "dependency:open"
     assert outcome("return ().__class__")["reason"] == "unsafe-name:__class__"
@@ -935,7 +948,10 @@ def test_char_is_ascii_matches_every_char_and_reports_counterexample(
 
 @pytest.mark.parametrize(
     "method,reason",
-    [("toBoolean", "ambiguous-overload"), ("negate", "unsupported-type:Boolean")],
+    [
+        ("toBoolean", "ambiguous-overload"),
+        ("forEach", "unsupported-type:void"),
+    ],
 )
 def test_unsupported_method_is_blocked_without_execution(
     monkeypatch, tmp_path: Path, capsys, method: str, reason: str
@@ -970,7 +986,8 @@ def test_reviewed_cases_are_pinned_and_validated(monkeypatch, tmp_path: Path) ->
     assert refused({"cases": [{**case, "domain": [["char", "0000", "00zz"]]}]})
     assert refused({"cases": [{**case, "domain": [["int", "0", "5"]]}]})
     assert refused({"cases": [{**case, "expected": ["return", "boolean", "True"]}]})
-    assert refused({"cases": [{**case, "expected": ["throw", "java.lang.Error"]}]})
+    assert refused({"cases": [{**case, "expected": ["throw", "not a class"]}]})
+    assert refused({"cases": [{**case, "expected": ["return", "null", None]}]})
     assert refused({"cases": []})
 
 
@@ -1107,8 +1124,13 @@ _SLICE_HEAD = "from j2py_runtime import helper\nfrom pkg.Other import Other\nimp
         ("@staticmethod\n    def other(a):\n        return a", "method-not-found"),
         ("@staticmethod\n    def m(a):\n        return C.LIMIT", "dependency:C.LIMIT"),
         ("@staticmethod\n    def m(a):\n        return C().x", "dependency:C"),
-        ("@staticmethod\n    def m(a):\n        return Other.f(a)", "dependency:pkg.Other"),
-        ("@staticmethod\n    def m(a):\n        import os\n        return os.sep", "dependency:os"),
+        (
+            "@staticmethod\n    def m(a):\n        return Other.f(a)",
+            "Other = _j2py_missing('dependency:pkg.Other')\n\nclass C:\n\n    @staticmethod\n"
+            "    def m(a):\n        return Other.f(a)\n",
+        ),
+        ("@staticmethod\n    def m(a):\n        return Other(a)", "dependency:pkg.Other"),
+        ("@staticmethod\n    def m(a):\n        import os\n        return os", "dependency:os"),
         (
             "@staticmethod\n    def m(a):\n        from x.y import z\n        return z(a)",
             "dependency:x.y",
@@ -1120,7 +1142,9 @@ _SLICE_HEAD = "from j2py_runtime import helper\nfrom pkg.Other import Other\nimp
         (
             "@staticmethod\n    def m(a):\n        return C.h(a)\n    def h(self, a):\n"
             "        return a",
-            "dependency:C.h",
+            "class C:\n\n    @staticmethod\n    def m(a):\n        return C.h(a)\n\n"
+            "    @staticmethod\n    def h(*args, **kwargs):\n"
+            "        _j2py_blocked('dependency:C.h')\n",
         ),
         (
             "L = [1]\n    M = len(L)\n    @staticmethod\n    def m(a):\n        return C.L[0]",
@@ -1160,3 +1184,333 @@ def test_slice_orders_classes_by_constant_dependencies() -> None:
         method_replay.slice_method(primary, "A", "m", {"B": cyclic})
     with pytest.raises(method_replay.Blocked, match="dependency:B"):
         method_replay.slice_method(primary, "A", "m", {"B": "class Unrelated:\n    pass\n"})
+
+
+def _verify(monkeypatch, tmp_path: Path, target: str, selector: str, cases: Path, *extra: str):
+    """Run one verification and return its exit code, bundle and attempt rows."""
+    bundle = tmp_path / f"bundle-{len(list(tmp_path.iterdir()))}"
+    fixture = extra[0] if extra else f"{target}.java"
+    args = ["harvest_equivalence_tests.py", "--target-class", target, "--java-fixture", fixture]
+    args += ["--verify-method", selector, "--cases", str(cases), "--export", str(bundle)]
+    monkeypatch.setattr(sys, "argv", [*args, *extra[1:]])
+    code = harvester.main()
+    return code, bundle, json.loads((bundle / "attempts.json").read_bytes())
+
+
+def test_overload_with_thrown_outcomes_matches_every_char(monkeypatch, tmp_path: Path) -> None:
+    code, bundle, rows = _verify(
+        monkeypatch, tmp_path, "CharUtils", "toIntValue(char)", _CASES / "CharUtils.toIntValue.json"
+    )
+    assert code == 0 and {row["state"] for row in rows} == {"match"}
+    assert [row["observed"][-1] for row in rows[:10]] == [str(n) for n in range(10)]
+    assert sum(row["count"] for row in rows[10:]) == 65526
+    assert rows[10]["expected"] == ["throw", "java.lang.IllegalArgumentException"]
+    assert _run_replay(bundle).returncode == 0
+
+    # The mapped class decides. Another Python exception is a difference for every input.
+    target = bundle / "translated.py"
+    raised = 'raise ValueError(f"The character'
+    assert raised in target.read_text()
+    target.write_text(target.read_text().replace(raised, 'raise KeyError(f"The character'))
+    changed = method_replay.replay(bundle)
+    assert changed[9]["state"] == "match"
+    assert changed[10]["states"] == {"divergent": 48}
+    first = changed[10]["counterexamples"][0]
+    assert (first["reason"], first["python_exception"]) == (
+        "exception-mismatch",
+        "builtins.KeyError",
+    )
+    assert "observed" not in first
+
+
+def test_strings_null_and_utf16_units(monkeypatch, tmp_path: Path) -> None:
+    code, _, rows = _verify(
+        monkeypatch,
+        tmp_path,
+        "BooleanUtils",
+        "toString(boolean,String,String)",
+        _CASES / "BooleanUtils.toString.json",
+    )
+    assert code == 0 and [row["observed"][1:] for row in rows] == [
+        ["String", "007900650073"],
+        ["null", None],
+        ["String", "006ed83dde00"],
+    ]
+    code, bundle, rows = _verify(
+        monkeypatch, tmp_path, "Strings", "padStart", _CASES / "Strings.padStart.json"
+    )
+    assert code == 0 and rows[2]["observed"] == ["return", "String", "0030d83dde00"]
+    # Counting code points instead of UTF-16 units pads the surrogate pair once too often.
+    target = bundle / "translated.py"
+    head, body = target.read_text().split("def pad_start(", 1)
+    assert body.count("_j2py_utf16_length(string)") >= 2
+    target.write_text(head + "def pad_start(" + body.replace("_j2py_utf16_length(", "len(", 2))
+    changed = method_replay.replay(bundle)
+    assert [row["state"] for row in changed] == ["match", "match", "divergent"]
+    assert changed[2]["observed"] == ["return", "String", "00300030d83dde00"]
+
+
+_BAG = """
+package demo;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+public final class Bag {
+    public static List<Integer> evens(int limit) {
+        List<Integer> result = new ArrayList<>();
+        for (int i = 0; i < limit; i += 2) {
+            result.add(i);
+        }
+        return result;
+    }
+
+    public static Set<Character> letters(String word) {
+        Set<Character> result = new HashSet<>();
+        for (int i = 0; i < word.length(); i++) {
+            result.add(word.charAt(i));
+        }
+        return result;
+    }
+
+    public static int[] doubled(int[] values) {
+        int[] result = new int[values.length];
+        for (int i = 0; i < values.length; i++) {
+            result[i] = values[i] * 2;
+        }
+        return result;
+    }
+
+    public static Integer firstOrNull(List<Integer> values) {
+        return values.isEmpty() ? null : values.get(0);
+    }
+
+    public static boolean has(Set<Long> values, long value) {
+        return values.contains(value);
+    }
+
+    public static short narrow(byte small, Short boxed) {
+        return boxed == null ? small : boxed;
+    }
+
+    public static Map<String, Integer> same(Map<String, Integer> counts) {
+        return counts;
+    }
+
+    public static Integer find(Map<String, Integer> counts, String key) {
+        return counts.get(key);
+    }
+
+    public static int at(int[] values, int index) {
+        return values[index];
+    }
+
+    public static int pick(int value) {
+        return value > 0 ? value : Other.negative(value);
+    }
+}
+"""
+_STRING = "Ljava/lang/String;"
+_A, _B = ["String", "0061"], ["String", "0062"]
+_COUNTS = ["map", [[_A, ["int", "4"]], [_B, ["null", None]]]]
+_BAG_CASES: list[tuple[str, str, list, list]] = [
+    (
+        "evens",
+        "(I)Ljava/util/List;",
+        [["int", "5"]],
+        ["list", [["int", str(n)] for n in (0, 2, 4)]],
+    ),
+    (
+        "letters",
+        f"({_STRING})Ljava/util/Set;",
+        [["String", "0062006100620061"]],
+        ["set", [["char", "0061"], ["char", "0062"]]],
+    ),
+    ("doubled", "([I)[I", [["int[]", ["1", "-3"]]], ["int[]", ["2", "-6"]]),
+    ("doubled", "([I)[I", [["int[]", []]], ["int[]", []]),
+    ("firstOrNull", "(Ljava/util/List;)Ljava/lang/Integer;", [["list", []]], ["null", None]),
+    (
+        "firstOrNull",
+        "(Ljava/util/List;)Ljava/lang/Integer;",
+        [["list", [["int", "9"]]]],
+        ["int", "9"],
+    ),
+    (
+        "has",
+        "(Ljava/util/Set;J)Z",
+        [["set", [["long", "5"], ["long", "9000000000"]]], ["long", "9000000000"]],
+        ["boolean", "true"],
+    ),
+    ("narrow", "(BLjava/lang/Short;)S", [["byte", "-128"], ["null", None]], ["short", "-128"]),
+    ("narrow", "(BLjava/lang/Short;)S", [["byte", "1"], ["short", "32767"]], ["short", "32767"]),
+    ("same", "(Ljava/util/Map;)Ljava/util/Map;", [_COUNTS], _COUNTS),
+    ("find", f"(Ljava/util/Map;{_STRING})Ljava/lang/Integer;", [_COUNTS, _A], ["int", "4"]),
+    ("find", f"(Ljava/util/Map;{_STRING})Ljava/lang/Integer;", [_COUNTS, _B], ["null", None]),
+]
+
+
+def _bag(tmp_path: Path, method: str, descriptor: str, cases: list[dict]) -> tuple[Path, Path]:
+    java = tmp_path / "Bag.java"
+    java.write_text(_BAG)
+    reviewed = tmp_path / f"cases-{len(list(tmp_path.iterdir()))}.json"
+    for case in cases:
+        case["origin"] = ["synthetic", "java-source-review", "read from Bag.java"]
+    document = {
+        "signature": f"demo.Bag#{method}{descriptor}",
+        "java_sha256": hashlib.sha256(java.read_bytes()).hexdigest(),
+        "cases": cases,
+    }
+    reviewed.write_text(json.dumps(document))
+    return java, reviewed
+
+
+@pytest.mark.parametrize("method,descriptor,inputs,returned", _BAG_CASES)
+def test_arrays_collections_and_boxed_values_match(
+    monkeypatch, tmp_path: Path, method: str, descriptor: str, inputs: list, returned: list
+) -> None:
+    expected = ["return", *returned]
+    java, cases = _bag(tmp_path, method, descriptor, [{"inputs": inputs, "expected": expected}])
+    code, bundle, rows = _verify(monkeypatch, tmp_path, "Bag", method, cases, str(java))
+    assert code == 0 and rows[0]["state"] == "match" and rows[0]["observed"] == expected
+    assert _run_replay(bundle).returncode == 0
+
+
+def test_exception_policy_and_lazy_dependencies(monkeypatch, tmp_path: Path) -> None:
+    array = ["int[]", ["4", "5"]]
+
+    def thrown(java_class: str, index: str) -> dict:
+        return {"inputs": [array, ["int", index]], "expected": ["throw", java_class]}
+
+    cases = [
+        {"domain": [array, ["int", "2", "9"]], "expected": thrown("x", "0")["expected"]},
+        thrown("java.lang.ArrayIndexOutOfBoundsException", "2"),
+        thrown("java.lang.RuntimeException", "2"),
+        thrown("java.lang.IllegalStateException", "2"),
+        thrown("java.lang.IllegalMonitorStateException", "2"),
+        thrown("java.lang.ArrayIndexOutOfBoundsException", "1"),
+        {"inputs": [array, ["int", "2"]], "expected": ["return", "int", "5"]},
+    ]
+    cases[0]["expected"] = ["throw", "java.lang.IndexOutOfBoundsException"]
+    java, reviewed = _bag(tmp_path, "at", "([II)I", cases)
+    code, _, rows = _verify(monkeypatch, tmp_path, "Bag", "at", reviewed, str(java))
+    assert code == 2
+    assert [(row["state"], row.get("reason")) for row in rows] == [
+        ("match", None),
+        ("match", None),
+        ("match", None),  # A subclass of the mapped class matches, as in a Java catch.
+        ("divergent", "exception-mismatch"),
+        ("blocked", "exception-unmapped:java.lang.IllegalMonitorStateException"),
+        ("divergent", "throw-versus-return"),
+        ("divergent", "return-versus-throw"),
+    ]
+    assert rows[0]["states"] == {"match": 8}
+    assert rows[1]["observed"] == cases[1]["expected"]
+    assert rows[1]["python_exception"] == "builtins.IndexError"
+    assert rows[5]["observed"] == ["return", "int", "5"]
+    assert rows[1]["policy"] == rows[5]["policy"]
+
+    # An unresolved class blocks only the inputs that reach it.
+    cases = [
+        {"domain": [["int", "1", "3"]], "expected": ["return", "int", "0"]},
+        {"inputs": [["int", "7"]], "expected": ["return", "int", "7"]},
+        {"inputs": [["int", "0"]], "expected": ["return", "int", "0"]},
+    ]
+    del cases[0]
+    java, reviewed = _bag(tmp_path, "pick", "(I)I", cases)
+    code, _, rows = _verify(monkeypatch, tmp_path, "Bag", "pick", reviewed, str(java))
+    assert code == 2
+    assert [(row["state"], row.get("reason")) for row in rows] == [
+        ("match", None),
+        ("blocked", "dependency:demo.Other"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "kind,value,expected",
+    [
+        ("int", ["int", "-2147483648"], ["integer", "-2147483648"]),
+        ("byte", ["byte", "127"], ["integer", "127"]),
+        ("Integer", ["int", "7"], ["integer", "7"]),
+        ("Integer", ["null", None], None),
+        ("char", ["char", "d800"], ["string", "d800"]),
+        ("String", ["String", ""], ["string", ""]),
+        ("String[]", ["String[]", ["0061", None]], ["list", [["string", "0061"], None]]),
+        ("List", ["list", [["long", "1"], ["null", None]]], ["list", [["integer", "1"], None]]),
+        (
+            "Set",
+            ["set", [["int", "1"], ["int", "2"]]],
+            ["set", [["integer", "1"], ["integer", "2"]]],
+        ),
+        (
+            "Map",
+            ["map", [[["int", "1"], ["boolean", "true"]]]],
+            ["map", [[["integer", "1"], ["boolean", "true"]]]],
+        ),
+        ("int", ["null", None], "cannot be null"),
+        ("int", ["long", "1"], "expected a Java int"),
+        ("int", ["int", "01"], "invalid int payload"),
+        ("byte", ["byte", "128"], "invalid byte payload"),
+        ("short", ["short", "-32769"], "invalid short payload"),
+        ("String", ["String", "006"], "invalid String payload"),
+        ("String", ["String", "00G1"], "invalid String payload"),
+        ("int[]", ["int[]", ["1", None]], "cannot be null"),
+        ("int[]", ["Integer[]", ["1"]], "expected a Java int"),
+        ("List", ["list", [["list", []]]], "unsupported collection entry"),
+        ("List", ["list", [["double", "1.5"]]], "unsupported collection entry"),
+        ("Set", ["set", [["int", "2"], ["int", "1"]]], "sorted, distinct"),
+        ("Set", ["set", [["int", "1"], ["long", "1"]]], "sorted, distinct"),
+        ("Map", ["map", [[["int", "1"]]]], "key and value"),
+        ("Map", ["set", []], "invalid Map value"),
+        ("String", "0061", "invalid typed value"),
+    ],
+)
+def test_typed_values_validate_against_java_types(kind: str, value: object, expected) -> None:
+    if isinstance(expected, str):
+        with pytest.raises(ValueError, match=expected):
+            method_replay.neutral(kind, value)
+    else:
+        assert method_replay.neutral(kind, value) == expected
+
+
+def test_signatures_accept_only_supported_types() -> None:
+    parse = method_replay.parse_signature
+    assert parse("a.B#m(I[CLjava/lang/CharSequence;Ljava/util/Map;)[Ljava/lang/Integer;") == (
+        "B",
+        ["int", "char[]", "String", "Map"],
+        "Integer[]",
+    )
+    for unsupported in ("a.B#m(D)I", "a.B#m()V", "a.B#m([[I)I", "a.B#m(Ljava/lang/Object;)I"):
+        with pytest.raises(ValueError, match="unsupported"):
+            parse(unsupported)
+    with pytest.raises(ValueError, match="unsupported type"):
+        parse("a.B#m([Ljava/util/List;)I")
+
+
+def test_string_literals_are_harvested_as_utf16_cases(monkeypatch, tmp_path: Path) -> None:
+    source = _write_java(
+        tmp_path,
+        """
+    class Example {
+        public void testPad() {
+            assertEquals("007", Strings.padStart("7", 3, '0'));
+            assertEquals("\\uD83D\\uDE00", Strings.padStart("\\uD83D\\uDE00", 2, 'x'));
+            assertEquals(3, Strings.padStart("7", 3, '0').length());
+        }
+    }
+    """,
+    )
+    bundle = tmp_path / "literal"
+    args = ["harvest_equivalence_tests.py", "--target-class", "Strings", "--java-fixture"]
+    args += ["Strings.java", "--test-source", str(source), "--verify-method", "padStart"]
+    monkeypatch.setattr(sys, "argv", [*args, "--export", str(bundle)])
+    assert harvester.main() == 0
+    rows = json.loads((bundle / "attempts.json").read_bytes())
+    assert [row["origin"][0] for row in rows] == ["literal", "literal"]
+    assert rows[0]["inputs"] == [["String", "0037"], ["int", "3"], ["char", "0030"]]
+    assert [row["observed"] for row in rows] == [
+        ["return", "String", "003000300037"],
+        ["return", "String", "d83dde00"],
+    ]

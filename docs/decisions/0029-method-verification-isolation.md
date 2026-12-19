@@ -23,8 +23,10 @@ generated file and keeps the selected static method plus every member it
 reaches: static methods and class constants of the same class, and of classes
 whose Java source the user names with `--dependency`. Each dependency is
 translated the same way and is part of the implementation identity. A name that
-does not resolve blocks every case with a reason that names it. The verifier
-never guesses, stubs or skips a dependency.
+does not resolve blocks the cases that need it with a reason that names it. A
+missing class or helper is replaced by a marker that blocks any case whose
+execution reaches it. The verifier never guesses or substitutes behaviour for a
+dependency.
 
 The slice may use its own members, helpers of the vendored runtime and a fixed
 list of pure builtins. It may not import, use a name that starts with two

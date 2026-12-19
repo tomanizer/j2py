@@ -368,17 +368,38 @@ type. Resolve types before recording. Ambiguous overloads are blocked. Python
 names and line numbers can change independently of the Java signature.
 
 V1 targets pure static methods. Keep positional arguments in declaration order.
-Use typed pairs with a canonical string payload for signed int or long (decimal,
-no leading zeros or plus sign), boolean (true or false), char (one UTF-16 unit as
-lowercase four-digit hex, so `["char","0041"]` is `'A'`), and String (exact UTF-16
-units as lowercase four-digit hex per unit, no normalization). Represent a null
-reference by `["null",null]`. Validate types and ranges against the descriptor.
-Block unsupported values, including floating point and mutable objects, until
-their comparison policy is specified. A normal outcome prepends `"return"` to
-a pair. A thrown outcome is `["throw","java.lang.ArithmeticException"]`.
-Retain the observed Python exception type separately. Use the pinned exception
-mapping in §6 for comparison. Compare the normalized Python exception class
-with the mapped Java class. Keep each original qualified class name in its own
+Use typed pairs with a canonical string payload, validated against the descriptor.
+
+| Java type | Typed pair | Payload |
+|---|---|---|
+| `byte`, `short`, `int`, `long` | `["int","-7"]` | Signed decimal in range, no leading zeros or plus sign |
+| `boolean` | `["boolean","true"]` | `true` or `false` |
+| `char` | `["char","0041"]` | One UTF-16 unit as lowercase four-digit hex |
+| `String`, `CharSequence` | `["String","00610062"]` | Exact UTF-16 units as hex, no normalization. A surrogate pair is two units. |
+| `Integer` and other boxed types | `["int","7"]` | The primitive pair |
+| `int[]`, `String[]` and other one-dimensional arrays | `["int[]",["1","2"]]` | Element payloads in order. A reference element may be `null`. |
+| `List` | `["list",[["int","1"]]]` | Typed entries in order |
+| `Set` | `["set",[["int","1"],["int","2"]]]` | Distinct typed entries, sorted by their JSON text |
+| `Map` | `["map",[[["String","0061"],["int","1"]]]]` | Key and value pairs, sorted by key |
+
+Represent a null reference by `["null",null]`. A primitive cannot be null.
+Collection entries are scalars or null, because the descriptor erases their type.
+Floating point, multi-dimensional arrays, nested collections, `Object` and `void`
+stay blocked until their comparison policy is specified (#886).
+
+Compare values, not Python representations. An `int` and a `long` entry with the same
+number are equal inside a collection. A set or map compares without order. An array
+or list compares in order. Arguments are rebuilt for every call. Only the returned
+value is compared, so a method that reports its result by changing an argument is not
+verified. A returned value that the Java return type cannot hold, such as an `int`
+beyond 32 bits, is a divergence.
+
+A normal outcome prepends `"return"` to a pair. A thrown outcome is
+`["throw","java.lang.ArithmeticException"]`. Retain the observed Python exception
+type separately. Use the pinned exception mapping in §6 for comparison. The Python
+exception matches when it is the mapped class or a subclass of it, as a Java `catch`
+or `assertThrows` accepts a subclass. Several Java classes share one Python class,
+so a match cannot tell them apart. Keep each original qualified class name in its own
 outcome digest. Digest equality alone cannot establish exception equivalence.
 Missing mappings block the case. Do not compare
 messages, localized text or stack traces. A harness failure is never an observed
@@ -460,7 +481,7 @@ Only export inputs approved for retention. Digests alone cannot replay a case.
 ### Verify one method
 
 Verification is a developer command for one static method whose parameters and
-return type are `int`, `long`, `boolean` or `char` (#884). It needs an explicit
+return type have a [typed value](#one-case-one-observation) (#884, #886). It needs an explicit
 `--verify-method` and a new directory for the retained files. The normal harvester
 still only drafts tests. Verification leaves translation confidence, coverage,
 incremental state and human review decisions unchanged.
@@ -497,9 +518,12 @@ uv run --extra test python -m tools.harvest.harvest_equivalence_tests \
 derived by reading the Java source.
 
 The harvester resolves the Java signature from the fixture, then translates rule-only.
-An overloaded name is blocked as `ambiguous-overload`, an instance method as
-`not-static` and any other parameter or return type as `unsupported-type:<type>`.
-These exit 2 before anything is written or run.
+Name one overload by its Java parameter types, such as
+`--verify-method 'toIntValue(char)'` or `'toString(boolean,String,String)'`. A bare
+overloaded name is blocked as `ambiguous-overload`, an instance method as
+`not-static` and an unsupported parameter or return type as `unsupported-type:<type>`.
+These exit 2 before anything is written or run. The translated dispatcher receives
+the decoded arguments, as a Python caller would supply them.
 
 #### Dependencies
 
@@ -521,13 +545,15 @@ Repeat `--dependency` for each class. Each file is translated rule-only, stored
 under `dependencies/` in the bundle and listed in the dependency manifest with its
 Java and Python digests. Changing a dependency changes the implementation ID.
 
-A name that does not resolve blocks every case and names what is missing.
+A name that does not resolve blocks the cases that need it and names what is
+missing. A missing class or an unresolved helper method blocks only the inputs whose
+execution reaches it. Every other reason blocks all cases before anything runs.
 
 | Reason | Meaning |
 |---|---|
 | `dependency:<module>` | An imported class has no `--dependency`. Add its Java source. |
 | `dependency:<Class>.<member>` | The member is absent, inherited, an instance member or a nested class. |
-| `dependency:<Class>` | The class is used as a value or instantiated. |
+| `dependency:<Class>` or `dependency:<module>` before any run | The class is used as a value or instantiated. |
 | `dependency:<Class>.<member>:static-initializer` | A static initialiser may change the constant. |
 | `dependency:<Class>:cycle` | Class constants depend on each other across classes. |
 | `dependency:<name>` | Any other name, such as a builtin outside the allowed list. |
@@ -560,9 +586,23 @@ The command prints JSON and writes `cases.json`, `attempts.json`, `translated.py
 directory. It contains source, inputs, test provenance and expected outputs. An existing destination is refused.
 Exit 0 means every case matched, 1 indicates divergence and 2 indicates blocked
 execution or invalid arguments. A timeout blocks the cases of that process with
-`timeout`. A result outside the declared return type blocks with `result-type:<type>`.
-Thrown outcomes are not compared yet (#886). A Python exception where a return was
-expected is divergent with reason `return-versus-throw` and the Python exception name.
+`timeout`. A result with no typed form, such as a float or an object, blocks with
+`result-type:<type>`. An oversized or deeply nested result blocks with `result-size`.
+
+| Divergence reason | Meaning |
+|---|---|
+| none | Both returned, with different values. `observed` holds the Python value. |
+| `result-not-<type>` | Python returned a value the Java return type cannot hold. |
+| `return-versus-throw` | Java returns, Python raised. |
+| `throw-versus-return` | Java throws, Python returned. |
+| `exception-mismatch` | Both failed, but the Python exception is not the mapped class. |
+
+A Python exception is recorded as `python_exception`. A Java exception without a
+mapping blocks the case with `exception-unmapped:<class>`.
+
+`CharUtils.toIntValue(char)` matches for all 65,536 `char` values: ten returns and
+65,526 mapped `IllegalArgumentException` outcomes. `Strings.padStart` matches for a
+surrogate pair, which counts as two UTF-16 units.
 
 To replay, use Python 3.11+ with pytest installed. No Java, j2py installation,
 provider credentials or original checkout is needed. The filename keeps replay

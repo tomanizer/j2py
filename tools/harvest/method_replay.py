@@ -22,11 +22,39 @@ SCHEMA = "j2py.method.v1"
 TIMEOUT = 10
 MAX_DOMAIN = 1 << 20
 COUNTEREXAMPLES = 5
-TYPES = {"I": "int", "J": "long", "Z": "boolean", "C": "char"}
-_SIGNATURE = re.compile(r"((?:\w+[.])*\w+)#(\w+)[(]([IJZC]*)[)]([IJZC])")
+COMPARATOR = "typed-values-mapped-exceptions-v2"
+_PRIMITIVES = {"Z": "boolean", "B": "byte", "S": "short", "C": "char", "I": "int", "J": "long"}
+_REFERENCES = {
+    "java/lang/Boolean": "Boolean",
+    "java/lang/Byte": "Byte",
+    "java/lang/Short": "Short",
+    "java/lang/Character": "Character",
+    "java/lang/Integer": "Integer",
+    "java/lang/Long": "Long",
+    "java/lang/String": "String",
+    "java/lang/CharSequence": "String",
+    "java/util/List": "List",
+    "java/util/Set": "Set",
+    "java/util/Map": "Map",
+}
+_UNBOXED = {
+    "Boolean": "boolean",
+    "Byte": "byte",
+    "Short": "short",
+    "Character": "char",
+    "Integer": "int",
+    "Long": "long",
+}
+_TYPE = r"\[?(?:[ZBSCIJ]|L[\w/$]+;)"
+_SIGNATURE = re.compile(rf"((?:\w+[.])*[\w$]+)#(\w+)[(]((?:{_TYPE})*)[)]({_TYPE})")
+_JAVA_CLASS = re.compile(r"(?:\w+[.])*[\w$]+")
 _DECIMAL = re.compile(r"0|-?[1-9][0-9]*")
 _CHAR = re.compile(r"[0-9a-f]{4}")
-_BITS = {"int": 32, "long": 64}
+_UNITS = re.compile(r"(?:[0-9a-f]{4})*")
+_BITS = {"byte": 8, "short": 16, "int": 32, "long": 64}
+_VALUE_TYPES = frozenset({*_PRIMITIVES.values()})
+_ELEMENTS = _VALUE_TYPES | {"String"}
+_NULL = ["null", None]
 ISOLATION = "slice-audit-rlimit-v1"
 MEMORY = 1 << 30
 MAX_MEMBERS = 256
@@ -36,7 +64,8 @@ _BUILTINS = frozenset(
     "len list map max min next ord pow range repr reversed round set sorted str sum tuple zip "
     "ArithmeticError AssertionError AttributeError Exception IndexError KeyError LookupError "
     "NotImplementedError OverflowError RuntimeError StopIteration TypeError ValueError "
-    "ZeroDivisionError".split()
+    "ZeroDivisionError FileNotFoundError InterruptedError MemoryError OSError "
+    "RecursionError".split()
 )
 # Audit events refused while translated code runs. Defence in depth, not a sandbox (ADR 0029).
 _DENIED = (
@@ -70,6 +99,9 @@ writes = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
 prefixes = tuple(job["denied"])
 class Refused(BaseException):
     pass
+def refuse(reason):
+    refused.append(reason)
+    raise Refused(reason)
 def audit(event, args):
     if event == "open":
         mode, flags = args[1], args[2]
@@ -77,41 +109,74 @@ def audit(event, args):
             return
     elif not event.startswith(prefixes):
         return
-    refused.append(event)
-    raise Refused(event)
-decode = {"int": int, "long": int, "boolean": "true".__eq__, "char": lambda p: chr(int(p, 16))}
-bits = {"int": 32, "long": 64}
-kind = job["returns"]
-limit = 2 ** (bits[kind] - 1) if kind in bits else 0
+    refuse("denied:" + event)
+def decode(value):
+    if value is None:
+        return None
+    tag, payload = value
+    if tag == "integer":
+        return int(payload)
+    if tag == "boolean":
+        return payload == "true"
+    if tag == "string":
+        return bytes.fromhex(payload).decode("utf-16-be", "surrogatepass")
+    if tag == "list":
+        return [decode(entry) for entry in payload]
+    if tag == "set":
+        return {decode(entry) for entry in payload}
+    return {decode(key): decode(entry) for key, entry in payload}
+def encode(value, budget, depth=0):
+    budget[0] -= 1 + (len(value) if type(value) is str else 0)
+    if budget[0] < 0 or depth > 2:
+        refuse("result-size")
+    if value is None:
+        return None
+    kind = type(value)
+    if kind is bool:
+        return ["boolean", "true" if value else "false"]
+    if kind is int:
+        if value.bit_length() > 64:
+            refuse("result-type:int")
+        return ["integer", str(value)]
+    if kind is str:
+        return ["string", value.encode("utf-16-be", "surrogatepass").hex()]
+    if kind in (list, tuple):
+        return ["list", [encode(entry, budget, depth + 1) for entry in value]]
+    if kind in (set, frozenset):
+        return ["set", sorted((encode(e, budget, depth + 1) for e in value), key=json.dumps)]
+    if kind is dict:
+        entries = ([encode(k, budget, depth + 1), encode(v, budget, depth + 1)]
+                   for k, v in value.items())
+        return ["map", sorted(entries, key=json.dumps)]
+    refuse("result-type:" + kind.__name__)
 scope = {name: getattr(j2py_runtime, name) for name in job["runtime"]}
 scope["__builtins__"] = {name: getattr(builtins, name) for name in job["builtins"]}
 scope["__builtins__"]["__build_class__"] = builtins.__build_class__
 scope["__builtins__"]["staticmethod"] = staticmethod
 scope["__name__"] = "translated"
+scope["_j2py_blocked"] = refuse
+class Missing:
+    def __init__(self, reason):
+        self.__dict__["reason"] = reason
+    def __getattr__(self, name):
+        refuse(self.__dict__["reason"])
+scope["_j2py_missing"] = Missing
 code = compile(job["source"], "translated-method", "exec")
 sys.addaudithook(audit)
 exec(code, scope)
 method = getattr(scope[job["owner"]], job["name"])
-for payloads in job["inputs"]:
+for inputs in job["inputs"]:
     try:
-        value = method(*(decode[t](p) for t, p in zip(job["params"], payloads)))
+        value = method(*(decode(entry) for entry in inputs))
+        row = ["return", encode(value, [100000]), type(value).__name__]
     except (MemoryError, RecursionError) as exc:
         row = ["refused", "limit:" + type(exc).__name__]
     except Refused as exc:
-        row = ["refused", "denied:" + str(exc)]
+        row = ["refused", str(exc)]
     except Exception as exc:
-        row = ["throw", type(exc).__module__ + "." + type(exc).__qualname__]
-    else:
-        if kind in bits and type(value) is int and -limit <= value < limit:
-            row = ["return", kind, str(value)]
-        elif kind == "boolean" and type(value) is bool:
-            row = ["return", kind, "true" if value else "false"]
-        elif kind == "char" and type(value) is str and len(value) == 1 and ord(value) < 65536:
-            row = ["return", kind, format(ord(value), "04x")]
-        else:
-            row = ["refused", "result-type:" + type(value).__name__]
+        row = ["throw", *(c.__module__ + "." + c.__qualname__ for c in type(exc).__mro__)]
     if refused:
-        row = ["refused", "denied:" + refused[0]]
+        row = ["refused", refused[0]]
         del refused[:]
     out.write(json.dumps(row) + "\\n")
 out.flush()
@@ -129,13 +194,22 @@ def fingerprint(kind: str, value: object) -> str:
     return hashlib.sha256(encoded.encode("ascii")).hexdigest()
 
 
+def _kind(descriptor: str) -> str:
+    array = descriptor.startswith("[")
+    code = descriptor.lstrip("[")
+    kind = _PRIMITIVES.get(code) or _REFERENCES.get(code[1:-1])
+    if kind is None or (array and kind in ("List", "Set", "Map")):
+        raise ValueError(f"unsupported type {descriptor!r}")
+    return kind + "[]" * array
+
+
 def parse_signature(signature: str) -> tuple[str, list[str], str]:
     """Return the simple owner name, parameter types and return type."""
     match = _SIGNATURE.fullmatch(signature)
     if not match:
         raise ValueError(f"unsupported signature {signature!r}")
     owner, _, params, returns = match.groups()
-    return owner.rpartition(".")[2], [TYPES[c] for c in params], TYPES[returns]
+    return owner.rpartition(".")[2], [_kind(d) for d in re.findall(_TYPE, params)], _kind(returns)
 
 
 def _ordinal(kind: str, payload: object) -> int:
@@ -158,28 +232,147 @@ def _payload(kind: str, ordinal: int) -> str:
     return format(ordinal, "04x") if kind == "char" else str(ordinal)
 
 
-def expand(case: dict, params: list[str], returns: str) -> Iterator[list[list[str]]]:
+def _scalar(kind: str, payload: object) -> list[str]:
+    if kind == "String":
+        if isinstance(payload, str) and _UNITS.fullmatch(payload):
+            return ["string", payload]
+        raise ValueError(f"invalid String payload {payload!r}")
+    _ordinal(kind, payload)
+    tag = "boolean" if kind == "boolean" else "string" if kind == "char" else "integer"
+    return [tag, str(payload)]
+
+
+def _pair(value: object) -> tuple[str, object]:
+    if type(value) is not list or len(value) != 2 or not isinstance(value[0], str):
+        raise ValueError(f"invalid typed value {value!r}")
+    return value[0], value[1]
+
+
+def _element(value: object) -> list | None:
+    """Validate one entry of a collection, whose Java type the signature erases."""
+    tag, payload = _pair(value)
+    if value == _NULL:
+        return None
+    if tag not in _ELEMENTS:
+        raise ValueError(f"unsupported collection entry {tag!r}")
+    return _scalar(tag, payload)
+
+
+def neutral(kind: str, value: object) -> list | None:
+    """Validate a typed value against a Java type. Return its width-free comparison form."""
+    tag, payload = _pair(value)
+    if value == _NULL:
+        if kind in _VALUE_TYPES:
+            raise ValueError(f"a Java {kind} cannot be null")
+        return None
+    if kind in ("List", "Set", "Map"):
+        if tag != kind.lower() or type(payload) is not list:
+            raise ValueError(f"invalid {kind} value")
+        if kind == "Map":
+            if any(type(entry) is not list or len(entry) != 2 for entry in payload):
+                raise ValueError("a map needs key and value pairs")
+            entries: list = [[_element(k), _element(v)] for k, v in payload]
+            keys = [json.dumps(k) for k, _ in entries]
+        else:
+            entries = [_element(entry) for entry in payload]
+            keys = [json.dumps(entry) for entry in entries]
+        if kind != "List":
+            written = [json.dumps(e[0] if kind == "Map" else e) for e in payload]
+            if written != sorted(written) or len(set(keys)) != len(keys):
+                raise ValueError(f"a {kind.lower()} needs sorted, distinct entries")
+            entries = [entry for _, entry in sorted(zip(keys, entries, strict=True))]
+        return [kind.lower(), entries]
+    if tag != _UNBOXED.get(kind, kind):
+        raise ValueError(f"expected a Java {kind}, not {tag!r}")
+    if kind.endswith("[]"):
+        element = kind[:-2]
+        if type(payload) is not list:
+            raise ValueError(f"invalid {kind} value")
+        if element in _VALUE_TYPES and None in payload:
+            raise ValueError(f"a Java {element} cannot be null")
+        scalar = _UNBOXED.get(element, element)
+        return ["list", [None if entry is None else _scalar(scalar, entry) for entry in payload]]
+    return _scalar(tag, payload)
+
+
+def _conforms(value: list | None, kind: str) -> bool:
+    """Whether an observed Python value is a legal value of the Java type."""
+    if value is None:
+        return kind not in _VALUE_TYPES
+    tag, payload = value
+    kind = _UNBOXED.get(kind, kind)
+    if kind in _BITS:
+        limit = 2 ** (_BITS[kind] - 1)
+        return tag == "integer" and -limit <= int(payload) < limit
+    if kind in ("boolean", "char", "String"):
+        return tag == ("boolean" if kind == "boolean" else "string") and (
+            kind != "char" or len(payload) == 4
+        )
+    if kind.endswith("[]"):
+        return tag == "list" and all(_conforms(entry, kind[:-2]) for entry in payload)
+    scalars = [e for entry in payload for e in (entry if kind == "Map" else [entry])]
+    return tag == kind.lower() and all(
+        e is None or e[0] in ("boolean", "integer", "string") for e in scalars
+    )
+
+
+def _typed(value: list | None, kind: str) -> list:
+    """Write an observed value as a typed pair. Collection entries get the narrowest type."""
+    if value is None:
+        return list(_NULL)
+    tag, payload = value
+    if kind.endswith("[]"):
+        return [kind, [None if entry is None else entry[1] for entry in payload]]
+    if kind in ("List", "Set", "Map"):
+
+        def entry(item: list | None) -> list:
+            if item is None:
+                return list(_NULL)
+            narrow = "int" if item[0] == "integer" and _conforms(item, "int") else "long"
+            return [{"integer": narrow, "string": "String"}.get(item[0], item[0]), item[1]]
+
+        typed: list = [[entry(i[0]), entry(i[1])] if kind == "Map" else entry(i) for i in payload]
+        return [tag, typed if kind == "List" else sorted(typed, key=json.dumps)]
+    return [_UNBOXED.get(kind, kind), payload]
+
+
+def expand(case: dict, params: list[str], returns: str) -> Iterator[list[list]]:
     """Yield the typed inputs of a case, or of every point in its domain, in order."""
     expected = case["expected"]
-    if len(expected) != 3 or expected[:2] != ["return", returns]:
+    if type(expected) is list and len(expected) == 3 and expected[0] == "return":
+        neutral(returns, expected[1:])
+    elif not (
+        type(expected) is list
+        and len(expected) == 2
+        and expected[0] == "throw"
+        and isinstance(expected[1], str)
+        and _JAVA_CLASS.fullmatch(expected[1])
+    ):
         raise ValueError("expected outcome does not match the signature")
-    _ordinal(returns, expected[2])
     if ("inputs" in case) == ("domain" in case):
         raise ValueError("a case needs either inputs or a domain")
     axes = case["inputs"] if "inputs" in case else case["domain"]
-    widths = (2,) if "inputs" in case else (2, 3)
-    if len(axes) != len(params) or any(
-        len(axis) not in widths or axis[0] != kind for axis, kind in zip(axes, params, strict=True)
-    ):
+    if type(axes) is not list or len(axes) != len(params):
         raise ValueError("inputs do not match the signature")
-    spans = [range(_ordinal(a[0], a[1]), _ordinal(a[0], a[-1]) + 1) for a in axes]
+    spans: list = []
+    for axis, kind in zip(axes, params, strict=True):
+        if type(axis) is list and len(axis) == 3 and "domain" in case and kind in _VALUE_TYPES:
+            if axis[0] != kind:
+                raise ValueError("inputs do not match the signature")
+            spans.append(range(_ordinal(kind, axis[1]), _ordinal(kind, axis[2]) + 1))
+        else:
+            neutral(kind, axis)
+            spans.append([axis])
     size = 1
     for span in spans:
         size *= len(span)
     if not 0 < size <= MAX_DOMAIN:
         raise ValueError(f"a domain needs between 1 and {MAX_DOMAIN} points")
     for point in itertools.product(*spans):
-        yield [[kind, _payload(kind, n)] for kind, n in zip(params, point, strict=True)]
+        yield [
+            [kind, _payload(kind, n)] if isinstance(n, int) else n
+            for kind, n in zip(params, point, strict=True)
+        ]
 
 
 class _Module:
@@ -249,12 +442,16 @@ def slice_method(
     kept: dict[tuple[str, str], tuple[int, ast.stmt]] = {}
     before: dict[str, set[str]] = {}
     runtime: set[str] = set()
+    missing: dict[str, str] = {}
     target, constants = _class_members(modules[""].classes.get(owner, ast.ClassDef(body=[])), name)
     if not target:
         raise Blocked("method-not-found")
-    if len(target) > 1 or constants:
+    # An overloaded Java method becomes typing stubs followed by one dispatcher.
+    if constants or any(
+        "overload" not in [ast.unparse(d) for d in stub.decorator_list] for stub in target[:-1]
+    ):
         raise Blocked("ambiguous-overload")
-    if [ast.unparse(d) for d in target[0].decorator_list] != ["staticmethod"]:
+    if [ast.unparse(d) for d in target[-1].decorator_list] != ["staticmethod"]:
         raise Blocked("not-static")
     pending = [("", owner, name)]
     while pending:
@@ -268,101 +465,113 @@ def slice_method(
         module = modules[home]
         cls = module.classes[cls_name]
         methods, constants = _class_members(cls, member)
-        label = f"dependency:{cls_name}.{member}"
-        if methods and not constants:
-            node: ast.stmt = methods[-1]
-            if [ast.unparse(d) for d in methods[-1].decorator_list] != ["staticmethod"]:
-                raise Blocked(label)
-            methods[-1].decorator_list = []
-        elif len(constants) == 1 and not methods and getattr(constants[0], "value", None):
-            node = ast.Assign(targets=[ast.Name(member, ast.Store())], value=constants[0].value)
-            literal = all(
-                isinstance(n, ast.Constant | ast.UnaryOp | ast.BinOp | ast.operator | ast.unaryop)
-                for n in ast.walk(constants[0].value)
-            )
-            for other in cls.body:
-                if other is constants[0] or isinstance(other, ast.FunctionDef | ast.ClassDef):
-                    continue
-                mentions = [
-                    n
-                    for n in ast.walk(other)
-                    if (isinstance(n, ast.Name) and n.id == member)
-                    or (isinstance(n, ast.Attribute) and n.attr == member)
-                ]
-                reads = isinstance(other, ast.Assign | ast.AnnAssign) and all(
-                    isinstance(n.ctx, ast.Load) for n in mentions
+        try:
+            label = f"dependency:{cls_name}.{member}"
+            if methods and not constants:
+                node: ast.stmt = methods[-1]
+                if [ast.unparse(d) for d in methods[-1].decorator_list] != ["staticmethod"]:
+                    raise Blocked(label)
+                methods[-1].decorator_list = []
+            elif len(constants) == 1 and not methods and getattr(constants[0], "value", None):
+                node = ast.Assign(targets=[ast.Name(member, ast.Store())], value=constants[0].value)
+                literal = all(
+                    isinstance(
+                        n, ast.Constant | ast.UnaryOp | ast.BinOp | ast.operator | ast.unaryop
+                    )
+                    for n in ast.walk(constants[0].value)
                 )
-                if mentions and not (literal and reads):
-                    # A static initialiser may change the constant after its definition.
-                    raise Blocked(f"{label}:static-initializer")
-        else:
-            raise Blocked(label)
-        position = cls.body.index(methods[-1] if methods else constants[0])
-        local_runtime: set[str] = set()
-        local_foreign: dict[str, str] = {}
-        bound: set[str] = set()
-        used: list[ast.Name] = []
-        qualified: dict[int, str] = {}
-        for child in ast.walk(node):
-            # Annotations never run in the child, so they cannot introduce dependencies.
-            if isinstance(child, ast.arg):
-                child.annotation = None
-            elif isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
-                child.returns = None
-            elif isinstance(child, ast.AnnAssign):
-                child.annotation = ast.Constant(None)
-        for child in ast.walk(node):
-            identifier = getattr(child, "attr", None) or getattr(child, "id", None)
-            if isinstance(identifier, str) and identifier.startswith("__"):
-                raise Blocked(f"unsafe-name:{identifier}")
-            if isinstance(child, ast.arg):
-                bound.add(child.arg)
-            elif isinstance(child, ast.Name):
-                if isinstance(child.ctx, ast.Load):
-                    used.append(child)
-                else:
-                    bound.add(child.id)
-            elif isinstance(child, ast.Attribute) and isinstance(child.value, ast.Name):
-                qualified[id(child.value)] = child.attr
-            elif isinstance(
-                child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.ExceptHandler
-            ):
-                bound.add(child.name or "")
-            elif isinstance(child, ast.Global | ast.Nonlocal):
-                raise Blocked(f"dependency:{child.names[0]}")
+                for other in cls.body:
+                    if other is constants[0] or isinstance(other, ast.FunctionDef | ast.ClassDef):
+                        continue
+                    mentions = [
+                        n
+                        for n in ast.walk(other)
+                        if (isinstance(n, ast.Name) and n.id == member)
+                        or (isinstance(n, ast.Attribute) and n.attr == member)
+                    ]
+                    reads = isinstance(other, ast.Assign | ast.AnnAssign) and all(
+                        isinstance(n.ctx, ast.Load) for n in mentions
+                    )
+                    if mentions and not (literal and reads):
+                        # A static initialiser may change the constant after its definition.
+                        raise Blocked(f"{label}:static-initializer")
             else:
-                _bind_import(child, local_runtime, local_foreign)
-        foreign = {**module.foreign, **local_foreign}
-        if methods:
-            node = _DropImports().visit(node)
-            methods[-1].decorator_list = [ast.Name("staticmethod", ast.Load())]
-        for reference in used:
-            free = reference.id
-            attribute = qualified.get(id(reference))
-            if free in bound:
-                continue
-            if not methods and not attribute and _class_members(cls, free) != ([], []):
-                pending.append((home, cls_name, free))
-            elif free in module.classes or (
-                free in foreign and (free in sources or free in modules[""].classes)
-            ):
-                if not attribute:
+                raise Blocked(label)
+            position = cls.body.index(methods[-1] if methods else constants[0])
+            local_runtime: set[str] = set()
+            local_foreign: dict[str, str] = {}
+            bound: set[str] = set()
+            used: list[ast.Name] = []
+            qualified: dict[int, str] = {}
+            for child in ast.walk(node):
+                # Annotations never run in the child, so they cannot introduce dependencies.
+                if isinstance(child, ast.arg):
+                    child.annotation = None
+                elif isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+                    child.returns = None
+                elif isinstance(child, ast.AnnAssign):
+                    child.annotation = ast.Constant(None)
+            for child in ast.walk(node):
+                identifier = getattr(child, "attr", None) or getattr(child, "id", None)
+                if isinstance(identifier, str) and identifier.startswith("__"):
+                    raise Blocked(f"unsafe-name:{identifier}")
+                if isinstance(child, ast.arg):
+                    bound.add(child.arg)
+                elif isinstance(child, ast.Name):
+                    if isinstance(child.ctx, ast.Load):
+                        used.append(child)
+                    else:
+                        bound.add(child.id)
+                elif isinstance(child, ast.Attribute) and isinstance(child.value, ast.Name):
+                    qualified[id(child.value)] = child.attr
+                elif isinstance(
+                    child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.ExceptHandler
+                ):
+                    bound.add(child.name or "")
+                elif isinstance(child, ast.Global | ast.Nonlocal):
+                    raise Blocked(f"dependency:{child.names[0]}")
+                else:
+                    _bind_import(child, local_runtime, local_foreign)
+            foreign = {**module.foreign, **local_foreign}
+            if methods:
+                node = _DropImports().visit(node)
+                methods[-1].decorator_list = [ast.Name("staticmethod", ast.Load())]
+            for reference in used:
+                free = reference.id
+                attribute = qualified.get(id(reference))
+                if free in bound:
+                    continue
+                if not methods and not attribute and _class_members(cls, free) != ([], []):
+                    pending.append((home, cls_name, free))
+                elif free in module.classes or (
+                    free in foreign and (free in sources or free in modules[""].classes)
+                ):
+                    if not attribute:
+                        raise Blocked(f"dependency:{free}")
+                    there = home if free in module.classes else free if free in sources else ""
+                    if there not in modules:
+                        modules[there] = _Module(sources[there])
+                    if free not in modules[there].classes:
+                        raise Blocked(f"dependency:{free}")
+                    pending.append((there, free, attribute))
+                    if not methods and free != cls_name:
+                        before.setdefault(cls_name, set()).add(free)
+                elif free in module.runtime or free in local_runtime:
+                    runtime.add(free)
+                elif free in foreign:
+                    if not attribute or free in homes:
+                        raise Blocked(f"dependency:{foreign[free]}")
+                    # Only a case that reaches the missing class is blocked.
+                    missing[free] = f"dependency:{foreign[free]}"
+                elif free not in _BUILTINS:
                     raise Blocked(f"dependency:{free}")
-                there = home if free in module.classes else free if free in sources else ""
-                if there not in modules:
-                    modules[there] = _Module(sources[there])
-                if free not in modules[there].classes:
-                    raise Blocked(f"dependency:{free}")
-                pending.append((there, free, attribute))
-                if not methods and free != cls_name:
-                    before.setdefault(cls_name, set()).add(free)
-            elif free in module.runtime or free in local_runtime:
-                runtime.add(free)
-            elif free in foreign:
-                raise Blocked(f"dependency:{foreign[free]}")
-            elif free not in _BUILTINS:
-                raise Blocked(f"dependency:{free}")
-        kept[cls_name, member] = (position, node)
+            kept[cls_name, member] = (position, node)
+        except Blocked as exc:
+            if not methods or (cls_name, member) == (owner, name):
+                raise
+            # The member is kept as a stub. Only a case that reaches it is blocked.
+            stub = f"@staticmethod\ndef {member}(*args, **kwargs):\n    _j2py_blocked({str(exc)!r})"
+            kept[cls_name, member] = (cls.body.index(methods[-1]), ast.parse(stub).body[0])
     ordered: list[str] = []
 
     def place(cls_name: str, trail: tuple[str, ...]) -> None:
@@ -376,6 +585,11 @@ def slice_method(
     for cls_name in sorted(homes):
         place(cls_name, ())
     body: list[ast.stmt] = [
+        ast.parse(f"{name} = _j2py_missing({reason!r})").body[0]
+        for name, reason in sorted(missing.items())
+        if name not in homes
+    ]
+    body += [
         ast.ClassDef(
             name=cls_name,
             bases=[],
@@ -410,7 +624,7 @@ def _execute(runtime: bytes, job: dict) -> tuple[list[str], list[list[str]]]:
             check=False,
         )
     rows = [json.loads(line) for line in proc.stdout.decode("ascii").splitlines()]
-    if any(type(row) is not list or not 1 <= len(row) <= 6 for row in rows):
+    if any(type(row) is not list or not row for row in rows):
         raise ValueError("malformed worker output")
     if not rows or rows[0][0] != "limits":
         return [], []
@@ -437,6 +651,8 @@ def replay(root: Path) -> list[dict]:
         manifest.append([f"{class_name}.java", java_digest])
         manifest.append([f"{class_name}.py", hashlib.sha256(generated).hexdigest()])
     dependencies = fingerprint("dependencies", sorted(manifest))
+    exceptions = sorted(record.get("exceptions", []))
+    mapped = dict(exceptions)
     implementation = fingerprint(
         "implementation",
         [
@@ -449,8 +665,8 @@ def replay(root: Path) -> list[dict]:
         "policy",
         [
             hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-            "exact-primitive-v1",
-            fingerprint("exceptions", []),
+            COMPARATOR,
+            fingerprint("exceptions", exceptions),
             "literal-only",
             ISOLATION,
             platform.python_implementation() + platform.python_version(),
@@ -477,9 +693,10 @@ def replay(root: Path) -> list[dict]:
                 "runtime": helpers,
                 "owner": python_owner,
                 "name": python_name,
-                "params": params,
-                "returns": returns,
-                "inputs": [[pair[1] for pair in point] for point in inputs],
+                "inputs": [
+                    [neutral(kind, value) for kind, value in zip(params, point, strict=True)]
+                    for point in inputs
+                ],
             }
             try:
                 limits, rows = _execute(runtime, job)
@@ -498,19 +715,41 @@ def replay(root: Path) -> list[dict]:
                 "run_key": fingerprint("run", [case_id, implementation, policy]),
             }
             row = rows[index] if index < len(rows) else None
+            expected = case["expected"]
+            python_class = mapped.get(expected[1].rpartition(".")[2]) if len(expected) == 2 else ""
             if row is None:
                 result.update(state="blocked", reason=reason)
             elif row[0] == "refused":
                 result.update(state="blocked", reason=row[1])
+            elif python_class is None:
+                # A missing mapping can neither match nor diverge.
+                result.update(state="blocked", reason=f"exception-unmapped:{expected[1]}")
             elif row[0] == "throw":
-                # Comparing exceptions needs the pinned mapping. A throw never matches a return.
+                # A subclass matches, as it does for a Java catch or assertThrows.
+                same = f"builtins.{python_class}" in row[1:]
                 result.update(
-                    state="divergent", reason="return-versus-throw", python_exception=row[1]
+                    state="match" if same else "divergent",
+                    reason="exception-mismatch" if python_class else "return-versus-throw",
+                    python_exception=row[1],
                 )
+                if same:
+                    del result["reason"]
+                    result["observed"] = expected
+            elif not _conforms(row[1], returns):
+                # Java could not have returned this value, such as an int beyond 32 bits.
+                result.update(
+                    state="divergent", reason=f"result-not-{returns}", python_result=row[1]
+                )
+            elif python_class:
+                result.update(
+                    state="divergent",
+                    reason="throw-versus-return",
+                    observed=["return", *_typed(row[1], returns)],
+                )
+            elif row[1] == neutral(returns, expected[1:]):
+                result.update(state="match", observed=expected)
             else:
-                result.update(
-                    state="match" if row == case["expected"] else "divergent", observed=row
-                )
+                result.update(state="divergent", observed=["return", *_typed(row[1], returns)])
             results.append(result)
         attempt = dict(
             case,

@@ -17,6 +17,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `--dependency`, and names any dependency it cannot resolve. The child process
   refuses file writes, network and process access and applies resource limits.
   ADR 0029 states what this isolation does not guarantee (#885).
+- Verification accepts strings in UTF-16 units, null, boxed types, arrays, lists, sets
+  and maps, compares thrown exceptions through the exception map and selects one
+  overload by its Java parameter types. A missing class blocks only the inputs that
+  reach it (#886).
 
 ## 0.10.0 - 2026-12-18
 

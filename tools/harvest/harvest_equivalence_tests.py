@@ -7,6 +7,7 @@ import argparse
 import ast
 import hashlib
 import json
+import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -550,7 +551,20 @@ def _skip(invocation: JavaNode, assertion_name: str, reason: str) -> SkippedAsse
     )
 
 
-_JVM_TYPES = {"int": "I", "long": "J", "boolean": "Z", "char": "C"}
+_JVM_TYPES = {
+    "boolean": "Z",
+    "byte": "B",
+    "short": "S",
+    "char": "C",
+    "int": "I",
+    "long": "J",
+    **{
+        name: f"Ljava/lang/{name};"
+        for name in ("Boolean", "Byte", "Short", "Character", "Integer", "Long", "String")
+    },
+    "CharSequence": "Ljava/lang/CharSequence;",
+    **{name: f"Ljava/util/{name};" for name in ("List", "Set", "Map")},
+}
 
 
 def _method_replay() -> Any:
@@ -562,45 +576,79 @@ def _method_replay() -> Any:
     return method_replay
 
 
-def _method_signature(fixture: ParsedFile, *, target_class: str, method_name: str) -> str:
-    """Resolve the erased JVM signature of one static method of primitives."""
+def _erased(type_text: str) -> str:
+    return re.sub(r"<.*>", "", "".join(type_text.replace("final", "", 1).split()))
+
+
+def _method_signature(fixture: ParsedFile, *, target_class: str, selector: str) -> str:
+    """Resolve the erased JVM signature of one static method.
+
+    The selector is a method name, or a name with Java parameter types such as
+    ``toBoolean(String,String,String)`` to choose one overload.
+    """
     blocked = _method_replay().Blocked
+    chosen = re.fullmatch(r"(\w+)(?:[(](.*)[)])?", "".join(selector.split()))
+    if not chosen:
+        raise ValueError(f"invalid method selector {selector!r}")
+    method_name = chosen.group(1)
+    wanted = None if chosen.group(2) is None else [t for t in chosen.group(2).split(",") if t]
     class_node = _target_class_node(fixture.root, target_class=target_class)
     body = first_child_by_type(class_node, "class_body") if class_node else None
-    methods = [
-        method
-        for method in (body.named_children if body else [])
-        if method.type == "method_declaration" and _method_declaration_name(method) == method_name
-    ]
+    methods = []
+    for method in body.named_children if body else []:
+        if method.type != "method_declaration" or _method_declaration_name(method) != method_name:
+            continue
+        parameters = method.child_by_field("parameters")
+        types = []
+        for parameter in parameters.named_children if parameters else []:
+            node = parameter.child_by_field("type")
+            types.append(
+                _erased(node.text)
+                if parameter.type == "formal_parameter" and node is not None
+                else _erased(parameter.text)
+            )
+        if wanted is None or wanted == types:
+            methods.append((method, types))
     if not methods:
-        raise ValueError(f"method {method_name!r} not found in {target_class}")
+        raise ValueError(f"method {selector!r} not found in {target_class}")
     if len(methods) > 1:
         raise blocked("ambiguous-overload")
-    method = methods[0]
+    method, types = methods[0]
     if not _is_static_method_declaration(method):
         raise blocked("not-static")
-    parameters = method.child_by_field("parameters")
-    types = [method.child_by_field("type")]
-    for parameter in parameters.named_children if parameters else []:
-        if parameter.type != "formal_parameter":
-            raise blocked(f"unsupported-type:{parameter.text}")
-        types.append(parameter.child_by_field("type"))
+    returns = method.child_by_field("type")
     codes = []
-    for node in types:
-        if node is None or node.text not in _JVM_TYPES:
-            raise blocked(f"unsupported-type:{node.text if node else 'unknown'}")
-        codes.append(_JVM_TYPES[node.text])
+    for text in [_erased(returns.text) if returns else "unknown", *types]:
+        base, dimensions = text.replace("[]", ""), text.count("[]")
+        code = _JVM_TYPES.get(base)
+        if code is None or dimensions > 1 or (dimensions and code.startswith("Ljava/util/")):
+            raise blocked(f"unsupported-type:{text}")
+        codes.append("[" * dimensions + code)
     owner = _target_class_fqn(fixture, target_class=target_class)
     return f"{owner}#{method_name}({''.join(codes[1:])}){codes[0]}"
 
 
-def _typed_literal(kind: str, value: object) -> list[str]:
-    if kind in ("int", "long") and type(value) is int:
+def _typed_literal(kind: str, value: object) -> list[str | None]:
+    """Type one harvested Python literal as a value of a Java type."""
+    reference = kind[:1].isupper()
+    kind = {
+        "Boolean": "boolean",
+        "Byte": "byte",
+        "Short": "short",
+        "Character": "char",
+        "Integer": "int",
+        "Long": "long",
+    }.get(kind, kind)
+    if value is None and reference:
+        return ["null", None]
+    if kind in ("byte", "short", "int", "long") and type(value) is int:
         return [kind, str(value)]
     if kind == "boolean" and type(value) is bool:
         return [kind, "true" if value else "false"]
     if kind == "char" and type(value) is str and len(value) == 1 and ord(value) < 0x10000:
         return [kind, format(ord(value), "04x")]
+    if kind == "String" and type(value) is str:
+        return [kind, value.encode("utf-16-be", "surrogatepass").hex()]
     raise ValueError(f"literal {value!r} is not a Java {kind}")
 
 
@@ -674,6 +722,7 @@ def _verify_method(
 ) -> int:
     """Compare one isolated method with independent expected results and export a bundle."""
     from j2py import __version__
+    from j2py.config.default import EXCEPTION_MAP
     from j2py.pipeline import _config_fingerprint, translate_file
     from j2py.translate.runtime import runtime_module_source
 
@@ -681,13 +730,13 @@ def _verify_method(
     fixture_path = _resolve_java_fixture(java_fixture)
     try:
         signature = _method_signature(
-            _parse_file_checked(fixture_path), target_class=target_class, method_name=method_name
+            _parse_file_checked(fixture_path), target_class=target_class, selector=method_name
         )
     except method_replay.Blocked as exc:
         print(json.dumps([{"method": method_name, "state": "blocked", "reason": str(exc)}]))
         return 2
     _, params, returns = method_replay.parse_signature(signature)
-    python_name = translate_method_name(method_name)
+    python_name = translate_method_name(signature.partition("#")[2].partition("(")[0])
     java_digest = hashlib.sha256(fixture_path.read_bytes()).hexdigest()
     cases: list[dict[str, object]] = []
     if literals is not None:
@@ -714,6 +763,7 @@ def _verify_method(
         "python": [target_class, python_name],
         "java_sha256": java_digest,
         "dependencies": manifest,
+        "exceptions": sorted([java, python] for java, python in EXCEPTION_MAP.items()),
         "translation": method_replay.fingerprint(
             "translation", [__version__, _config_fingerprint(_CFG), "rule-only", "no-validation"]
         ),
@@ -749,7 +799,8 @@ def main() -> int:
     parser.add_argument(
         "--verify-method",
         metavar="NAME",
-        help="Opt in to executing one translated static method of the target class",
+        help="Opt in to executing one translated static method, such as isAscii or "
+        "'toBoolean(String,String,String)' for one overload",
     )
     parser.add_argument(
         "--cases", type=Path, help="Reviewed synthetic cases for --verify-method (JSON)"
