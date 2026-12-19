@@ -499,23 +499,65 @@ derived by reading the Java source.
 The harvester resolves the Java signature from the fixture, then translates rule-only.
 An overloaded name is blocked as `ambiguous-overload`, an instance method as
 `not-static` and any other parameter or return type as `unsupported-type:<type>`.
-These exit 2 before anything is written or run. The selected method is then cut out
-of the generated file by parsing it. No other code in that file runs, so unresolved
-imports elsewhere in the class do not matter. The method may use its parameters,
-locals, a short list of pure builtins and helpers imported from `j2py_runtime`. Any
-other name blocks every case with `dependency:<name>`. That includes other methods
-and constants of the same class until #885.
+These exit 2 before anything is written or run.
 
+#### Dependencies
+
+The verifier never runs a generated file. It parses the file and keeps a slice: the
+selected method and every member it reaches (#885). A slice may hold static methods
+and class constants of the same class, helpers imported from `j2py_runtime` and a
+fixed list of pure builtins. Unresolved imports elsewhere in the class do not matter.
+
+A method that uses another class needs that class's Java source. For a `Gauge`
+class that calls `Limits`:
+
+```bash
+uv run --extra test python -m tools.harvest.harvest_equivalence_tests \
+  --target-class Gauge --java-fixture Gauge.java --verify-method reading \
+  --dependency Limits.java --cases gauge-cases.json --export /tmp/j2py-gauge
+```
+
+Repeat `--dependency` for each class. Each file is translated rule-only, stored
+under `dependencies/` in the bundle and listed in the dependency manifest with its
+Java and Python digests. Changing a dependency changes the implementation ID.
+
+A name that does not resolve blocks every case and names what is missing.
+
+| Reason | Meaning |
+|---|---|
+| `dependency:<module>` | An imported class has no `--dependency`. Add its Java source. |
+| `dependency:<Class>.<member>` | The member is absent, inherited, an instance member or a nested class. |
+| `dependency:<Class>` | The class is used as a value or instantiated. |
+| `dependency:<Class>.<member>:static-initializer` | A static initialiser may change the constant. |
+| `dependency:<Class>:cycle` | Class constants depend on each other across classes. |
+| `dependency:<name>` | Any other name, such as a builtin outside the allowed list. |
+| `unsafe-name:<name>` | A name that starts with two underscores. |
+| `dependency-limit` | The slice exceeds 256 members. |
+
+`CharUtils.isAsciiAlphanumeric` reaches four helpers of its class and matches for
+all 65,536 `char` values.
+
+#### Isolation
+
+[ADR 0029](decisions/0029-method-verification-isolation.md) defines the threat model.
 Each case or domain runs in one separate Python process with isolated mode, site
 loading disabled, an empty inherited environment, a fresh temporary directory and a
-ten-second limit. Standard input carries only the method source and typed inputs.
-Only the runtime module is copied there. The child retains OS access to files and
-the network. Use trusted code only. Review the exported code before replaying it and
-use a disposable sandbox for any untrusted edits.
+ten-second limit. Standard input carries only the slice and typed inputs. Only the
+runtime module is copied there. The slice runs with restricted globals. An audit
+hook refuses file writes, sockets, subprocesses and foreign calls. Resource limits
+cap CPU time, file size and child processes, and address space at one GiB on Linux.
+A refused operation blocks the case with `denied:<event>`. A memory error or runaway
+recursion blocks it with `limit:<error>`. Each attempt lists the limits the platform
+accepted.
+
+This is defence in depth for honest code, not a security sandbox. The child can
+still read files. macOS does not cap memory and Windows applies no resource limits.
+Review the exported code before replaying it. Verify a project you do not trust
+inside a container or virtual machine without network access or credentials.
 
 The command prints JSON and writes `cases.json`, `attempts.json`, `translated.py`,
-`j2py_runtime.py` and `replay.py`. Preserve the whole directory. It contains source,
-inputs, test provenance and expected outputs. An existing destination is refused.
+`j2py_runtime.py`, `replay.py` and a `dependencies` directory. Preserve the whole
+directory. It contains source, inputs, test provenance and expected outputs. An existing destination is refused.
 Exit 0 means every case matched, 1 indicates divergence and 2 indicates blocked
 execution or invalid arguments. A timeout blocks the cases of that process with
 `timeout`. A result outside the declared return type blocks with `result-type:<type>`.
