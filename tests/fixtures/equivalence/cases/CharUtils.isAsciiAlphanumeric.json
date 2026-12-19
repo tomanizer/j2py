@@ -1,0 +1,139 @@
+{
+  "signature": "org.apache.commons.lang3.CharUtils#isAsciiAlphanumeric(C)Z",
+  "java_sha256": "fc4c2e681f4ba1f88e17a998ca13f50734d2f089b478a13f61afd503bf069947",
+  "cases": [
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "below the digits"
+      ],
+      "domain": [
+        [
+          "char",
+          "0000",
+          "002f"
+        ]
+      ],
+      "expected": [
+        "return",
+        "boolean",
+        "false"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "0 to 9"
+      ],
+      "domain": [
+        [
+          "char",
+          "0030",
+          "0039"
+        ]
+      ],
+      "expected": [
+        "return",
+        "boolean",
+        "true"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "between digits and upper case"
+      ],
+      "domain": [
+        [
+          "char",
+          "003a",
+          "0040"
+        ]
+      ],
+      "expected": [
+        "return",
+        "boolean",
+        "false"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "A to Z"
+      ],
+      "domain": [
+        [
+          "char",
+          "0041",
+          "005a"
+        ]
+      ],
+      "expected": [
+        "return",
+        "boolean",
+        "true"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "between upper and lower case"
+      ],
+      "domain": [
+        [
+          "char",
+          "005b",
+          "0060"
+        ]
+      ],
+      "expected": [
+        "return",
+        "boolean",
+        "false"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "a to z"
+      ],
+      "domain": [
+        [
+          "char",
+          "0061",
+          "007a"
+        ]
+      ],
+      "expected": [
+        "return",
+        "boolean",
+        "true"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "above lower case"
+      ],
+      "domain": [
+        [
+          "char",
+          "007b",
+          "ffff"
+        ]
+      ],
+      "expected": [
+        "return",
+        "boolean",
+        "false"
+      ]
+    }
+  ]
+}

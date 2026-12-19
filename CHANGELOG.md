@@ -13,6 +13,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 - Opt-in verification selects any static method of int, long, boolean or char values,
   accepts reviewed synthetic cases and input domains, and reports unsupported methods
   as blocked with a reason. `--verify-method` replaces `--verify-capacity` (#884).
+- Verification follows same-class helpers and constants and classes named with
+  `--dependency`, and names any dependency it cannot resolve. The child process
+  refuses file writes, network and process access and applies resource limits.
+  ADR 0029 states what this isolation does not guarantee (#885).
 
 ## 0.10.0 - 2026-12-18
 

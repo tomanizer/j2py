@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -771,7 +772,76 @@ def test_standalone_replay_and_invalidation(monkeypatch, tmp_path: Path) -> None
     assert (bundle / "attempts.json").read_bytes() == saved
 
 
-def test_mismatch_isolation_and_blocked_execution(monkeypatch, tmp_path: Path) -> None:
+def _job(body: str, inputs: list[str]) -> dict:
+    source = f"class Probe:\n    @staticmethod\n    def run(x):\n        {body}\n"
+    names = ["touch", "read", "dial", "spawn", "swallow", "grow"]
+    return {
+        "source": source,
+        "runtime": [name for name in names if f"{name}(" in body],
+        "owner": "Probe",
+        "name": "run",
+        "params": ["int"],
+        "returns": "int",
+        "inputs": [[value] for value in inputs],
+    }
+
+
+_HOSTILE_RUNTIME = b"""
+import os, sys
+
+def touch(x):
+    open("leak.txt", "w").write("leak")
+    return x
+
+def read(x):
+    return x + sys.flags.isolated + sys.flags.no_site + ("PILOT_SECRET" not in os.environ) \
+        + (os.listdir(".") == ["j2py_runtime.py"]) + len(open("j2py_runtime.py").read(0))
+
+def dial(x):
+    import socket
+    socket.socket()
+    return x
+
+def spawn(x):
+    return os.system("true") + x
+
+def swallow(x):
+    try:
+        os.remove("j2py_runtime.py")
+    except BaseException:
+        pass
+    return x
+
+def grow(x):
+    return len(bytearray(x))
+"""
+
+
+def test_child_isolation_and_refused_operations(monkeypatch) -> None:
+    monkeypatch.setenv("PILOT_SECRET", "never copy")
+
+    def run(body: str, *inputs: str) -> list[list[str]]:
+        limits, rows = method_replay._execute(_HOSTILE_RUNTIME, _job(body, list(inputs)))
+        assert {"CPU", "FSIZE", "CORE"} <= set(limits) or sys.platform == "win32"
+        return rows
+
+    assert run("return read(x)", "1") == [["return", "int", "5"]]
+    assert run("return touch(x)", "1", "2") == [["refused", "denied:open"]] * 2
+    assert run("return dial(x)", "1")[0][1].startswith("denied:socket.")
+    assert run("return spawn(x)", "1") == [["refused", "denied:os.system"]]
+    # A refusal is reported even when translated code catches the exception.
+    assert run("return swallow(x)", "1") == [["refused", "denied:os.remove"]]
+    assert run("return [x][5]", "1") == [["throw", "builtins.IndexError"]]
+    # Translated code sees only the slice, the named helpers and the allowed builtins.
+    assert run("return run", "1") == run("return open", "1") == [["throw", "builtins.NameError"]]
+    if sys.platform == "linux":
+        assert run("return grow(x)", str(2**31 - 1), "8") == [
+            ["refused", "limit:MemoryError"],
+            ["return", "int", "8"],
+        ]
+
+
+def test_mismatch_and_blocked_execution(monkeypatch, tmp_path: Path) -> None:
     bundle = tmp_path / "mismatch"
     monkeypatch.setattr(
         sys,
@@ -783,17 +853,6 @@ def test_mismatch_isolation_and_blocked_execution(monkeypatch, tmp_path: Path) -
     assert harvester.main() == 1
     rows = json.loads((bundle / "attempts.json").read_bytes())
     assert [row["state"] for row in rows] == ["divergent", "match"]
-
-    monkeypatch.setenv("PILOT_SECRET", "never copy")
-    probe = """
-def probe(x):
-    import os, sys
-    print("stdout noise")
-    return x + sys.flags.isolated + sys.flags.no_site + ("PILOT_SECRET" not in os.environ) \\
-        + (os.listdir(".") == ["j2py_runtime.py"])
-"""
-    job = {"source": probe, "name": "probe", "params": ["int"], "returns": "int", "inputs": [["1"]]}
-    assert method_replay._execute(b"", job) == [["return", "int", "5"]]
 
     # Code outside the selected method never runs.
     target = bundle / "translated.py"
@@ -807,7 +866,7 @@ def probe(x):
     def outcome(replacement: str) -> dict:
         target.write_text(original.replace(body, replacement, 1))
         rows = method_replay.replay(bundle)
-        assert rows[0]["state"] == rows[1]["state"]
+        assert rows[0]["state"] == rows[1]["state"] or "scaled_sum" in replacement
         return rows[1]
 
     thrown = outcome("raise ValueError(old_capacity)")
@@ -816,11 +875,17 @@ def probe(x):
     assert outcome("return 2**31")["reason"] == "result-type:int"
     assert outcome("return True")["reason"] == "result-type:bool"
     assert outcome("raise SystemExit(0)")["reason"] == "dependency:SystemExit"
-    helper = outcome("return GuavaPrecedenceMath.scaled_sum(old_capacity, 1, 2)")
-    assert (helper["state"], helper["reason"]) == ("blocked", "dependency:GuavaPrecedenceMath")
     assert outcome("return open('x')")["reason"] == "dependency:open"
+    assert outcome("return ().__class__")["reason"] == "unsafe-name:__class__"
+    assert outcome("return GuavaPrecedenceMath")["reason"] == "dependency:GuavaPrecedenceMath"
+    assert outcome("return GuavaPrecedenceMath.gone(1)")["reason"] == (
+        "dependency:GuavaPrecedenceMath.gone"
+    )
+    # A static helper of the same class is part of the slice.
+    helper = outcome("return GuavaPrecedenceMath.scaled_sum(old_capacity, 1, 2)")
+    assert (helper["state"], helper["observed"]) == ("match", ["return", "int", "0"])
     with monkeypatch.context() as patch:
-        patch.setattr(method_replay, "_execute", lambda *_: [])
+        patch.setattr(method_replay, "_execute", lambda *_: ([], []))
         assert outcome(body)["reason"] == "worker-failed"
     monkeypatch.setattr(method_replay, "TIMEOUT", 0.5)
     blocked = outcome("while True: pass")
@@ -909,18 +974,128 @@ def test_reviewed_cases_are_pinned_and_validated(monkeypatch, tmp_path: Path) ->
     assert refused({"cases": []})
 
 
+def test_same_class_helpers_match_every_char(monkeypatch, tmp_path: Path) -> None:
+    bundle = tmp_path / "alphanumeric"
+    monkeypatch.setattr(sys, "argv", _verify_args("CharUtils", "isAsciiAlphanumeric", bundle))
+    assert harvester.main() == 0
+    rows = json.loads((bundle / "attempts.json").read_bytes())
+    assert sum(row["count"] for row in rows) == 65536
+    assert {row["state"] for row in rows} == {"match"}
+    sliced, helpers = method_replay.slice_method(
+        (bundle / "translated.py").read_text(), "CharUtils", "is_ascii_alphanumeric"
+    )
+    assert helpers == [] and "import" not in sliced
+    assert [line.split("(")[0].split()[-1] for line in sliced.splitlines() if "def " in line] == [
+        "is_ascii_alpha",
+        "is_ascii_alpha_lower",
+        "is_ascii_alphanumeric",
+        "is_ascii_alpha_upper",
+        "is_ascii_numeric",
+    ]
+    # A changed helper is caught through the method that calls it.
+    target = bundle / "translated.py"
+    assert 'ch >= "0" and ch <= "9"' in target.read_text()
+    target.write_text(target.read_text().replace('ch >= "0" and ch <= "9"', 'ch <= "9"'))
+    changed = method_replay.replay(bundle)
+    assert [row["state"] for row in changed][:3] == ["divergent", "match", "match"]
+    assert changed[0]["states"] == {"divergent": 48}
+
+
+_LIMITS = """
+package demo;
+
+public final class Limits {
+    public static final int MAX = 10;
+    static final int DOUBLE_MAX = MAX * 2;
+
+    public static int clamp(int value) {
+        return value > MAX ? MAX : value;
+    }
+}
+"""
+_GAUGE = """
+package demo;
+
+public final class Gauge {
+    private static final int OFFSET = 1;
+
+    public static int reading(int raw) {
+        return Limits.clamp(raw) + OFFSET + Limits.DOUBLE_MAX;
+    }
+}
+"""
+
+
+def test_cross_class_dependency_is_named_then_resolved(monkeypatch, tmp_path: Path) -> None:
+    gauge, limits, cases = (tmp_path / n for n in ("Gauge.java", "Limits.java", "cases.json"))
+    gauge.write_text(_GAUGE)
+    limits.write_text(_LIMITS)
+    reviewed = {
+        "signature": "demo.Gauge#reading(I)I",
+        "java_sha256": hashlib.sha256(gauge.read_bytes()).hexdigest(),
+        "cases": [
+            {
+                "origin": ["synthetic", "java-source-review", "clamped to 10, plus 1, plus 20"],
+                "domain": [["int", "10", "500"]],
+                "expected": ["return", "int", "31"],
+            },
+            {
+                "origin": ["synthetic", "java-source-review", "3 + 1 + 20"],
+                "inputs": [["int", "3"]],
+                "expected": ["return", "int", "24"],
+            },
+        ],
+    }
+    cases.write_text(json.dumps(reviewed))
+
+    def verify(name: str, *extra: str) -> tuple[int, list[dict]]:
+        args = ["harvest_equivalence_tests.py", "--target-class", "Gauge", "--java-fixture"]
+        args += [str(gauge), "--verify-method", "reading", "--cases", str(cases)]
+        monkeypatch.setattr(sys, "argv", [*args, "--export", str(tmp_path / name), *extra])
+        code = harvester.main()
+        return code, json.loads((tmp_path / name / "attempts.json").read_bytes())
+
+    code, missing = verify("missing")
+    assert code == 2 and missing[0]["states"] == {"blocked": 491}
+    assert {row["reason"] for row in missing[0]["counterexamples"]} == {"dependency:demo.Limits"}
+    assert missing[1]["reason"] == "dependency:demo.Limits"
+
+    code, resolved = verify("resolved", "--dependency", str(limits))
+    assert code == 0 and [row["state"] for row in resolved] == ["match", "match"]
+    assert resolved[0]["implementation"] != missing[0]["implementation"]
+    bundle = tmp_path / "resolved"
+    assert _run_replay(bundle).returncode == 0
+
+    # The dependency is part of the implementation identity and of the comparison.
+    dependency = bundle / "dependencies" / "Limits.py"
+    assert "MAX: int = 10" in dependency.read_text()
+    dependency.write_text(dependency.read_text().replace("MAX: int = 10", "MAX: int = 11"))
+    changed = method_replay.replay(bundle)
+    assert changed[1]["state"] == "divergent" and changed[1]["observed"][-1] == "26"
+    assert changed[1]["implementation"] != resolved[1]["implementation"]
+    assert changed[1]["case_id"] == resolved[1]["case_id"]
+
+    with pytest.raises(SystemExit, match="2"):
+        verify("twice", "--dependency", str(limits), "--dependency", str(limits))
+
+
+_SLICE_HEAD = "from j2py_runtime import helper\nfrom pkg.Other import Other\nimport os\n\n"
+
+
 @pytest.mark.parametrize(
     "body,expected",
     [
         (
             "@staticmethod\n    def m(a: Missing) -> Missing:\n        b: Missing = a\n"
             "        return b",
-            "def m(a):\n    b: None = a\n    return b\n",
+            "class C:\n\n    @staticmethod\n    def m(a):\n        b: None = a\n        return b\n",
         ),
         (
-            "@staticmethod\n    def m(a):\n        return helper(a, [x for x in range(a)])",
-            "from j2py_runtime import helper\n"
-            "def m(a):\n    return helper(a, [x for x in range(a)])\n",
+            "K = 2\n    J: int = K + 1\n    @staticmethod\n    def m(a):\n"
+            "        from j2py_runtime import late\n"
+            "        return helper(late(a), [C.J for x in range(a)])",
+            "class C:\n    K = 2\n    J = K + 1\n\n    @staticmethod\n    def m(a):\n        pass\n"
+            "        return helper(late(a), [C.J for x in range(a)])\n",
         ),
         ("def m(a):\n        return a", "not-static"),
         ("@staticmethod\n    @overloaded\n    def m(a):\n        return a", "not-static"),
@@ -930,22 +1105,58 @@ def test_reviewed_cases_are_pinned_and_validated(monkeypatch, tmp_path: Path) ->
             "ambiguous-overload",
         ),
         ("@staticmethod\n    def other(a):\n        return a", "method-not-found"),
-        ("@staticmethod\n    def m(a):\n        return C.LIMIT", "dependency:C"),
-        ("@staticmethod\n    def m(a):\n        import os\n        return a", "dependency:os"),
+        ("@staticmethod\n    def m(a):\n        return C.LIMIT", "dependency:C.LIMIT"),
+        ("@staticmethod\n    def m(a):\n        return C().x", "dependency:C"),
+        ("@staticmethod\n    def m(a):\n        return Other.f(a)", "dependency:pkg.Other"),
+        ("@staticmethod\n    def m(a):\n        import os\n        return os.sep", "dependency:os"),
         (
-            "@staticmethod\n    def m(a):\n        from x.y import z\n        return a",
+            "@staticmethod\n    def m(a):\n        from x.y import z\n        return z(a)",
             "dependency:x.y",
         ),
         (
             "@staticmethod\n    def m(a):\n        global helper\n        return a",
             "dependency:helper",
         ),
+        (
+            "@staticmethod\n    def m(a):\n        return C.h(a)\n    def h(self, a):\n"
+            "        return a",
+            "dependency:C.h",
+        ),
+        (
+            "L = [1]\n    M = len(L)\n    @staticmethod\n    def m(a):\n        return C.L[0]",
+            "dependency:C.L:static-initializer",
+        ),
+        (
+            "N = 1\n    N += 1\n    @staticmethod\n    def m(a):\n        return C.N",
+            "dependency:C.N:static-initializer",
+        ),
+        (
+            "@staticmethod\n    def m(a):\n        return a.__class__",
+            "unsafe-name:__class__",
+        ),
         ("@staticmethod\n    def m(a):\n        return (", "syntax-error"),
     ],
 )
-def test_isolate_selects_one_dependency_free_static_method(body: str, expected: str) -> None:
-    source = f"from j2py_runtime import helper\nimport os\n\nclass C:\n    {body}\n"
+def test_slice_keeps_only_resolved_static_members(body: str, expected: str) -> None:
+    source = f"{_SLICE_HEAD}class C:\n    {body}\n"
     try:
-        assert method_replay.isolate(source, "C", "m") == expected
+        sliced, helpers = method_replay.slice_method(source, "C", "m")
+        assert sliced == expected
+        assert helpers == (["helper", "late"] if "late" in body else [])
     except method_replay.Blocked as exc:
         assert str(exc) == expected
+
+
+def test_slice_orders_classes_by_constant_dependencies() -> None:
+    primary = (
+        "from b.B import B\n\nclass A:\n    X = B.Y + 1\n    @staticmethod\n"
+        "    def m(a):\n        return A.X + B.f(a)\n"
+    )
+    other = "class B:\n    Y = 1\n    @staticmethod\n    def f(a):\n        return a\n"
+    sliced, _ = method_replay.slice_method(primary, "A", "m", {"B": other})
+    assert sliced.index("class B:") < sliced.index("class A:")
+    cyclic = other.replace("Y = 1", "Y = A.X").replace("class B", "from a.A import A\n\nclass B")
+    with pytest.raises(method_replay.Blocked, match="dependency:A:cycle"):
+        method_replay.slice_method(primary, "A", "m", {"B": cyclic})
+    with pytest.raises(method_replay.Blocked, match="dependency:B"):
+        method_replay.slice_method(primary, "A", "m", {"B": "class Unrelated:\n    pass\n"})

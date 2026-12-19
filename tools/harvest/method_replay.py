@@ -27,27 +27,78 @@ _SIGNATURE = re.compile(r"((?:\w+[.])*\w+)#(\w+)[(]([IJZC]*)[)]([IJZC])")
 _DECIMAL = re.compile(r"0|-?[1-9][0-9]*")
 _CHAR = re.compile(r"[0-9a-f]{4}")
 _BITS = {"int": 32, "long": 64}
-# Names an isolated method may use without a resolved dependency.
+ISOLATION = "slice-audit-rlimit-v1"
+MEMORY = 1 << 30
+MAX_MEMBERS = 256
+# Names a sliced method may use without a resolved dependency.
 _BUILTINS = frozenset(
-    "abs all any bool chr divmod enumerate int isinstance len list max min ord range "  # noqa: SIM905
-    "reversed sorted str sum tuple zip ArithmeticError Exception IndexError OverflowError "
-    "TypeError ValueError ZeroDivisionError".split()
+    "abs all any bool chr dict divmod enumerate filter float frozenset int isinstance iter "  # noqa: SIM905
+    "len list map max min next ord pow range repr reversed round set sorted str sum tuple zip "
+    "ArithmeticError AssertionError AttributeError Exception IndexError KeyError LookupError "
+    "NotImplementedError OverflowError RuntimeError StopIteration TypeError ValueError "
+    "ZeroDivisionError".split()
+)
+# Audit events refused while translated code runs. Defence in depth, not a sandbox (ADR 0029).
+_DENIED = (
+    "socket. subprocess. ctypes. shutil. urllib. http.client. ftplib. smtplib. poplib. imaplib. "
+    "nntplib. telnetlib. webbrowser. mmap. fcntl. pty. signal. syslog. sqlite3. winreg. _winapi. "
+    "msvcrt. resource. os.system os.exec os.fork os.posix_spawn os.spawn os.kill os.remove "
+    "os.rename os.mkdir os.rmdir os.chmod os.chown os.truncate os.symlink os.link os.putenv "
+    "os.unsetenv os.chdir os.utime os.startfile os.add_dll_directory tempfile.mk"
 )
 _WORKER = """
-import json, os, sys
+import builtins, json, os, sys
 sys.path.append(".")
+import j2py_runtime
 job = json.load(sys.stdin)
 out, sys.stdout = sys.stdout, open(os.devnull, "w")
-scope = {}
-exec(compile(job["source"], "translated-method", "exec"), scope)
-method = scope[job["name"]]
+limits = []
+try:
+    import resource
+except ImportError:
+    resource = None
+for name, value in (("CPU", job["cpu"]), ("AS", job["memory"]), ("FSIZE", 0), ("NPROC", 0),
+                    ("CORE", 0)):
+    try:
+        resource.setrlimit(getattr(resource, "RLIMIT_" + name), (value, value))
+        limits.append(name)
+    except (AttributeError, ValueError, OSError):
+        pass
+out.write(json.dumps(["limits", *limits]) + "\\n")
+refused = []
+writes = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
+prefixes = tuple(job["denied"])
+class Refused(BaseException):
+    pass
+def audit(event, args):
+    if event == "open":
+        mode, flags = args[1], args[2]
+        if not (flags & writes if type(flags) is int else set(mode or "r") & set("wax+")):
+            return
+    elif not event.startswith(prefixes):
+        return
+    refused.append(event)
+    raise Refused(event)
 decode = {"int": int, "long": int, "boolean": "true".__eq__, "char": lambda p: chr(int(p, 16))}
 bits = {"int": 32, "long": 64}
 kind = job["returns"]
 limit = 2 ** (bits[kind] - 1) if kind in bits else 0
+scope = {name: getattr(j2py_runtime, name) for name in job["runtime"]}
+scope["__builtins__"] = {name: getattr(builtins, name) for name in job["builtins"]}
+scope["__builtins__"]["__build_class__"] = builtins.__build_class__
+scope["__builtins__"]["staticmethod"] = staticmethod
+scope["__name__"] = "translated"
+code = compile(job["source"], "translated-method", "exec")
+sys.addaudithook(audit)
+exec(code, scope)
+method = getattr(scope[job["owner"]], job["name"])
 for payloads in job["inputs"]:
     try:
         value = method(*(decode[t](p) for t, p in zip(job["params"], payloads)))
+    except (MemoryError, RecursionError) as exc:
+        row = ["refused", "limit:" + type(exc).__name__]
+    except Refused as exc:
+        row = ["refused", "denied:" + str(exc)]
     except Exception as exc:
         row = ["throw", type(exc).__module__ + "." + type(exc).__qualname__]
     else:
@@ -58,7 +109,10 @@ for payloads in job["inputs"]:
         elif kind == "char" and type(value) is str and len(value) == 1 and ord(value) < 65536:
             row = ["return", kind, format(ord(value), "04x")]
         else:
-            row = ["invalid", type(value).__name__]
+            row = ["refused", "result-type:" + type(value).__name__]
+    if refused:
+        row = ["refused", "denied:" + refused[0]]
+        del refused[:]
     out.write(json.dumps(row) + "\\n")
 out.flush()
 """
@@ -128,68 +182,220 @@ def expand(case: dict, params: list[str], returns: str) -> Iterator[list[list[st
         yield [[kind, _payload(kind, n)] for kind, n in zip(params, point, strict=True)]
 
 
-def isolate(source: str, owner: str, name: str) -> str:
-    """Return one static method as a module. Nothing else in the file will run."""
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        raise Blocked("syntax-error") from None
-    runtime = {
-        alias.asname or alias.name
-        for node in tree.body
-        if isinstance(node, ast.ImportFrom) and node.module == "j2py_runtime" and not node.level
-        for alias in node.names
-    }
-    methods = [
-        node
-        for cls in tree.body
-        if isinstance(cls, ast.ClassDef) and cls.name == owner
-        for node in cls.body
-        if isinstance(node, ast.FunctionDef) and node.name == name
+class _Module:
+    """Parsed generated file: its classes and what its imported names refer to."""
+
+    def __init__(self, source: str) -> None:
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            raise Blocked("syntax-error") from None
+        self.runtime: set[str] = set()
+        self.foreign: dict[str, str] = {}
+        self.classes: dict[str, ast.ClassDef] = {}
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef):
+                self.classes[node.name] = node
+            else:
+                _bind_import(node, self.runtime, self.foreign)
+
+
+def _bind_import(node: ast.AST, runtime: set[str], foreign: dict[str, str]) -> bool:
+    """Record what an import statement binds. Runtime helpers are the only trusted import."""
+    if isinstance(node, ast.ImportFrom):
+        for alias in node.names:
+            if node.module == "j2py_runtime" and not node.level and not alias.asname:
+                runtime.add(alias.name)
+            else:
+                foreign[alias.asname or alias.name] = node.module or "."
+    elif isinstance(node, ast.Import):
+        for alias in node.names:
+            foreign[alias.asname or alias.name.partition(".")[0]] = alias.name
+    return isinstance(node, ast.Import | ast.ImportFrom)
+
+
+class _DropImports(ast.NodeTransformer):
+    def visit_Import(self, node: ast.AST) -> ast.AST:
+        return ast.Pass()
+
+    visit_ImportFrom = visit_Import
+
+
+def _class_members(cls: ast.ClassDef, name: str) -> tuple[list[ast.FunctionDef], list[ast.stmt]]:
+    methods = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == name]
+    constants = [
+        n
+        for n in cls.body
+        if isinstance(n, ast.Assign | ast.AnnAssign)
+        and any(
+            isinstance(t, ast.Name) and t.id == name
+            for t in (n.targets if isinstance(n, ast.Assign) else [n.target])
+        )
     ]
-    if not methods:
+    return methods, constants
+
+
+def slice_method(
+    source: str, owner: str, name: str, dependencies: dict[str, str] | None = None
+) -> tuple[str, list[str]]:
+    """Return a module holding one static method and the members it reaches.
+
+    Nothing else in the generated files will run. The second value lists the
+    runtime helpers the module needs. An unresolved name raises Blocked.
+    """
+    sources = dependencies or {}
+    modules: dict[str, _Module] = {"": _Module(source)}
+    homes: dict[str, str] = {}
+    kept: dict[tuple[str, str], tuple[int, ast.stmt]] = {}
+    before: dict[str, set[str]] = {}
+    runtime: set[str] = set()
+    target, constants = _class_members(modules[""].classes.get(owner, ast.ClassDef(body=[])), name)
+    if not target:
         raise Blocked("method-not-found")
-    if len(methods) > 1:
+    if len(target) > 1 or constants:
         raise Blocked("ambiguous-overload")
-    method = methods[0]
-    if [ast.unparse(d) for d in method.decorator_list] != ["staticmethod"]:
+    if [ast.unparse(d) for d in target[0].decorator_list] != ["staticmethod"]:
         raise Blocked("not-static")
-    method.decorator_list = []
-    # Annotations never run in the child, so they cannot introduce dependencies.
-    for node in ast.walk(method):
-        if isinstance(node, ast.arg):
-            node.annotation = None
-        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            node.returns = None
-        elif isinstance(node, ast.AnnAssign):
-            node.annotation = ast.Constant(None)
-    bound: set[str] = set()
-    used: set[str] = set()
-    for node in ast.walk(method):
-        if isinstance(node, ast.arg):
-            bound.add(node.arg)
-        elif isinstance(node, ast.Name):
-            (used if isinstance(node.ctx, ast.Load) else bound).add(node.id)
-        elif isinstance(
-            node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.ExceptHandler
-        ):
-            bound.add(node.name or "")
-        elif isinstance(node, ast.Import | ast.ImportFrom):
-            module = getattr(node, "module", None) or node.names[0].name
-            if not (isinstance(node, ast.ImportFrom) and module == "j2py_runtime"):
-                raise Blocked(f"dependency:{module}")
-            bound.update(alias.asname or alias.name for alias in node.names)
-        elif isinstance(node, ast.Global | ast.Nonlocal):
-            raise Blocked(f"dependency:{node.names[0]}")
-    free = used - bound - _BUILTINS
-    if free - runtime:
-        raise Blocked(f"dependency:{min(free - runtime)}")
-    imports = f"from j2py_runtime import {', '.join(sorted(free))}\n" if free else ""
-    return imports + ast.unparse(method) + "\n"
+    pending = [("", owner, name)]
+    while pending:
+        home, cls_name, member = pending.pop()
+        if (cls_name, member) in kept:
+            continue
+        if homes.setdefault(cls_name, home) != home:
+            raise Blocked(f"dependency:{cls_name}:duplicate")
+        if len(kept) >= MAX_MEMBERS:
+            raise Blocked("dependency-limit")
+        module = modules[home]
+        cls = module.classes[cls_name]
+        methods, constants = _class_members(cls, member)
+        label = f"dependency:{cls_name}.{member}"
+        if methods and not constants:
+            node: ast.stmt = methods[-1]
+            if [ast.unparse(d) for d in methods[-1].decorator_list] != ["staticmethod"]:
+                raise Blocked(label)
+            methods[-1].decorator_list = []
+        elif len(constants) == 1 and not methods and getattr(constants[0], "value", None):
+            node = ast.Assign(targets=[ast.Name(member, ast.Store())], value=constants[0].value)
+            literal = all(
+                isinstance(n, ast.Constant | ast.UnaryOp | ast.BinOp | ast.operator | ast.unaryop)
+                for n in ast.walk(constants[0].value)
+            )
+            for other in cls.body:
+                if other is constants[0] or isinstance(other, ast.FunctionDef | ast.ClassDef):
+                    continue
+                mentions = [
+                    n
+                    for n in ast.walk(other)
+                    if (isinstance(n, ast.Name) and n.id == member)
+                    or (isinstance(n, ast.Attribute) and n.attr == member)
+                ]
+                reads = isinstance(other, ast.Assign | ast.AnnAssign) and all(
+                    isinstance(n.ctx, ast.Load) for n in mentions
+                )
+                if mentions and not (literal and reads):
+                    # A static initialiser may change the constant after its definition.
+                    raise Blocked(f"{label}:static-initializer")
+        else:
+            raise Blocked(label)
+        position = cls.body.index(methods[-1] if methods else constants[0])
+        local_runtime: set[str] = set()
+        local_foreign: dict[str, str] = {}
+        bound: set[str] = set()
+        used: list[ast.Name] = []
+        qualified: dict[int, str] = {}
+        for child in ast.walk(node):
+            # Annotations never run in the child, so they cannot introduce dependencies.
+            if isinstance(child, ast.arg):
+                child.annotation = None
+            elif isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+                child.returns = None
+            elif isinstance(child, ast.AnnAssign):
+                child.annotation = ast.Constant(None)
+        for child in ast.walk(node):
+            identifier = getattr(child, "attr", None) or getattr(child, "id", None)
+            if isinstance(identifier, str) and identifier.startswith("__"):
+                raise Blocked(f"unsafe-name:{identifier}")
+            if isinstance(child, ast.arg):
+                bound.add(child.arg)
+            elif isinstance(child, ast.Name):
+                if isinstance(child.ctx, ast.Load):
+                    used.append(child)
+                else:
+                    bound.add(child.id)
+            elif isinstance(child, ast.Attribute) and isinstance(child.value, ast.Name):
+                qualified[id(child.value)] = child.attr
+            elif isinstance(
+                child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.ExceptHandler
+            ):
+                bound.add(child.name or "")
+            elif isinstance(child, ast.Global | ast.Nonlocal):
+                raise Blocked(f"dependency:{child.names[0]}")
+            else:
+                _bind_import(child, local_runtime, local_foreign)
+        foreign = {**module.foreign, **local_foreign}
+        if methods:
+            node = _DropImports().visit(node)
+            methods[-1].decorator_list = [ast.Name("staticmethod", ast.Load())]
+        for reference in used:
+            free = reference.id
+            attribute = qualified.get(id(reference))
+            if free in bound:
+                continue
+            if not methods and not attribute and _class_members(cls, free) != ([], []):
+                pending.append((home, cls_name, free))
+            elif free in module.classes or (
+                free in foreign and (free in sources or free in modules[""].classes)
+            ):
+                if not attribute:
+                    raise Blocked(f"dependency:{free}")
+                there = home if free in module.classes else free if free in sources else ""
+                if there not in modules:
+                    modules[there] = _Module(sources[there])
+                if free not in modules[there].classes:
+                    raise Blocked(f"dependency:{free}")
+                pending.append((there, free, attribute))
+                if not methods and free != cls_name:
+                    before.setdefault(cls_name, set()).add(free)
+            elif free in module.runtime or free in local_runtime:
+                runtime.add(free)
+            elif free in foreign:
+                raise Blocked(f"dependency:{foreign[free]}")
+            elif free not in _BUILTINS:
+                raise Blocked(f"dependency:{free}")
+        kept[cls_name, member] = (position, node)
+    ordered: list[str] = []
+
+    def place(cls_name: str, trail: tuple[str, ...]) -> None:
+        if cls_name in trail:
+            raise Blocked(f"dependency:{cls_name}:cycle")
+        for earlier in sorted(before.get(cls_name, ())):
+            place(earlier, (*trail, cls_name))
+        if cls_name not in ordered:
+            ordered.append(cls_name)
+
+    for cls_name in sorted(homes):
+        place(cls_name, ())
+    body: list[ast.stmt] = [
+        ast.ClassDef(
+            name=cls_name,
+            bases=[],
+            keywords=[],
+            decorator_list=[],
+            body=[
+                n for (c, _), (_, n) in sorted(kept.items(), key=lambda i: i[1][0]) if c == cls_name
+            ],
+        )
+        for cls_name in ordered
+    ]
+    tree = ast.fix_missing_locations(ast.Module(body=body, type_ignores=[]))
+    return ast.unparse(tree) + "\n", sorted(runtime)
 
 
-def _execute(runtime: bytes, job: dict) -> list[list[str]]:
-    """Run every input of one case in a single child. Return the rows it completed."""
+def _execute(runtime: bytes, job: dict) -> tuple[list[str], list[list[str]]]:
+    """Run every input of one case in a single child. Return its limits and completed rows."""
+    job = dict(
+        job, builtins=sorted(_BUILTINS), denied=_DENIED.split(), cpu=int(TIMEOUT) + 2, memory=MEMORY
+    )
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         (root / "j2py_runtime.py").write_bytes(runtime)
@@ -204,9 +410,11 @@ def _execute(runtime: bytes, job: dict) -> list[list[str]]:
             check=False,
         )
     rows = [json.loads(line) for line in proc.stdout.decode("ascii").splitlines()]
-    if any(type(row) is not list or len(row) not in (2, 3) for row in rows):
+    if any(type(row) is not list or not 1 <= len(row) <= 6 for row in rows):
         raise ValueError("malformed worker output")
-    return rows
+    if not rows or rows[0][0] != "limits":
+        return [], []
+    return rows[0][1:], rows[1:]
 
 
 def replay(root: Path) -> list[dict]:
@@ -219,9 +427,16 @@ def replay(root: Path) -> list[dict]:
     python_owner, python_name = record["python"]
     source = (root / "translated.py").read_bytes()
     runtime = (root / "j2py_runtime.py").read_bytes()
-    dependencies = fingerprint(
-        "dependencies", [["j2py_runtime.py", hashlib.sha256(runtime).hexdigest()]]
-    )
+    manifest = [["j2py_runtime.py", hashlib.sha256(runtime).hexdigest()]]
+    sources: dict[str, str] = {}
+    for class_name, java_digest in record.get("dependencies", []):
+        if class_name in sources or not re.fullmatch(r"\w+", class_name):
+            raise ValueError("invalid dependency manifest")
+        generated = (root / "dependencies" / f"{class_name}.py").read_bytes()
+        sources[class_name] = generated.decode("utf-8")
+        manifest.append([f"{class_name}.java", java_digest])
+        manifest.append([f"{class_name}.py", hashlib.sha256(generated).hexdigest()])
+    dependencies = fingerprint("dependencies", sorted(manifest))
     implementation = fingerprint(
         "implementation",
         [
@@ -237,6 +452,7 @@ def replay(root: Path) -> list[dict]:
             "exact-primitive-v1",
             fingerprint("exceptions", []),
             "literal-only",
+            ISOLATION,
             platform.python_implementation() + platform.python_version(),
             record["translation"],
         ],
@@ -245,7 +461,7 @@ def replay(root: Path) -> list[dict]:
     points = [list(expand(case, params, returns)) for case in record["cases"]]
     method, blocked = None, "syntax-error"
     try:
-        method = isolate(source.decode("utf-8"), python_owner, python_name)
+        method, helpers = slice_method(source.decode("utf-8"), python_owner, python_name, sources)
     except Blocked as exc:
         blocked = str(exc)
     except UnicodeDecodeError:
@@ -254,16 +470,19 @@ def replay(root: Path) -> list[dict]:
     for case, inputs in zip(record["cases"], points, strict=True):
         reason = blocked
         rows: list[list[str]] = []
+        limits: list[str] = []
         if method is not None:
             job = {
-                "source": "from __future__ import annotations\n" + method,
+                "source": method,
+                "runtime": helpers,
+                "owner": python_owner,
                 "name": python_name,
                 "params": params,
                 "returns": returns,
                 "inputs": [[pair[1] for pair in point] for point in inputs],
             }
             try:
-                rows = _execute(runtime, job)
+                limits, rows = _execute(runtime, job)
                 reason = "worker-failed"
             except subprocess.TimeoutExpired:
                 reason = "timeout"
@@ -281,8 +500,8 @@ def replay(root: Path) -> list[dict]:
             row = rows[index] if index < len(rows) else None
             if row is None:
                 result.update(state="blocked", reason=reason)
-            elif row[0] == "invalid":
-                result.update(state="blocked", reason=f"result-type:{row[1]}")
+            elif row[0] == "refused":
+                result.update(state="blocked", reason=row[1])
             elif row[0] == "throw":
                 # Comparing exceptions needs the pinned mapping. A throw never matches a return.
                 result.update(
@@ -294,7 +513,11 @@ def replay(root: Path) -> list[dict]:
                 )
             results.append(result)
         attempt = dict(
-            case, attempt_id=uuid.uuid4().hex, implementation=implementation, policy=policy
+            case,
+            attempt_id=uuid.uuid4().hex,
+            implementation=implementation,
+            policy=policy,
+            limits=limits,
         )
         if "inputs" in case:
             attempt.update(results[0])

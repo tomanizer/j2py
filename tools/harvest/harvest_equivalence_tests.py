@@ -669,6 +669,7 @@ def _verify_method(
     java_fixture: str,
     literals: HarvestResult | None,
     reviewed: Path | None,
+    dependencies: list[str],
     destination: Path,
 ) -> int:
     """Compare one isolated method with independent expected results and export a bundle."""
@@ -698,19 +699,30 @@ def _verify_method(
     for case in cases:
         next(method_replay.expand(case, params, returns))
     translated = translate_file(fixture_path, cfg=_CFG, use_llm=False, validate=False)
+    files = {"translated.py": translated.python_source}
+    manifest = []
+    for dependency in dependencies:
+        path = _resolve_java_fixture(dependency)
+        name = f"dependencies/{path.stem}.py"
+        if name in files or path.stem == target_class:
+            raise ValueError(f"duplicate dependency {path.stem}")
+        files[name] = translate_file(path, cfg=_CFG, use_llm=False, validate=False).python_source
+        manifest.append([path.stem, hashlib.sha256(path.read_bytes()).hexdigest()])
     record = {
         "schema": method_replay.SCHEMA,
         "signature": signature,
         "python": [target_class, python_name],
         "java_sha256": java_digest,
+        "dependencies": manifest,
         "translation": method_replay.fingerprint(
             "translation", [__version__, _config_fingerprint(_CFG), "rule-only", "no-validation"]
         ),
         "cases": cases,
     }
     destination.mkdir(parents=True, exist_ok=False)
+    (destination / "dependencies").mkdir()
     for name, text in {
-        "translated.py": translated.python_source,
+        **files,
         "j2py_runtime.py": runtime_module_source(),
         "cases.json": json.dumps(record, indent=2),
         "replay.py": Path(method_replay.__file__).read_text(encoding="utf-8"),
@@ -743,14 +755,23 @@ def main() -> int:
         "--cases", type=Path, help="Reviewed synthetic cases for --verify-method (JSON)"
     )
     parser.add_argument(
+        "--dependency",
+        action="append",
+        default=[],
+        metavar="JAVA",
+        help="Java source of a class the verified method uses (repeatable)",
+    )
+    parser.add_argument(
         "--export", type=Path, metavar="NEW_DIR", help="New pytest bundle for --verify-method"
     )
     args = parser.parse_args()
     if args.verify_method:
         if args.write or not args.export or not (args.test_source or args.cases):
             parser.error("--verify-method needs --export, --test-source or --cases, and no --write")
-    elif args.cases or args.export or not args.test_source:
-        parser.error("--test-source is required; --cases and --export need --verify-method")
+    elif args.cases or args.export or args.dependency or not args.test_source:
+        parser.error(
+            "--test-source is required; --cases, --dependency and --export need --verify-method"
+        )
 
     result = (
         harvest_file(
@@ -767,6 +788,7 @@ def main() -> int:
                 java_fixture=args.java_fixture,
                 literals=result,
                 reviewed=args.cases,
+                dependencies=args.dependency,
                 destination=args.export,
             )
         except (ValueError, OSError) as exc:
