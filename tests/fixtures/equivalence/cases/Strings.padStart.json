@@ -1,0 +1,84 @@
+{
+  "signature": "com.google.common.base.Strings#padStart(Ljava/lang/String;IC)Ljava/lang/String;",
+  "java_sha256": "c035d9f3ec2325ecbaf1d67b7c526bfd3879b0d4d422e2b7222d63fa15d85233",
+  "cases": [
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "two pad chars reach length 3"
+      ],
+      "inputs": [
+        [
+          "String",
+          "0037"
+        ],
+        [
+          "int",
+          "3"
+        ],
+        [
+          "char",
+          "0030"
+        ]
+      ],
+      "expected": [
+        "return",
+        "String",
+        "003000300037"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "already long enough"
+      ],
+      "inputs": [
+        [
+          "String",
+          "0032003000310030"
+        ],
+        [
+          "int",
+          "3"
+        ],
+        [
+          "char",
+          "0030"
+        ]
+      ],
+      "expected": [
+        "return",
+        "String",
+        "0032003000310030"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "a surrogate pair counts as two UTF-16 units, so one pad char is added"
+      ],
+      "inputs": [
+        [
+          "String",
+          "d83dde00"
+        ],
+        [
+          "int",
+          "3"
+        ],
+        [
+          "char",
+          "0030"
+        ]
+      ],
+      "expected": [
+        "return",
+        "String",
+        "0030d83dde00"
+      ]
+    }
+  ]
+}

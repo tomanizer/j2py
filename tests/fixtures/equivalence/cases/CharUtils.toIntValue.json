@@ -1,0 +1,222 @@
+{
+  "signature": "org.apache.commons.lang3.CharUtils#toIntValue(C)I",
+  "java_sha256": "fc4c2e681f4ba1f88e17a998ca13f50734d2f089b478a13f61afd503bf069947",
+  "cases": [
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "digit 0 returns ch - 48"
+      ],
+      "inputs": [
+        [
+          "char",
+          "0030"
+        ]
+      ],
+      "expected": [
+        "return",
+        "int",
+        "0"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "digit 1 returns ch - 48"
+      ],
+      "inputs": [
+        [
+          "char",
+          "0031"
+        ]
+      ],
+      "expected": [
+        "return",
+        "int",
+        "1"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "digit 2 returns ch - 48"
+      ],
+      "inputs": [
+        [
+          "char",
+          "0032"
+        ]
+      ],
+      "expected": [
+        "return",
+        "int",
+        "2"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "digit 3 returns ch - 48"
+      ],
+      "inputs": [
+        [
+          "char",
+          "0033"
+        ]
+      ],
+      "expected": [
+        "return",
+        "int",
+        "3"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "digit 4 returns ch - 48"
+      ],
+      "inputs": [
+        [
+          "char",
+          "0034"
+        ]
+      ],
+      "expected": [
+        "return",
+        "int",
+        "4"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "digit 5 returns ch - 48"
+      ],
+      "inputs": [
+        [
+          "char",
+          "0035"
+        ]
+      ],
+      "expected": [
+        "return",
+        "int",
+        "5"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "digit 6 returns ch - 48"
+      ],
+      "inputs": [
+        [
+          "char",
+          "0036"
+        ]
+      ],
+      "expected": [
+        "return",
+        "int",
+        "6"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "digit 7 returns ch - 48"
+      ],
+      "inputs": [
+        [
+          "char",
+          "0037"
+        ]
+      ],
+      "expected": [
+        "return",
+        "int",
+        "7"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "digit 8 returns ch - 48"
+      ],
+      "inputs": [
+        [
+          "char",
+          "0038"
+        ]
+      ],
+      "expected": [
+        "return",
+        "int",
+        "8"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "digit 9 returns ch - 48"
+      ],
+      "inputs": [
+        [
+          "char",
+          "0039"
+        ]
+      ],
+      "expected": [
+        "return",
+        "int",
+        "9"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "below the digits is not ASCII numeric"
+      ],
+      "domain": [
+        [
+          "char",
+          "0000",
+          "002f"
+        ]
+      ],
+      "expected": [
+        "throw",
+        "java.lang.IllegalArgumentException"
+      ]
+    },
+    {
+      "origin": [
+        "synthetic",
+        "java-source-review",
+        "above the digits is not ASCII numeric"
+      ],
+      "domain": [
+        [
+          "char",
+          "003a",
+          "ffff"
+        ]
+      ],
+      "expected": [
+        "throw",
+        "java.lang.IllegalArgumentException"
+      ]
+    }
+  ]
+}
