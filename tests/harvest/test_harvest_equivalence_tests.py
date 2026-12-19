@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -12,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from tools.harvest import harvest_equivalence_tests as harvester
-from tools.harvest import method_replay
+from tools.harvest import method_reference, method_replay
 
 
 def _write_java(tmp_path: Path, body: str) -> Path:
@@ -1690,3 +1691,238 @@ def test_boundaries_need_a_verified_method(monkeypatch, capsys, tmp_path: Path) 
     with pytest.raises(SystemExit):
         harvester.main()
     assert "--boundaries" in capsys.readouterr().err
+
+
+_REF = """
+package demo;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public final class Ref {
+    public static int grow(int total, int step) {
+        total += step;
+        return total;
+    }
+
+    public static int mix(int a, int b, int c) {
+        return a > b ? c : b;
+    }
+
+    public static String pick(boolean first, String a, String b) {
+        return first ? a : b;
+    }
+
+    public static List<Integer> digits(char symbol) {
+        List<Integer> result = new ArrayList<>();
+        if (symbol >= '0' && symbol <= '9') {
+            result.add(symbol - '0');
+        }
+        return result;
+    }
+
+    public static int size(int[] values) {
+        return values.length;
+    }
+
+    public static boolean hang(boolean stop) {
+        while (!stop) {
+        }
+        return stop;
+    }
+}
+"""
+_needs_jdk = pytest.mark.skipif(
+    not (shutil.which("java") and shutil.which("javac")), reason="needs a local JDK"
+)
+
+
+def _reference(monkeypatch, capsys, tmp_path: Path, method: str, *extra: str, source: str = _REF):
+    java = tmp_path / "Ref.java"
+    java.write_text(source)
+    code, bundle, rows, note = _generate(
+        monkeypatch, capsys, tmp_path, "Ref", method, str(java), "--jvm-reference", *extra
+    )
+    return code, bundle, rows, json.loads((bundle / "cases.json").read_bytes())
+
+
+@_needs_jdk
+def test_jvm_reference_gives_generated_inputs_an_expected_outcome(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    code, bundle, rows, record = _reference(monkeypatch, capsys, tmp_path, "mix")
+    assert code == 0 and len(rows) == 256 and {row["state"] for row in rows} == {"match"}
+    assert {(row["origin"][0], row["reference"][0]) for row in rows} == {("generated", "jvm")}
+    assert record["reference"]["kind"] == "jvm" and record["reference"]["java"]
+    assert (
+        record["reference"]["driver"]
+        == hashlib.sha256(method_reference._SOURCE.encode()).hexdigest()
+    )
+    # Replay reads the recorded outcomes. It starts no JVM and needs no j2py.
+    replay_source = (bundle / "replay.py").read_text()
+    assert "javac" not in replay_source and "method_reference" not in replay_source
+    assert _run_replay(bundle).returncode == 0
+    first = method_replay.replay(bundle)[0]
+    del record["reference"]
+    (bundle / "cases.json").write_text(json.dumps(record))
+    assert method_replay.replay(bundle)[0]["policy"] != first["policy"]
+
+    # Java wraps to 32 bits. The reference shows what the Python result should have been.
+    code, _, rows, _ = _reference(monkeypatch, capsys, tmp_path, "grow")
+    assert code == 1
+    wide = {json.dumps(row["inputs"]): row for row in rows if row["state"] == "divergent"}
+    assert len(wide) == 12 and len(rows) == 49
+    overflow = wide[json.dumps([["int", "2147483647"], ["int", "1"]])]
+    assert overflow["expected"] == ["return", "int", "-2147483648"]
+    assert overflow["python_result"] == ["integer", "2147483648"]
+
+    code, _, rows, _ = _reference(monkeypatch, capsys, tmp_path, "pick")
+    assert code == 0 and len(rows) == 162 and {row["state"] for row in rows} == {"match"}
+    assert ["return", "null", None] in [row["expected"] for row in rows]
+    assert ["return", "String", "d83d"] in [row["expected"] for row in rows]
+
+    code, _, rows, _ = _reference(monkeypatch, capsys, tmp_path, "digits")
+    by_input = {row["inputs"][0][1]: row["expected"] for row in rows}
+    assert code == 0 and by_input["0030"] == ["return", "list", [["int", "0"]]]
+    assert by_input["0041"] == ["return", "list", []]
+
+    # A Java exception is a reference outcome like any other.
+    code, _, rows, _ = _reference(monkeypatch, capsys, tmp_path, "size")
+    assert code == 1
+    assert [(row["state"], row["expected"]) for row in rows][0] == (
+        "divergent",
+        ["throw", "java.lang.NullPointerException"],
+    )
+    assert rows[0]["python_exception"] == "builtins.TypeError"
+    assert [row["state"] for row in rows[1:]] == ["match"] * 3
+
+
+@_needs_jdk
+def test_jvm_reference_blocks_a_stalled_or_uncompiled_method(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(method_reference, "TIMEOUT", 3)
+    monkeypatch.setattr(method_replay, "GENERATED_TIMEOUT", 0.6)
+    code, _, rows, record = _reference(monkeypatch, capsys, tmp_path, "hang")
+    assert code == 2
+    assert [case.get("reference") for case in record["cases"]] == [
+        ["blocked", "jvm-timeout"],
+        ["jvm"],
+    ]
+    assert record["cases"][0]["expected"] == ["unknown"]
+    assert [row["state"] for row in rows] == ["blocked", "match"]
+
+    broken = _REF.replace("return a > b ? c : b;", "return Missing.pick(a, b, c);")
+    code, _, rows, record = _reference(monkeypatch, capsys, tmp_path, "grow", source=broken)
+    assert code == 2 and record["reference"] == {"kind": "jvm", "unavailable": "jvm-compile-failed"}
+    assert {(row["state"], row["reason"]) for row in rows} == {("blocked", "jvm-compile-failed")}
+
+
+def test_missing_jdk_blocks_generated_inputs_and_keeps_literal_path(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(method_reference.shutil, "which", lambda name: None)
+    code, bundle, rows, note = _generate(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        "CharUtils",
+        "toIntValue(char)",
+        "--jvm-reference",
+        "--cases",
+        str(_CASES / "CharUtils.toIntValue.json"),
+    )
+    assert code == 2 and "no JVM reference: jvm-unavailable" in note
+    assert [row["state"] for row in rows] == ["match"] * 12 + ["blocked"] * 10
+    assert {row["reason"] for row in rows[12:]} == {"jvm-unavailable"}
+    record = json.loads((bundle / "cases.json").read_bytes())
+    assert record["reference"] == {"kind": "jvm", "unavailable": "jvm-unavailable"}
+    assert all(case["expected"] == ["unknown"] for case in record["cases"][12:])
+
+    # A launcher that exists but cannot run, as on macOS without a JDK, is also unavailable.
+    monkeypatch.setattr(method_reference.shutil, "which", lambda name: "/nonexistent/" + name)
+    with pytest.raises(method_reference.Unavailable, match="jvm-unavailable"):
+        method_reference.capture("a.B#m(I)I", [], [[["int", "1"]]])
+
+
+def test_reference_wire_format_round_trips_typed_values() -> None:
+    wire, outcome = method_reference._wire, method_reference._outcome
+    assert wire(["int", "-7"]) == ["I-7"] and wire(["long", "9"]) == ["J9"]
+    assert wire(["null", None]) == ["N"] and wire(["String", ""]) == ["S"]
+    assert wire(["Integer[]", ["1", None]]) == ["A2", "I1", "N"]
+    assert wire(["String[]", ["0061", None]]) == ["A2", "S0061", "N"]
+    assert wire(["list", [["long", "1"], ["null", None]]]) == ["L2", "J1", "N"]
+    assert wire(["set", [["char", "0061"]]]) == ["E1", "C0061"]
+    assert wire(["map", [[["String", "0061"], ["boolean", "true"]]]]) == ["M1", "S0061", "Ztrue"]
+    assert method_reference._java_types(
+        "a.B#m(I[CLjava/lang/CharSequence;[Ljava/lang/Integer;Ljava/util/Map;)Z"
+    ) == ["int", "[C", "java.lang.CharSequence", "[Ljava.lang.Integer;", "java.util.Map"]
+
+    assert outcome("R I7", "long") == ["return", "long", "7"]
+    assert outcome("R I7", "Integer") == ["return", "int", "7"]
+    assert outcome("R N", "String") == ["return", "null", None]
+    assert outcome("R Sd83dde00", "String") == ["return", "String", "d83dde00"]
+    assert outcome("R A2 I2 I-6", "int[]") == ["return", "int[]", ["2", "-6"]]
+    assert outcome("R A2 S0061 N", "String[]") == ["return", "String[]", ["0061", None]]
+    assert outcome("R E2 I2 I1", "Set") == ["return", "set", [["int", "1"], ["int", "2"]]]
+    assert outcome("R M1 S0061 J4", "Map") == [
+        "return",
+        "map",
+        [[["String", "0061"], ["long", "4"]]],
+    ]
+    assert outcome("T java.lang.IllegalStateException", "int") == [
+        "throw",
+        "java.lang.IllegalStateException",
+    ]
+    # A value with no typed form blocks the case. It never becomes an expected outcome.
+    assert outcome("R Ujava.lang.Object", "List") == ["blocked", "reference-type:java.lang.Object"]
+    assert outcome("R L1 L0", "List") == ["blocked", "reference-type"]
+    assert outcome("R I2147483648", "int") == ["blocked", "reference-type"]
+    assert outcome("R", "int") == ["blocked", "reference-type"]
+
+
+def _check(monkeypatch, capsys, bundle: Path, target: str, fixture: str, *dependencies: str):
+    args = ["harvest_equivalence_tests.py", "--target-class", target, "--java-fixture", fixture]
+    args += ["--check-evidence", str(bundle)]
+    for dependency in dependencies:
+        args += ["--dependency", dependency]
+    monkeypatch.setattr(sys, "argv", args)
+    capsys.readouterr()
+    code = harvester.main()
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_evidence_is_stale_when_java_or_python_changes(monkeypatch, capsys, tmp_path: Path) -> None:
+    java = tmp_path / "Ref.java"
+    java.write_text(_REF)
+    code, bundle, _, _ = _generate(monkeypatch, capsys, tmp_path, "Ref", "mix", str(java))
+    assert code == 0
+    assert _check(monkeypatch, capsys, bundle, "Ref", str(java)) == (
+        0,
+        {"signature": "demo.Ref#mix(III)I", "cases": 256, "state": "current", "reasons": []},
+    )
+
+    java.write_text(_REF + "\n")
+    code, report = _check(monkeypatch, capsys, bundle, "Ref", str(java))
+    assert (code, report["state"], report["reasons"]) == (1, "stale", ["java-changed"])
+
+    java.write_text(_REF.replace("a > b ? c : b", "a >= b ? c : b"))
+    code, report = _check(monkeypatch, capsys, bundle, "Ref", str(java))
+    assert (code, report["reasons"]) == (1, ["java-changed", "python-changed"])
+
+    # The same Java with another translation, such as after a j2py upgrade, is stale too.
+    java.write_text(_REF)
+    (bundle / "translated.py").write_text((bundle / "translated.py").read_text() + "# old\n")
+    (bundle / "j2py_runtime.py").write_text("")
+    record = json.loads((bundle / "cases.json").read_bytes())
+    record["translation"] = "0" * 64
+    record["dependencies"] = [["Gone", "0" * 64]]
+    (bundle / "cases.json").write_text(json.dumps(record))
+    code, report = _check(monkeypatch, capsys, bundle, "Ref", str(java))
+    assert (code, report["reasons"]) == (
+        1,
+        ["python-changed", "dependency-missing:Gone", "runtime-changed", "translation-changed"],
+    )
+
+    with pytest.raises(SystemExit):
+        _check(monkeypatch, capsys, bundle, "CharUtils", "CharUtils.java")
