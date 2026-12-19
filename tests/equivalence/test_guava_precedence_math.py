@@ -12,8 +12,8 @@ import hashlib
 
 import pytest
 
+from j2py.equivalence.method_replay import fingerprint as _fingerprint
 from tests.equivalence.harness import FIXTURES, load_translated_module, translate_rule_layer
-from tools.harvest.method_replay import fingerprint as _fingerprint
 
 JAVA_CLASS = "GuavaPrecedenceMath.java"
 surface = pytest.mark.equivalence_surface

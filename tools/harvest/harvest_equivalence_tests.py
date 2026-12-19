@@ -7,15 +7,21 @@ import argparse
 import ast
 import hashlib
 import json
-import re
 import sys
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from j2py.config.loader import ConfigLoader
+from j2py.equivalence import method_replay, methods
+from j2py.equivalence.methods import (
+    _is_static_method_declaration,
+    _method_declaration_name,
+    _target_class_fqn,
+    _target_class_node,
+)
+from j2py.equivalence.methods import method_signature as _method_signature
 from j2py.parse.java_ast import JavaNode, ParsedFile, parse_file
 from j2py.translate.node_utils import first_child_by_type
 from j2py.translate.rules.literals import translate_literal, translate_string_literal
@@ -293,18 +299,6 @@ def _resolve_java_fixture(java_fixture: str) -> Path:
     raise FileNotFoundError(f"Java fixture not found: {java_fixture}")
 
 
-def _target_class_fqn(parsed: ParsedFile, *, target_class: str) -> str:
-    if _target_class_node(parsed.root, target_class=target_class) is None:
-        raise ValueError(f"Target class {target_class!r} not found in {parsed.path}")
-    package_node = first_child_by_type(parsed.root, "package_declaration")
-    if package_node is None:
-        return target_class
-    package_name = first_child_by_type(package_node, "identifier", "scoped_identifier")
-    if package_name is None:
-        return target_class
-    return f"{package_name.text}.{target_class}"
-
-
 def _target_static_imports(parsed: ParsedFile, *, target_fqn: str) -> set[str]:
     methods: set[str] = set()
     for import_node in parsed.root.find_all("import_declaration"):
@@ -343,26 +337,6 @@ def _direct_target_method_names(parsed: ParsedFile, *, target_class: str) -> lis
         if _is_static_method_declaration(method)
         if (name := _method_declaration_name(method)) is not None
     ]
-
-
-def _is_static_method_declaration(method: JavaNode) -> bool:
-    modifiers = first_child_by_type(method, "modifiers")
-    return modifiers is not None and any(child.text == "static" for child in modifiers.children)
-
-
-def _target_class_node(root: JavaNode, *, target_class: str) -> JavaNode | None:
-    for class_node in root.find_all("class_declaration", "interface_declaration"):
-        name_node = class_node.child_by_field("name") or first_child_by_type(
-            class_node, "identifier", "type_identifier"
-        )
-        if name_node is not None and name_node.text == target_class:
-            return class_node
-    return None
-
-
-def _method_declaration_name(method: JavaNode) -> str | None:
-    name_node = method.child_by_field("name") or first_child_by_type(method, "identifier")
-    return name_node.text if name_node is not None else None
 
 
 def _is_test_method(method: JavaNode) -> bool:
@@ -552,83 +526,6 @@ def _skip(invocation: JavaNode, assertion_name: str, reason: str) -> SkippedAsse
     )
 
 
-_JVM_TYPES = {
-    "boolean": "Z",
-    "byte": "B",
-    "short": "S",
-    "char": "C",
-    "int": "I",
-    "long": "J",
-    **{
-        name: f"Ljava/lang/{name};"
-        for name in ("Boolean", "Byte", "Short", "Character", "Integer", "Long", "String")
-    },
-    "CharSequence": "Ljava/lang/CharSequence;",
-    **{name: f"Ljava/util/{name};" for name in ("List", "Set", "Map")},
-}
-
-
-def _method_replay() -> Any:
-    """Import the standalone replay module from a package or a script run."""
-    if __package__:
-        from tools.harvest import method_replay
-    else:
-        import method_replay
-    return method_replay
-
-
-def _erased(type_text: str) -> str:
-    return re.sub(r"<.*>", "", "".join(type_text.replace("final", "", 1).split()))
-
-
-def _method_signature(fixture: ParsedFile, *, target_class: str, selector: str) -> str:
-    """Resolve the erased JVM signature of one static method.
-
-    The selector is a method name, or a name with Java parameter types such as
-    ``toBoolean(String,String,String)`` to choose one overload.
-    """
-    blocked = _method_replay().Blocked
-    chosen = re.fullmatch(r"(\w+)(?:[(](.*)[)])?", "".join(selector.split()))
-    if not chosen:
-        raise ValueError(f"invalid method selector {selector!r}")
-    method_name = chosen.group(1)
-    wanted = None if chosen.group(2) is None else [t for t in chosen.group(2).split(",") if t]
-    class_node = _target_class_node(fixture.root, target_class=target_class)
-    body = first_child_by_type(class_node, "class_body") if class_node else None
-    methods = []
-    for method in body.named_children if body else []:
-        if method.type != "method_declaration" or _method_declaration_name(method) != method_name:
-            continue
-        parameters = method.child_by_field("parameters")
-        types = []
-        for parameter in parameters.named_children if parameters else []:
-            node = parameter.child_by_field("type")
-            types.append(
-                _erased(node.text)
-                if parameter.type == "formal_parameter" and node is not None
-                else _erased(parameter.text)
-            )
-        if wanted is None or wanted == types:
-            methods.append((method, types))
-    if not methods:
-        raise ValueError(f"method {selector!r} not found in {target_class}")
-    if len(methods) > 1:
-        raise blocked("ambiguous-overload")
-    method, types = methods[0]
-    if not _is_static_method_declaration(method):
-        raise blocked("not-static")
-    returns = method.child_by_field("type")
-    codes = []
-    for text in [_erased(returns.text) if returns else "unknown", *types]:
-        base, dimensions = text.replace("[]", ""), text.count("[]")
-        code = _JVM_TYPES.get(base)
-        if code is None or dimensions > 1 or (dimensions and code.startswith("Ljava/util/")):
-            raise blocked(f"unsupported-type:{text}")
-        codes.append("[" * dimensions + code)
-    owner = _target_class_fqn(fixture, target_class=target_class)
-    return f"{owner}#{method_name}({''.join(codes[1:])}){codes[0]}"
-
-
 def _typed_literal(kind: str, value: object) -> list[str | None]:
     """Type one harvested Python literal as a value of a Java type."""
     reference = kind[:1].isupper()
@@ -692,25 +589,6 @@ def _literal_cases(
     return cases
 
 
-def _reviewed_cases(path: Path, *, signature: str, java_digest: str) -> list[dict[str, object]]:
-    """Load reviewed synthetic cases pinned to one signature and Java source."""
-    reviewed = json.loads(path.read_bytes())
-    if reviewed.get("signature") != signature:
-        raise ValueError(f"{path.name} is not for {signature}")
-    if reviewed.get("java_sha256") != java_digest:
-        raise ValueError("review the changed Java source before execution")
-    cases = reviewed.get("cases")
-    if not isinstance(cases, list) or any(
-        not isinstance(case, dict)
-        or set(case) not in ({"origin", "inputs", "expected"}, {"origin", "domain", "expected"})
-        or not isinstance(case["origin"], list)
-        or case["origin"][:1] != ["synthetic"]
-        for case in cases
-    ):
-        raise ValueError(f"{path.name} needs synthetic cases with origin, inputs and expected")
-    return cases
-
-
 def _verify_method(
     *,
     method_name: str,
@@ -724,12 +602,6 @@ def _verify_method(
     jvm: dict[str, str | None] | None = None,
 ) -> int:
     """Compare one isolated method with independent expected results and export a bundle."""
-    from j2py import __version__
-    from j2py.config.default import EXCEPTION_MAP
-    from j2py.pipeline import _config_fingerprint, translate_file
-    from j2py.translate.runtime import runtime_module_source
-
-    method_replay = _method_replay()
     fixture_path = _resolve_java_fixture(java_fixture)
     try:
         signature = _method_signature(
@@ -740,87 +612,29 @@ def _verify_method(
         return 2
     _, params, returns = method_replay.parse_signature(signature)
     python_name = translate_method_name(signature.partition("#")[2].partition("(")[0])
-    java_digest = hashlib.sha256(fixture_path.read_bytes()).hexdigest()
     cases: list[dict[str, object]] = []
     if literals is not None:
         cases += _literal_cases(literals, python_name=python_name, params=params, returns=returns)
-    if reviewed is not None:
-        cases += _reviewed_cases(reviewed, signature=signature, java_digest=java_digest)
-    summary = None
-    if generate:
-        generated, summary = method_replay.boundaries(signature)
-        cases += generated
+    attempts, record = methods.verify_method(
+        signature=signature,
+        fixture_path=fixture_path,
+        cfg=_CFG,
+        destination=destination,
+        cases=cases,
+        reviewed=reviewed,
+        dependencies=[_resolve_java_fixture(dependency) for dependency in dependencies],
+        generate=generate,
+        jvm=jvm,
+    )
+    if summary := record.get("generated"):
         note = "sampled from" if summary["sampled"] == "true" else "all of"
         print(
             f"generated {summary['count']} boundary cases, {note} {summary['space']} combinations",
             file=sys.stderr,
         )
-    if not cases:
-        raise ValueError(f"no literal, reviewed or generated case for {signature}")
-    reference = None
-    unknown = [case for case in cases if case["expected"] == method_replay.UNKNOWN]
-    if jvm is not None and unknown:
-        if __package__:
-            from tools.harvest import method_reference
-        else:
-            import method_reference
-
-        sources = [fixture_path, *(_resolve_java_fixture(d) for d in dependencies)]
-        try:
-            reference, outcomes = method_reference.capture(
-                signature, sources, [case["inputs"] for case in unknown], **jvm
-            )
-        except method_reference.Unavailable as exc:
-            # A missing JDK leaves the cases blocked. It is not a failure of the method.
-            reference = {"kind": "jvm", "unavailable": str(exc)}
-            outcomes = [["blocked", str(exc)]] * len(unknown)
-            print(f"no JVM reference: {exc}", file=sys.stderr)
-        for case, outcome in zip(unknown, outcomes, strict=True):
-            if outcome[0] == "blocked":
-                case["reference"] = outcome
-            else:
-                case["expected"], case["reference"] = outcome, ["jvm"]
-    for case in cases:
-        next(method_replay.expand(case, params, returns))
-    translated = translate_file(fixture_path, cfg=_CFG, use_llm=False, validate=False)
-    files = {"translated.py": translated.python_source}
-    manifest = []
-    for dependency in dependencies:
-        path = _resolve_java_fixture(dependency)
-        name = f"dependencies/{path.stem}.py"
-        if name in files or path.stem == target_class:
-            raise ValueError(f"duplicate dependency {path.stem}")
-        files[name] = translate_file(path, cfg=_CFG, use_llm=False, validate=False).python_source
-        manifest.append([path.stem, hashlib.sha256(path.read_bytes()).hexdigest()])
-    record = {
-        "schema": method_replay.SCHEMA,
-        "signature": signature,
-        "python": [target_class, python_name],
-        "java_sha256": java_digest,
-        "dependencies": manifest,
-        "exceptions": sorted([java, python] for java, python in EXCEPTION_MAP.items()),
-        "translation": method_replay.fingerprint(
-            "translation", [__version__, _config_fingerprint(_CFG), "rule-only", "no-validation"]
-        ),
-        "cases": cases,
-    }
-    if summary:
-        record["generated"] = summary
-    if reference:
-        record["reference"] = reference
-    destination.mkdir(parents=True, exist_ok=False)
-    (destination / "dependencies").mkdir()
-    for name, text in {
-        **files,
-        "j2py_runtime.py": runtime_module_source(),
-        "cases.json": json.dumps(record, indent=2),
-        "replay.py": Path(method_replay.__file__).read_text(encoding="utf-8"),
-    }.items():
-        (destination / name).write_bytes(text.encode("utf-8"))
-    attempts = method_replay.replay(destination)
-    report = json.dumps(attempts, indent=2)
-    (destination / "attempts.json").write_text(report, encoding="utf-8")
-    print(report)
+    if unavailable := record.get("reference", {}).get("unavailable"):
+        print(f"no JVM reference: {unavailable}", file=sys.stderr)
+    print(json.dumps(attempts, indent=2))
     states = {a["state"] for a in attempts}
     return 2 if "blocked" in states else int("divergent" in states)
 
@@ -829,57 +643,15 @@ def _check_evidence(
     bundle: Path, *, target_class: str, java_fixture: str, dependencies: list[str]
 ) -> int:
     """Report whether a verification bundle still describes the current Java and Python."""
-    from j2py import __version__
-    from j2py.pipeline import _config_fingerprint, translate_file
-    from j2py.translate.runtime import runtime_module_source
-
-    method_replay = _method_replay()
-    record = json.loads((bundle / "cases.json").read_bytes())
-    if record.get("schema") != method_replay.SCHEMA or record["python"][0] != target_class:
-        raise ValueError(f"{bundle} is not a verification bundle for {target_class}")
-
-    def digest(data: bytes) -> str:
-        return hashlib.sha256(data).hexdigest()
-
-    def translated(path: Path) -> bytes:
-        source = translate_file(path, cfg=_CFG, use_llm=False, validate=False).python_source
-        return source.encode("utf-8")
-
-    fixture_path = _resolve_java_fixture(java_fixture)
-    reasons = []
-    if digest(fixture_path.read_bytes()) != record["java_sha256"]:
-        reasons.append("java-changed")
-    if translated(fixture_path) != (bundle / "translated.py").read_bytes():
-        reasons.append("python-changed")
-    current = {path.stem: path for path in map(_resolve_java_fixture, dependencies)}
-    for name, java_digest in record.get("dependencies", []):
-        if name not in current:
-            reasons.append(f"dependency-missing:{name}")
-        elif (
-            digest(current[name].read_bytes()) != java_digest
-            or translated(current[name]) != (bundle / "dependencies" / f"{name}.py").read_bytes()
-        ):
-            reasons.append(f"dependency-changed:{name}")
-    reasons += [
-        f"dependency-added:{name}"
-        for name in sorted(set(current) - set(dict(record.get("dependencies", []))))
-    ]
-    if runtime_module_source().encode("utf-8") != (bundle / "j2py_runtime.py").read_bytes():
-        reasons.append("runtime-changed")
-    translation = method_replay.fingerprint(
-        "translation", [__version__, _config_fingerprint(_CFG), "rule-only", "no-validation"]
+    report = methods.check_evidence(
+        bundle,
+        target_class=target_class,
+        fixture_path=_resolve_java_fixture(java_fixture),
+        cfg=_CFG,
+        dependencies=[_resolve_java_fixture(dependency) for dependency in dependencies],
     )
-    if translation != record["translation"]:
-        reasons.append("translation-changed")
-    report = {
-        "signature": record["signature"],
-        "cases": len(record["cases"]),
-        # Stale evidence says nothing about the current code, so its cases are untested.
-        "state": "stale" if reasons else "current",
-        "reasons": reasons,
-    }
     print(json.dumps(report, indent=2))
-    return int(bool(reasons))
+    return int(report["state"] == "stale")
 
 
 def main() -> int:

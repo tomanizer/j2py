@@ -15,11 +15,9 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
 
-if __package__:
-    from tools.harvest import method_replay
-else:  # The harvester was started as a script.
-    import method_replay
+from j2py.equivalence import method_replay
 
 DRIVER = "J2pyReference"
 TIMEOUT = 10
@@ -239,7 +237,7 @@ def _scalar(tag: str, payload: str | None) -> str:
     return "N" if payload is None else _LETTERS[tag] + payload
 
 
-def _wire(value: list) -> list[str]:
+def _wire(value: list[Any]) -> list[str]:
     """Encode one typed value as driver tokens."""
     tag, payload = value
     if tag == "null":
@@ -258,7 +256,7 @@ def _wire(value: list) -> list[str]:
     return [_scalar(tag, payload)]
 
 
-def _read(tokens: list[str]) -> list:
+def _read(tokens: list[str]) -> list[Any]:
     """Decode the next driver value into a typed value. Arrays come back as an "array" pair."""
     token = tokens.pop(0)
     letter, body = token[0], token[1:]
@@ -276,7 +274,7 @@ def _read(tokens: list[str]) -> list:
     return [{"A": "array", "L": "list", "E": "set", "M": "map"}[letter], entries]
 
 
-def _outcome(line: str, returns: str) -> list:
+def _outcome(line: str, returns: str) -> list[Any]:
     """Turn one driver row into an expected outcome for the declared return type."""
     tokens = line.split(" ")
     if tokens[0] == "T":
@@ -303,11 +301,11 @@ def _digest(entry: str) -> list[str]:
 def capture(
     signature: str,
     sources: list[Path],
-    inputs: list[list],
+    inputs: list[list[Any]],
     *,
     classpath: str | None = None,
     sourcepath: str | None = None,
-) -> tuple[dict[str, object], list[list]]:
+) -> tuple[dict[str, object], list[list[Any]]]:
     """Compile the Java sources, call the method once per input and return the outcomes.
 
     Each outcome is a return, a throw or ``["blocked", reason]``. Raises ``Unavailable``
@@ -317,7 +315,7 @@ def capture(
     owner, _, rest = signature.partition("#")
     _, _, returns = method_replay.parse_signature(signature)
     lines = [" ".join(token for value in point for token in _wire(value)) for point in inputs]
-    outcomes: list[list] = []
+    outcomes: list[list[Any]] = []
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         driver = root / f"{DRIVER}.java"

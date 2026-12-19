@@ -18,6 +18,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any, cast
 
 SCHEMA = "j2py.method.v1"
 TIMEOUT = 10
@@ -255,7 +256,7 @@ def _pair(value: object) -> tuple[str, object]:
     return value[0], value[1]
 
 
-def _element(value: object) -> list | None:
+def _element(value: object) -> list[Any] | None:
     """Validate one entry of a collection, whose Java type the signature erases."""
     tag, payload = _pair(value)
     if value == _NULL:
@@ -265,7 +266,7 @@ def _element(value: object) -> list | None:
     return _scalar(tag, payload)
 
 
-def neutral(kind: str, value: object) -> list | None:
+def neutral(kind: str, value: object) -> list[Any] | None:
     """Validate a typed value against a Java type. Return its width-free comparison form."""
     tag, payload = _pair(value)
     if value == _NULL:
@@ -278,7 +279,7 @@ def neutral(kind: str, value: object) -> list | None:
         if kind == "Map":
             if any(type(entry) is not list or len(entry) != 2 for entry in payload):
                 raise ValueError("a map needs key and value pairs")
-            entries: list = [[_element(k), _element(v)] for k, v in payload]
+            entries: list[Any] = [[_element(k), _element(v)] for k, v in payload]
             keys = [json.dumps(k) for k, _ in entries]
         else:
             entries = [_element(entry) for entry in payload]
@@ -302,7 +303,7 @@ def neutral(kind: str, value: object) -> list | None:
     return _scalar(tag, payload)
 
 
-def _conforms(value: list | None, kind: str) -> bool:
+def _conforms(value: list[Any] | None, kind: str) -> bool:
     """Whether an observed Python value is a legal value of the Java type."""
     if value is None:
         return kind not in _VALUE_TYPES
@@ -310,7 +311,7 @@ def _conforms(value: list | None, kind: str) -> bool:
     kind = _UNBOXED.get(kind, kind)
     if kind in _BITS:
         limit = 2 ** (_BITS[kind] - 1)
-        return tag == "integer" and -limit <= int(payload) < limit
+        return bool(tag == "integer" and -limit <= int(payload) < limit)
     if kind in ("boolean", "char", "String"):
         return tag == ("boolean" if kind == "boolean" else "string") and (
             kind != "char" or len(payload) == 4
@@ -323,7 +324,7 @@ def _conforms(value: list | None, kind: str) -> bool:
     )
 
 
-def _typed(value: list | None, kind: str) -> list:
+def _typed(value: list[Any] | None, kind: str) -> list[Any]:
     """Write an observed value as a typed pair. Collection entries get the narrowest type."""
     if value is None:
         return list(_NULL)
@@ -332,18 +333,20 @@ def _typed(value: list | None, kind: str) -> list:
         return [kind, [None if entry is None else entry[1] for entry in payload]]
     if kind in ("List", "Set", "Map"):
 
-        def entry(item: list | None) -> list:
+        def entry(item: list[Any] | None) -> list[Any]:
             if item is None:
                 return list(_NULL)
             narrow = "int" if item[0] == "integer" and _conforms(item, "int") else "long"
             return [{"integer": narrow, "string": "String"}.get(item[0], item[0]), item[1]]
 
-        typed: list = [[entry(i[0]), entry(i[1])] if kind == "Map" else entry(i) for i in payload]
+        typed: list[Any] = [
+            [entry(i[0]), entry(i[1])] if kind == "Map" else entry(i) for i in payload
+        ]
         return [tag, typed if kind == "List" else sorted(typed, key=json.dumps)]
     return [_UNBOXED.get(kind, kind), payload]
 
 
-def expand(case: dict, params: list[str], returns: str) -> Iterator[list[list]]:
+def expand(case: dict[str, Any], params: list[str], returns: str) -> Iterator[list[list[Any]]]:
     """Yield the typed inputs of a case, or of every point in its domain, in order."""
     expected = case["expected"]
     if expected == UNKNOWN and case.get("origin", [""])[0] == "generated" and "inputs" in case:
@@ -363,7 +366,7 @@ def expand(case: dict, params: list[str], returns: str) -> Iterator[list[list]]:
     axes = case["inputs"] if "inputs" in case else case["domain"]
     if type(axes) is not list or len(axes) != len(params):
         raise ValueError("inputs do not match the signature")
-    spans: list = []
+    spans: list[Any] = []
     for axis, kind in zip(axes, params, strict=True):
         if type(axis) is list and len(axis) == 3 and "domain" in case and kind in _VALUE_TYPES:
             if axis[0] != kind:
@@ -389,7 +392,7 @@ _EDGE_CHARS = ["0000", "0020", "0030", "0041", "0061", "007f", "0080", "d800", "
 _EDGE_STRINGS = ["", "0020", "0030", "0041", "0061", "d83dde00", "d83d", "de00"]
 
 
-def _edges(kind: str) -> list[list]:
+def _edges(kind: str) -> list[list[Any]]:
     """Return the boundary values of one parameter type, in a fixed order."""
     if kind.endswith("[]"):
         payloads = [value[1] for value in _edges(kind[:-2])]
@@ -407,7 +410,7 @@ def _edges(kind: str) -> list[list]:
     return ([] if kind in _VALUE_TYPES else [list(_NULL)]) + [[base, value] for value in values]
 
 
-def boundaries(signature: str) -> tuple[list[dict], dict]:
+def boundaries(signature: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Derive boundary cases from the parameter types alone, with no randomness.
 
     Every boundary value of every parameter appears at least once. Further combinations
@@ -435,7 +438,7 @@ def boundaries(signature: str) -> tuple[list[dict], dict]:
         chosen = sorted(picked)
     cases = []
     for index in chosen:
-        inputs: list = []
+        inputs: list[Any] = []
         for axis in reversed(axes):
             index, position = divmod(index, len(axis))
             inputs.insert(0, axis[position])
@@ -492,7 +495,7 @@ class _DropImports(ast.NodeTransformer):
 
 def _class_members(cls: ast.ClassDef, name: str) -> tuple[list[ast.FunctionDef], list[ast.stmt]]:
     methods = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == name]
-    constants = [
+    constants: list[ast.stmt] = [
         n
         for n in cls.body
         if isinstance(n, ast.Assign | ast.AnnAssign)
@@ -519,7 +522,9 @@ def slice_method(
     before: dict[str, set[str]] = {}
     runtime: set[str] = set()
     missing: dict[str, str] = {}
-    target, constants = _class_members(modules[""].classes.get(owner, ast.ClassDef(body=[])), name)
+    target, constants = _class_members(
+        modules[""].classes.get(owner, cast(ast.ClassDef, ast.parse("class _: pass").body[0])), name
+    )
     if not target:
         raise Blocked("method-not-found")
     # An overloaded Java method becomes typing stubs followed by one dispatcher.
@@ -549,12 +554,13 @@ def slice_method(
                     raise Blocked(label)
                 methods[-1].decorator_list = []
             elif len(constants) == 1 and not methods and getattr(constants[0], "value", None):
-                node = ast.Assign(targets=[ast.Name(member, ast.Store())], value=constants[0].value)
+                constant: Any = constants[0].value  # type: ignore[attr-defined]  # checked above
+                node = ast.Assign(targets=[ast.Name(member, ast.Store())], value=constant)
                 literal = all(
                     isinstance(
                         n, ast.Constant | ast.UnaryOp | ast.BinOp | ast.operator | ast.unaryop
                     )
-                    for n in ast.walk(constants[0].value)
+                    for n in ast.walk(constant)
                 )
                 for other in cls.body:
                     if other is constants[0] or isinstance(other, ast.FunctionDef | ast.ClassDef):
@@ -684,7 +690,7 @@ def slice_method(
 class Stopped(Exception):
     """The child was killed. Carries the reason and the rows it had completed."""
 
-    def __init__(self, reason: str, limits: list[str], rows: list[list[str]]) -> None:
+    def __init__(self, reason: str, limits: list[str], rows: list[list[Any]]) -> None:
         super().__init__(reason)
         self.reason, self.limits, self.rows = reason, limits, rows
 
@@ -701,8 +707,8 @@ def _resident(pid: int) -> int:
 
 
 def _execute(
-    runtime: bytes, job: dict, timeout: float = TIMEOUT
-) -> tuple[list[str], list[list[str]]]:
+    runtime: bytes, job: dict[str, Any], timeout: float = TIMEOUT
+) -> tuple[list[str], list[list[Any]]]:
     """Run the inputs of a job in a single child. Return its limits and completed rows."""
     job = dict(
         job, builtins=sorted(_BUILTINS), denied=_DENIED.split(), cpu=int(TIMEOUT) + 2, memory=MEMORY
@@ -746,7 +752,7 @@ def _execute(
     return limits, rows
 
 
-def replay(root: Path) -> list[dict]:
+def replay(root: Path) -> list[dict[str, Any]]:
     """Recompute identities and execute every case. Never trust a saved verdict."""
     record = json.loads((root / "cases.json").read_bytes())
     if record["schema"] != SCHEMA or not record["cases"]:
@@ -761,10 +767,10 @@ def replay(root: Path) -> list[dict]:
     for class_name, java_digest in record.get("dependencies", []):
         if class_name in sources or not re.fullmatch(r"\w+", class_name):
             raise ValueError("invalid dependency manifest")
-        generated = (root / "dependencies" / f"{class_name}.py").read_bytes()
-        sources[class_name] = generated.decode("utf-8")
+        dependency = (root / "dependencies" / f"{class_name}.py").read_bytes()
+        sources[class_name] = dependency.decode("utf-8")
         manifest.append([f"{class_name}.java", java_digest])
-        manifest.append([f"{class_name}.py", hashlib.sha256(generated).hexdigest()])
+        manifest.append([f"{class_name}.py", hashlib.sha256(dependency).hexdigest()])
     dependencies = fingerprint("dependencies", sorted(manifest))
     exceptions = sorted(record.get("exceptions", []))
     reference = record.get("reference")
@@ -811,8 +817,8 @@ def replay(root: Path) -> list[dict]:
         pass
 
     def run(
-        inputs: list, timeout: float = TIMEOUT, **options
-    ) -> tuple[list[str], list[list[str]], str]:
+        inputs: list[Any], timeout: float = TIMEOUT, **options: Any
+    ) -> tuple[list[str], list[list[Any]], str]:
         """Execute typed inputs in one child. Return limits, rows and why any row is missing."""
         if method is None:
             return [], [], blocked
@@ -834,15 +840,15 @@ def replay(root: Path) -> list[dict]:
             return [], [], type(exc).__name__
 
     # Generated inputs share children. One that stalls is blocked and the rest resume.
-    shared: dict[int, tuple[list[str], list[list[str]], str]] = {}
+    shared: dict[int, tuple[list[str], list[list[Any]], str]] = {}
     pending = [n for n, case in enumerate(record["cases"]) if case in generated]
     while pending:
         limits, rows, reason = run(
             [points[n][0] for n in pending], flush=True, timeout=GENERATED_TIMEOUT
         )
         rows = rows[: len(pending)]
-        for n, row in zip(pending, rows, strict=False):
-            shared[n] = (limits, [row], reason)
+        for n, done in zip(pending, rows, strict=False):
+            shared[n] = (limits, [done], reason)
         if method is None or len(rows) < len(pending):
             shared[pending[len(rows)]] = (limits, [], reason)
         pending = pending[len(rows) + 1 :]
@@ -853,7 +859,7 @@ def replay(root: Path) -> list[dict]:
         results = []
         for index, point in enumerate(inputs):
             case_id = fingerprint("case", [signature_id, fingerprint("inputs", point), outcome_id])
-            result: dict = {
+            result: dict[str, Any] = {
                 "inputs": point,
                 "case_id": case_id,
                 "run_key": fingerprint("run", [case_id, implementation, policy]),

@@ -119,6 +119,37 @@ j2py compare SomeClass.java --editor cursor --no-llm
 j2py compare SomeClass.java --no-open --no-llm
 ```
 
+## `j2py verify`
+
+Show which static methods of a Java file or directory are verified, divergent, blocked
+or untested. See [Equivalence testing](EQUIVALENCE_TESTING.md#verify-a-file-or-directory).
+
+```bash
+j2py verify src/main/java/demo/Calc.java
+j2py verify src/main/java/demo --execute --export-tests build/j2py-tests --report verify.html
+```
+
+Without `--execute` nothing is translated or run. Each method with supported types
+is listed as untested, and the others as blocked with the reason.
+
+Options:
+
+| Option | Meaning |
+|--------|---------|
+| `--execute` | Run each translated static method in isolated child processes. Needs `--export-tests`. |
+| `--export-tests` | New or empty directory. Gets one standalone pytest bundle per method and `verification.json`. |
+| `--jvm-reference` | Take expected outcomes from the original Java in a local JVM. |
+| `--jvm-sourcepath`, `--jvm-classpath` | Where the JVM finds the other classes the Java needs. |
+| `--dependency` | Java source of a class the methods use. Repeatable. |
+| `--cases-dir` | Directory of reviewed case files named `<Class>.<method>.json`. |
+| `--config`, `-c` | Extra config file. |
+| `--json` | Write the summary as JSON. |
+| `--report` | Write the summary as HTML. |
+
+The command exits 1 when a method is divergent and 2 for invalid options. Blocked
+and untested methods exit 0. The states are behavioural evidence. They never change
+translation confidence or a review decision.
+
 ## `j2py watch`
 
 Watch Java sources and re-translate changes until interrupted.

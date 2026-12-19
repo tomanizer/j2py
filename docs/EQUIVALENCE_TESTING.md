@@ -478,6 +478,48 @@ provenance, and obtain consent before running isolated code with a timeout.
 Never execute code embedded in a record or regenerate the oracle from Python.
 Only export inputs approved for retention. Digests alone cannot replay a case.
 
+### Verify a file or directory
+
+`j2py verify` runs the checks below for every static method of a Java file or
+directory and summarises one state per method (#889). Execution is opt-in.
+
+```bash
+j2py verify tests/fixtures/equivalence/CharUtils.java \
+  --execute --export-tests /tmp/j2py-char-tests \
+  --jvm-reference --jvm-sourcepath .corpus/commons-lang/src/main/java \
+  --cases-dir tests/fixtures/equivalence/cases \
+  --report /tmp/j2py-char.html
+```
+
+Each method runs on [generated boundary inputs](#generated-boundary-inputs) and on a
+reviewed case file named `<Class>.<method>.json` in `--cases-dir`, if its signature
+matches. `--jvm-reference` supplies the expected outcome of the generated inputs.
+Each method gets its own bundle under `--export-tests`, named `<Class>.<method>` with
+a signature suffix for overloads.
+
+| Method state | Meaning |
+|---|---|
+| verified | Every compared input matched, and at least one was compared. |
+| divergent | At least one input differs. This outranks every other state. |
+| blocked | No difference was found, and at least one input or the whole method could not be checked. |
+| untested | Nothing was compared: not executed, or no expected outcome exists. |
+
+The input counts per case state are always shown beside the method state. Verified is
+not a claim about inputs that were not run. For each divergence the command and the
+HTML report show the input, the expected Java outcome, the observed Python outcome and
+the `pytest <bundle>/replay.py` command that reproduces it. Up to five are listed per
+method. The rest are in `attempts.json`.
+
+`verification.json` in the export directory and `--json` hold the same summary with
+schema `j2py.verification.v1`. The summary is separate from translation confidence,
+coverage, incremental state and human review decisions, and changes none of them.
+Only `--dependency` sources are resolved. Other classes block the inputs that reach
+them. Instance methods are not listed.
+
+On `CharUtils` with a JDK 11 reference, 16 of 23 static methods are verified, 5 are
+divergent and 2 are blocked. One divergence is `toChar("\ud83d\ude00")`: Java returns
+the first UTF-16 unit and the translation returns the whole code point.
+
 ### Verify one method
 
 Verification is a developer command for one static method whose parameters and

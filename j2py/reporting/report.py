@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from html import escape
 from pathlib import Path
+from typing import Any
 
 from j2py.llm.review import LlmReviewFinding
 from j2py.pipeline import TranslationResult
@@ -79,6 +80,91 @@ def render_translation_report(inputs: list[ReportInput], *, title: str) -> str:
     {sections}
   </section>
 </main>
+</body>
+</html>
+"""
+
+
+def write_verification_report(
+    path: Path,
+    summary: dict[str, Any],
+    *,
+    bundles: Path | None = None,
+    title: str = "j2py method verification",
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_verification_report(summary, bundles=bundles, title=title))
+
+
+def render_verification_report(
+    summary: dict[str, Any], *, bundles: Path | None = None, title: str
+) -> str:
+    """Render method verification states. They stay apart from confidence and review."""
+    from j2py.equivalence.methods import STATES, show
+
+    totals = summary["totals"]
+    metrics = "".join(_metric(state, str(totals[state])) for state in STATES)
+    rows, details = [], []
+    for method in summary["methods"]:
+        counts = ", ".join(f"{count} {state}" for state, count in sorted(method["inputs"].items()))
+        if method["sampled"]:
+            counts += " (sampled)"
+        state, name = escape(method["state"]), escape(method["method"])
+        rows.append(
+            f'<tr data-state="{state}"><td><code>{name}</code></td>'
+            f'<td><span class="state {state}">{state}</span></td>'
+            f"<td>{escape(counts)}</td><td>{escape(method['reason'] or '')}</td></tr>"
+        )
+        for difference in method["divergences"]:
+            inputs = escape(", ".join(show(value) for value in difference["inputs"]))
+            expected = escape(show(difference["expected"]))
+            observed = escape(show(difference["observed"]))
+            test = escape(str((bundles or Path()) / method["bundle"] / "replay.py"))
+            details.append(
+                f'<article class="divergence"><h2><code>{name}</code></h2><dl>'
+                f"<dt>Input</dt><dd><code>{inputs}</code></dd>"
+                f"<dt>Expected (Java)</dt><dd><code>{expected}</code></dd>"
+                f"<dt>Observed (Python)</dt><dd><code>{observed}</code>"
+                f" <span>{escape(difference['reason'])}</span></dd>"
+                f"<dt>Reproduce</dt><dd><code>pytest {test}</code></dd></dl></article>"
+            )
+    note = (
+        "Methods were run on boundary inputs and reviewed cases."
+        if summary["executed"]
+        else "Nothing was run. Every supported method is untested."
+    )
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{escape(title)}</title>
+<style>
+{_REPORT_CSS}
+{_VERIFICATION_CSS}
+</style>
+</head>
+<body>
+<header>
+  <h1>{escape(title)}</h1>
+  <span class="score">{totals["verified"]} of {len(summary["methods"])} methods verified</span>
+</header>
+<div class="verification">
+  <p>{escape(note)} These states are behavioural evidence. They are separate from
+  translation confidence and from human review decisions. Verified means every compared
+  input matched. It is not a claim about other inputs.</p>
+  <section class="metrics">{metrics}</section>
+  <table>
+    <thead><tr><th>Method</th><th>State</th><th>Inputs</th><th>Reason</th></tr></thead>
+    <tbody>
+    {"".join(rows)}
+    </tbody>
+  </table>
+  <section class="divergences">
+    <h3>Divergences</h3>
+    {"".join(details) or "<p>None found.</p>"}
+  </section>
+</div>
 </body>
 </html>
 """
@@ -396,6 +482,38 @@ def _dashboard_review_cell(item: StateEntry) -> str:
         return "error"
     return str(item.llm_review_count)
 
+
+_VERIFICATION_CSS = """
+.verification { margin: 0 auto; max-width: 1100px; padding: 20px; }
+.verification .metrics { display: grid; gap: 12px; grid-template-columns: repeat(4, 1fr); }
+.verification .metrics article {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px;
+}
+.verification .metrics span { color: var(--muted); display: block; text-transform: capitalize; }
+.verification .metrics strong { font-size: 22px; }
+.verification table {
+  background: var(--panel); border: 1px solid var(--line); border-collapse: collapse;
+  margin: 16px 0; width: 100%;
+}
+.verification th, .verification td {
+  border-bottom: 1px solid var(--line); padding: 8px 10px; text-align: left;
+  vertical-align: top;
+}
+.verification code { overflow-wrap: anywhere; }
+.state { border-radius: 999px; font-weight: 600; padding: 2px 10px; }
+.state.verified { background: #e7f6ed; color: #17603a; }
+.state.divergent { background: #ffe1df; color: #8f1d14; }
+.state.blocked { background: #fff4d8; color: #6b4a00; }
+.state.untested { background: #eceff3; color: #4a5565; }
+.divergence {
+  background: var(--panel); border: 1px solid var(--line); border-left: 4px solid #c0392b;
+  border-radius: 6px; margin: 12px 0; padding: 12px;
+}
+.divergence dl { display: grid; gap: 6px 14px; grid-template-columns: 150px 1fr; margin: 10px 0 0; }
+.divergence dt { color: var(--muted); }
+.divergence dd { margin: 0; }
+.divergence dd span { color: var(--muted); margin-left: 8px; }
+"""
 
 _REPORT_CSS = """
 :root {

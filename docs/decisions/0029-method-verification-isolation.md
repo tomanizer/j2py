@@ -83,4 +83,4 @@ translation, assessment or review.
 - [docs/EQUIVALENCE_TESTING.md](../EQUIVALENCE_TESTING.md), "Verify one method"
 - [PEP 578](https://peps.python.org/pep-0578/), which states that audit hooks
   are not a sandbox
-- `tools/harvest/method_replay.py`
+- `j2py/equivalence/method_replay.py`

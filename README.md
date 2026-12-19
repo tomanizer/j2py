@@ -57,6 +57,8 @@ Deterministic support today includes:
 - structured diagnostics, confidence scoring, validation, post-LLM structural
   verification, and optional Anthropic, Gemini, or OpenAI-compatible completion
 - side-by-side Java/Python review via `j2py compare`
+- opt-in behavioural verification of static methods via `j2py verify`, with a
+  standalone pytest bundle per method
 - rule-only project assessment via `j2py doctor` with JSON/HTML reports and conservative
   config suggestions
 

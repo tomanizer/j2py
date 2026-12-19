@@ -32,6 +32,13 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   literal and reviewed cases untouched. `--check-evidence` reports a bundle as stale
   when the Java source, its translation, a dependency, the runtime or the j2py
   version changed (#888).
+- `j2py verify <path>` lists every static method as verified, divergent, blocked or
+  untested. With `--execute --export-tests <dir>` it runs them in isolated child
+  processes and writes one standalone pytest bundle per method. Each divergence shows
+  its input, the expected Java outcome, the observed Python outcome and the test that
+  reproduces it. `--report` renders the same states as HTML. The states stay separate
+  from confidence and review decisions. The verification engine moved from
+  `tools/harvest/` to `j2py/equivalence/` (#889).
 
 ## 0.10.0 - 2026-12-18
 
