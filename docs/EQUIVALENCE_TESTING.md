@@ -335,8 +335,8 @@ expected value or exception, observed result and source/output digests per case.
 Keep matching, divergent, untested and blocked results distinct. Record human
 acceptance separately so approval cannot erase a discrepancy.
 
-The [first pilot](#run-the-expandedcapacity-pilot) compares a literal case and
-a synthetic boundary with translated Python and exports a pytest regression. Require
+[Method verification](#verify-one-method) compares literal cases and reviewed
+synthetic cases with one translated method and exports a pytest regression. Require
 explicit consent and isolation for executing project code. Ordinary assessment
 must remain static. Changing either implementation invalidates prior evidence.
 
@@ -344,7 +344,8 @@ must remain static. Changing either implementation invalidates prior evidence.
 
 This design extends [ADR 0014](decisions/0014-equivalence-differential-testing.md).
 The executable example lives in `tests/equivalence/test_guava_precedence_math.py`.
-It runs a trusted fixture. The opt-in pilot in #869 exports a pytest regression for this fixture. No new code runs during translation, assessment or review.
+It runs a trusted fixture. Opt-in [method verification](#verify-one-method) exports a
+pytest regression (#869, #884). No new code runs during translation, assessment or review.
 
 #### One case, one observation
 
@@ -368,7 +369,8 @@ names and line numbers can change independently of the Java signature.
 
 V1 targets pure static methods. Keep positional arguments in declaration order.
 Use typed pairs with a canonical string payload for signed int or long (decimal,
-no leading zeros or plus sign), boolean (true or false), and String (exact UTF-16
+no leading zeros or plus sign), boolean (true or false), char (one UTF-16 unit as
+lowercase four-digit hex, so `["char","0041"]` is `'A'`), and String (exact UTF-16
 units as lowercase four-digit hex per unit, no normalization). Represent a null
 reference by `["null",null]`. Validate types and ranges against the descriptor.
 Block unsupported values, including floating point and mutable objects, until
@@ -428,6 +430,18 @@ An approval cannot turn a divergence into a match or transfer to a new attempt.
 Report counts by state alongside raw coverage and F4 review confidence. Never
 promote a case result to a claim about every input of a method.
 
+#### Reviewed domains
+
+A reviewed case may replace `inputs` with `domain`. Each parameter is a typed pair
+or an inclusive range such as `["char","0000","007f"]`, and every point shares one
+expected outcome. Points expand in declaration order with the last parameter varying
+fastest. A domain holds at most 1,048,576 points. Each point keeps its own case ID
+and run key. One attempt row records the domain, the point count, counts by state
+and H("cases", ordered case IDs), with run key H("run", [cases ID, implementation
+ID, policy digest]). Its state is divergent if any point diverges, otherwise blocked
+if any point is blocked, otherwise match. The row lists the first five points that
+did not match in full. A domain row claims only the points it lists.
+
 #### Replay the literal
 
 Run `make test-equivalence` without a JVM or provider. The fixture translates
@@ -443,43 +457,74 @@ provenance, and obtain consent before running isolated code with a timeout.
 Never execute code embedded in a record or regenerate the oracle from Python.
 Only export inputs approved for retention. Digests alone cannot replay a case.
 
-### Run the expandedCapacity pilot
+### Verify one method
 
-From the repository root, choose a new directory for the retained files. This
-developer command explicitly authorizes execution of one reviewed fixture.
-The normal harvester still only drafts tests. This pilot leaves translation
-confidence, coverage, incremental state and human review decisions unchanged.
+Verification is a developer command for one static method whose parameters and
+return type are `int`, `long`, `boolean` or `char` (#884). It needs an explicit
+`--verify-method` and a new directory for the retained files. The normal harvester
+still only drafts tests. Verification leaves translation confidence, coverage,
+incremental state and human review decisions unchanged.
 
 ```bash
 uv run --extra test python -m tools.harvest.harvest_equivalence_tests \
   --test-source tests/fixtures/equivalence/junit/GuavaPrecedenceMathTest.java \
   --target-class GuavaPrecedenceMath --java-fixture GuavaPrecedenceMath.java \
-  --verify-capacity /tmp/j2py-capacity
+  --verify-method expandedCapacity \
+  --cases tests/fixtures/equivalence/cases/GuavaPrecedenceMath.expandedCapacity.json \
+  --export /tmp/j2py-capacity
 ```
 
-The harvester reads one JUnit integer assertion as data. It never executes the
-test source. It checks the path and digest of the reviewed Java implementation
-before rule-only translation. For input 10 the literal oracle is 22. For the
-synthetic input 2147483647, incrementing wraps to -2147483648 and doubling wraps
-to zero. Neither expected value comes from the generated Python.
+Expected results come from two independent sources and never from the generated
+Python. `--test-source` supplies JUnit assertions that compare the method with a
+literal. The harvester reads them as data and never executes the test source.
+`--cases` supplies a reviewed JSON file of synthetic cases and
+[domains](#reviewed-domains). It names the Java signature and the SHA-256 of the Java
+file its author read. A changed Java file is refused until the cases are reviewed
+again. Give either source or both. Here the literal oracle for input 10 is 22. For
+the synthetic input 2147483647, incrementing wraps to -2147483648 and doubling wraps
+to zero.
 
-Each call runs in a separate Python process with isolated mode, site loading
-disabled, an empty inherited environment, closed standard input, a fresh temporary
-directory and a ten-second limit. Only the generated module and runtime are copied
-there. The child retains OS access to files and the network. Use trusted code
-only. Review the exported code before replaying it and use a disposable sandbox
-for any untrusted edits. This pilot cannot run arbitrary Java projects.
+Two Commons Lang methods are verified over every input, without a JVM:
+
+```bash
+uv run --extra test python -m tools.harvest.harvest_equivalence_tests \
+  --target-class CharUtils --java-fixture CharUtils.java --verify-method isAscii \
+  --cases tests/fixtures/equivalence/cases/CharUtils.isAscii.json --export /tmp/j2py-ascii
+```
+
+`CharUtils.isAscii` matches for all 65,536 `char` values in two domain rows.
+`BooleanUtils.compare` matches for its four input pairs. Their expected values were
+derived by reading the Java source.
+
+The harvester resolves the Java signature from the fixture, then translates rule-only.
+An overloaded name is blocked as `ambiguous-overload`, an instance method as
+`not-static` and any other parameter or return type as `unsupported-type:<type>`.
+These exit 2 before anything is written or run. The selected method is then cut out
+of the generated file by parsing it. No other code in that file runs, so unresolved
+imports elsewhere in the class do not matter. The method may use its parameters,
+locals, a short list of pure builtins and helpers imported from `j2py_runtime`. Any
+other name blocks every case with `dependency:<name>`. That includes other methods
+and constants of the same class until #885.
+
+Each case or domain runs in one separate Python process with isolated mode, site
+loading disabled, an empty inherited environment, a fresh temporary directory and a
+ten-second limit. Standard input carries only the method source and typed inputs.
+Only the runtime module is copied there. The child retains OS access to files and
+the network. Use trusted code only. Review the exported code before replaying it and
+use a disposable sandbox for any untrusted edits.
 
 The command prints JSON and writes `cases.json`, `attempts.json`, `translated.py`,
 `j2py_runtime.py` and `replay.py`. Preserve the whole directory. It contains source,
-literal inputs, test provenance and expected outputs. An existing destination
-is refused. Exit 0 means both cases matched, 1 indicates divergence and 2 indicates
-blocked execution or invalid pilot arguments. A timeout or worker failure blocks
-the case. This integer-only example does not compare thrown exceptions.
+inputs, test provenance and expected outputs. An existing destination is refused.
+Exit 0 means every case matched, 1 indicates divergence and 2 indicates blocked
+execution or invalid arguments. A timeout blocks the cases of that process with
+`timeout`. A result outside the declared return type blocks with `result-type:<type>`.
+Thrown outcomes are not compared yet (#886). A Python exception where a return was
+expected is divergent with reason `return-versus-throw` and the Python exception name.
 
 To replay, use Python 3.11+ with pytest installed. No Java, j2py installation,
 provider credentials or original checkout is needed. The filename keeps replay
-out of ordinary pytest discovery. Invoking this file explicitly runs both cases.
+out of ordinary pytest discovery. Invoking this file explicitly runs every case.
 
 ```bash
 python -I -m pytest -q /tmp/j2py-capacity/replay.py
@@ -489,5 +534,7 @@ For a negative control, copy the bundle to a new directory and change
 `old_capacity + 1` to `old_capacity + 2` in the copied `translated.py`. Run pytest
 on the copied replay file. Expect a divergence for 10 with observed 24 and
 expected 22. The case ID stays fixed and the implementation and run IDs change.
-Replay recomputes both outcomes in memory and leaves the original attempts
+In a copy of the `isAscii` bundle, changing `< 128` to `< 127` reports one divergent
+point with input `["char","007f"]` and 127 matches in the first domain.
+Replay recomputes every outcome in memory and leaves the original attempts
 untouched. Retain the original implementation when comparing attempts.

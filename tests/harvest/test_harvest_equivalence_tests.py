@@ -678,42 +678,75 @@ def test_main_writes_draft_file(monkeypatch, tmp_path: Path, capsys) -> None:
     )
 
 
-def _capacity_args(source: Path) -> list[str]:
-    return [
-        "harvest_equivalence_tests.py",
-        "--test-source",
-        str(source),
-        "--target-class",
-        "GuavaPrecedenceMath",
-        "--java-fixture",
-        "GuavaPrecedenceMath.java",
-    ]
+_CASES = harvester._EQUIVALENCE_FIXTURES / "cases"
 
 
-def test_pilot_requires_explicit_opt_in(monkeypatch, tmp_path: Path) -> None:
-    source = _write_java(
+def _verify_args(
+    target: str, method: str, bundle: Path, *, source: Path | None = None, cases: bool = True
+) -> list[str]:
+    args = ["harvest_equivalence_tests.py", "--target-class", target]
+    args += ["--java-fixture", f"{target}.java", "--verify-method", method, "--export", str(bundle)]
+    if source:
+        args += ["--test-source", str(source)]
+    if cases:
+        args += ["--cases", str(_CASES / f"{target}.{method}.json")]
+    return args
+
+
+def _capacity_test(tmp_path: Path, oracle: str) -> Path:
+    return _write_java(
         tmp_path,
-        """
-    class Example {
-        public void testGrowth() { assertEquals(22, GuavaPrecedenceMath.expandedCapacity(10)); }
-    }
+        f"""
+    class Example {{
+        public void testGrowth() {{
+            assertEquals({oracle}, GuavaPrecedenceMath.expandedCapacity(10));
+        }}
+    }}
     """,
     )
+
+
+def test_verification_requires_explicit_opt_in(monkeypatch, tmp_path: Path) -> None:
+    source = _capacity_test(tmp_path, "22")
     monkeypatch.setattr(method_replay, "_execute", lambda *_: pytest.fail("unexpected execution"))
-    monkeypatch.setattr(sys, "argv", _capacity_args(source))
+    draft = ["harvest_equivalence_tests.py", "--test-source", str(source)]
+    draft += ["--target-class", "GuavaPrecedenceMath", "--java-fixture", "GuavaPrecedenceMath.java"]
+    monkeypatch.setattr(sys, "argv", draft)
     assert harvester.main() == 0
     bundle = tmp_path / "bundle"
-    monkeypatch.setattr(sys, "argv", [*_capacity_args(source), "--verify-capacity", str(bundle)])
-    source.write_text(source.read_text().replace("22,", "11 * 2,"))
+    for extra in (["--export", str(bundle)], ["--cases", str(source)]):
+        monkeypatch.setattr(sys, "argv", [*draft, *extra])
+        with pytest.raises(SystemExit, match="2"):
+            harvester.main()
+    # An expression oracle is never evaluated, so no independent case remains.
+    source = _capacity_test(tmp_path, "11 * 2")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        _verify_args("GuavaPrecedenceMath", "expandedCapacity", bundle, source=source, cases=False),
+    )
     with pytest.raises(SystemExit, match="2"):
         harvester.main()
     assert not bundle.exists()
 
 
-def test_pilot_standalone_replay_and_invalidation(monkeypatch, tmp_path: Path) -> None:
+def _run_replay(bundle: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-I", "-m", "pytest", "-q", "--confcutdir=.", "replay.py"],
+        env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PATH": ""},
+        cwd=bundle,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_standalone_replay_and_invalidation(monkeypatch, tmp_path: Path) -> None:
     source = harvester._EQUIVALENCE_FIXTURES / "junit/GuavaPrecedenceMathTest.java"
-    bundle = tmp_path / "pilot"
-    monkeypatch.setattr(sys, "argv", [*_capacity_args(source), "--verify-capacity", str(bundle)])
+    bundle = tmp_path / "bundle"
+    monkeypatch.setattr(
+        sys, "argv", _verify_args("GuavaPrecedenceMath", "expandedCapacity", bundle, source=source)
+    )
     assert harvester.main() == 0
     saved = (bundle / "attempts.json").read_bytes()
     attempts = json.loads(saved)
@@ -724,17 +757,7 @@ def test_pilot_standalone_replay_and_invalidation(monkeypatch, tmp_path: Path) -
     with pytest.raises(SystemExit, match="2"):
         harvester.main()
 
-    def run_pytest():
-        return subprocess.run(
-            [sys.executable, "-I", "-m", "pytest", "-q", "--confcutdir=.", "replay.py"],
-            env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PATH": ""},
-            cwd=bundle,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-
-    passed = run_pytest()
+    passed = _run_replay(bundle)
     assert passed.returncode == 0, passed.stdout + passed.stderr
     target = bundle / "translated.py"
     target.write_text(target.read_text().replace("old_capacity + 1", "old_capacity + 2"))
@@ -743,40 +766,186 @@ def test_pilot_standalone_replay_and_invalidation(monkeypatch, tmp_path: Path) -
     assert changed["run_key"] != attempts[0]["run_key"]
     assert changed["state"] == "divergent"
     assert changed["observed"] == ["return", "int", "24"]
-    failed = run_pytest()
+    failed = _run_replay(bundle)
     assert failed.returncode == 1 and "divergent" in failed.stdout
     assert (bundle / "attempts.json").read_bytes() == saved
 
 
-def test_pilot_mismatch_and_blocked_execution(monkeypatch, tmp_path: Path) -> None:
-    source = _write_java(
-        tmp_path,
-        """
-    class Example {
-        public void testGrowth() { assertEquals(12, GuavaPrecedenceMath.expandedCapacity(10)); }
-    }
-    """,
-    )
+def test_mismatch_isolation_and_blocked_execution(monkeypatch, tmp_path: Path) -> None:
     bundle = tmp_path / "mismatch"
-    monkeypatch.setattr(sys, "argv", [*_capacity_args(source), "--verify-capacity", str(bundle)])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        _verify_args(
+            "GuavaPrecedenceMath", "expandedCapacity", bundle, source=_capacity_test(tmp_path, "12")
+        ),
+    )
     assert harvester.main() == 1
     rows = json.loads((bundle / "attempts.json").read_bytes())
     assert [row["state"] for row in rows] == ["divergent", "match"]
+
     monkeypatch.setenv("PILOT_SECRET", "never copy")
-    target = bundle / "translated.py"
-    target.write_text(
-        target.read_text()
-        + """
-import os, sys
-assert sys.flags.isolated and sys.flags.no_site
-assert "PILOT_SECRET" not in os.environ
-assert not os.path.exists("cases.json")
+    probe = """
+def probe(x):
+    import os, sys
+    print("stdout noise")
+    return x + sys.flags.isolated + sys.flags.no_site + ("PILOT_SECRET" not in os.environ) \\
+        + (os.listdir(".") == ["j2py_runtime.py"])
 """
-    )
+    job = {"source": probe, "name": "probe", "params": ["int"], "returns": "int", "inputs": [["1"]]}
+    assert method_replay._execute(b"", job) == [["return", "int", "5"]]
+
+    # Code outside the selected method never runs.
+    target = bundle / "translated.py"
+    original = target.read_text()
+    target.write_text(original + "\nraise SystemExit('module level')\n")
     assert method_replay.replay(bundle)[1]["state"] == "match"
-    target.write_text("while True: pass")
-    monkeypatch.setattr(method_replay, "TIMEOUT", 0.2)
-    assert all(
-        row["state"] == "blocked" and row["reason"] == "timeout"
-        for row in method_replay.replay(bundle)
-    )
+
+    body = "return _j2py_signed((_j2py_signed(old_capacity + 1, 32)) * 2, 32)"
+    assert body in original
+
+    def outcome(replacement: str) -> dict:
+        target.write_text(original.replace(body, replacement, 1))
+        rows = method_replay.replay(bundle)
+        assert rows[0]["state"] == rows[1]["state"]
+        return rows[1]
+
+    thrown = outcome("raise ValueError(old_capacity)")
+    assert (thrown["state"], thrown["reason"]) == ("divergent", "return-versus-throw")
+    assert thrown["python_exception"] == "builtins.ValueError" and "observed" not in thrown
+    assert outcome("return 2**31")["reason"] == "result-type:int"
+    assert outcome("return True")["reason"] == "result-type:bool"
+    assert outcome("raise SystemExit(0)")["reason"] == "dependency:SystemExit"
+    helper = outcome("return GuavaPrecedenceMath.scaled_sum(old_capacity, 1, 2)")
+    assert (helper["state"], helper["reason"]) == ("blocked", "dependency:GuavaPrecedenceMath")
+    assert outcome("return open('x')")["reason"] == "dependency:open"
+    with monkeypatch.context() as patch:
+        patch.setattr(method_replay, "_execute", lambda *_: [])
+        assert outcome(body)["reason"] == "worker-failed"
+    monkeypatch.setattr(method_replay, "TIMEOUT", 0.5)
+    blocked = outcome("while True: pass")
+    assert (blocked["state"], blocked["reason"]) == ("blocked", "timeout")
+
+
+def test_boolean_compare_matches_every_input(monkeypatch, tmp_path: Path) -> None:
+    bundle = tmp_path / "compare"
+    monkeypatch.setattr(sys, "argv", _verify_args("BooleanUtils", "compare", bundle))
+    assert harvester.main() == 0
+    rows = json.loads((bundle / "attempts.json").read_bytes())
+    assert [(row["state"], row["observed"][-1]) for row in rows] == [
+        ("match", "0"),
+        ("match", "-1"),
+        ("match", "1"),
+        ("match", "0"),
+    ]
+    assert len({row["case_id"] for row in rows}) == 4
+    assert _run_replay(bundle).returncode == 0
+
+
+def test_char_is_ascii_matches_every_char_and_reports_counterexample(
+    monkeypatch, tmp_path: Path
+) -> None:
+    bundle = tmp_path / "ascii"
+    monkeypatch.setattr(sys, "argv", _verify_args("CharUtils", "isAscii", bundle))
+    assert harvester.main() == 0
+    rows = json.loads((bundle / "attempts.json").read_bytes())
+    assert [(row["state"], row["count"], row["states"]) for row in rows] == [
+        ("match", 128, {"match": 128}),
+        ("match", 65408, {"match": 65408}),
+    ]
+    assert all(row["counterexamples"] == [] and "case_id" not in row for row in rows)
+
+    target = bundle / "translated.py"
+    source = target.read_text()
+    assert "return ord(ch) < 128" in source
+    target.write_text(source.replace("return ord(ch) < 128", "return ord(ch) < 127"))
+    low, high = method_replay.replay(bundle)
+    assert high["state"] == "match" and high["cases_id"] == rows[1]["cases_id"]
+    assert low["state"] == "divergent" and low["states"] == {"divergent": 1, "match": 127}
+    assert low["cases_id"] == rows[0]["cases_id"] and low["run_key"] != rows[0]["run_key"]
+    (counterexample,) = low["counterexamples"]
+    assert counterexample["inputs"] == [["char", "007f"]]
+    assert counterexample["observed"] == ["return", "boolean", "false"]
+
+
+@pytest.mark.parametrize(
+    "method,reason",
+    [("toBoolean", "ambiguous-overload"), ("negate", "unsupported-type:Boolean")],
+)
+def test_unsupported_method_is_blocked_without_execution(
+    monkeypatch, tmp_path: Path, capsys, method: str, reason: str
+) -> None:
+    bundle = tmp_path / "blocked"
+    monkeypatch.setattr(method_replay, "_execute", lambda *_: pytest.fail("unexpected execution"))
+    monkeypatch.setattr(sys, "argv", _verify_args("BooleanUtils", method, bundle, cases=False))
+    sys.argv += ["--cases", str(_CASES / "BooleanUtils.compare.json")]
+    assert harvester.main() == 2
+    assert json.loads(capsys.readouterr().out) == [
+        {"method": method, "state": "blocked", "reason": reason}
+    ]
+    assert not bundle.exists()
+
+
+def test_reviewed_cases_are_pinned_and_validated(monkeypatch, tmp_path: Path) -> None:
+    reviewed = json.loads((_CASES / "CharUtils.isAscii.json").read_bytes())
+
+    def refused(change: dict) -> bool:
+        path = tmp_path / "cases.json"
+        path.write_text(json.dumps({**reviewed, **change}))
+        args = _verify_args("CharUtils", "isAscii", tmp_path / "bundle", cases=False)
+        monkeypatch.setattr(sys, "argv", [*args, "--cases", str(path)])
+        with pytest.raises(SystemExit, match="2"):
+            harvester.main()
+        return not (tmp_path / "bundle").exists()
+
+    case = reviewed["cases"][0]
+    assert refused({"java_sha256": "0" * 64})
+    assert refused({"signature": "org.apache.commons.lang3.CharUtils#isAscii(I)Z"})
+    assert refused({"cases": [{**case, "origin": ["literal", "forged"]}]})
+    assert refused({"cases": [{**case, "domain": [["char", "0000", "00zz"]]}]})
+    assert refused({"cases": [{**case, "domain": [["int", "0", "5"]]}]})
+    assert refused({"cases": [{**case, "expected": ["return", "boolean", "True"]}]})
+    assert refused({"cases": [{**case, "expected": ["throw", "java.lang.Error"]}]})
+    assert refused({"cases": []})
+
+
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        (
+            "@staticmethod\n    def m(a: Missing) -> Missing:\n        b: Missing = a\n"
+            "        return b",
+            "def m(a):\n    b: None = a\n    return b\n",
+        ),
+        (
+            "@staticmethod\n    def m(a):\n        return helper(a, [x for x in range(a)])",
+            "from j2py_runtime import helper\n"
+            "def m(a):\n    return helper(a, [x for x in range(a)])\n",
+        ),
+        ("def m(a):\n        return a", "not-static"),
+        ("@staticmethod\n    @overloaded\n    def m(a):\n        return a", "not-static"),
+        (
+            "@staticmethod\n    def m(a):\n        return a\n    @staticmethod\n    def m(a, b):\n"
+            "        return a",
+            "ambiguous-overload",
+        ),
+        ("@staticmethod\n    def other(a):\n        return a", "method-not-found"),
+        ("@staticmethod\n    def m(a):\n        return C.LIMIT", "dependency:C"),
+        ("@staticmethod\n    def m(a):\n        import os\n        return a", "dependency:os"),
+        (
+            "@staticmethod\n    def m(a):\n        from x.y import z\n        return a",
+            "dependency:x.y",
+        ),
+        (
+            "@staticmethod\n    def m(a):\n        global helper\n        return a",
+            "dependency:helper",
+        ),
+        ("@staticmethod\n    def m(a):\n        return (", "syntax-error"),
+    ],
+)
+def test_isolate_selects_one_dependency_free_static_method(body: str, expected: str) -> None:
+    source = f"from j2py_runtime import helper\nimport os\n\nclass C:\n    {body}\n"
+    try:
+        assert method_replay.isolate(source, "C", "m") == expected
+    except method_replay.Blocked as exc:
+        assert str(exc) == expected

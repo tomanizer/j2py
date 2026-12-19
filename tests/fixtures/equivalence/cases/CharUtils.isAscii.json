@@ -1,0 +1,16 @@
+{
+  "signature": "org.apache.commons.lang3.CharUtils#isAscii(C)Z",
+  "java_sha256": "fc4c2e681f4ba1f88e17a998ca13f50734d2f089b478a13f61afd503bf069947",
+  "cases": [
+    {
+      "origin": ["synthetic", "java-source-review", "ch < 128 is true"],
+      "domain": [["char", "0000", "007f"]],
+      "expected": ["return", "boolean", "true"]
+    },
+    {
+      "origin": ["synthetic", "java-source-review", "ch >= 128 is false"],
+      "domain": [["char", "0080", "ffff"]],
+      "expected": ["return", "boolean", "false"]
+    }
+  ]
+}
