@@ -10,6 +10,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 ### Added
 - The developer JUnit harvester can opt into a bounded verification run for the
   expandedCapacity fixture and export a standalone pytest regression (#869).
+- Opt-in verification selects any static method of int, long, boolean or char values,
+  accepts reviewed synthetic cases and input domains, and reports unsupported methods
+  as blocked with a reason. `--verify-method` replaces `--verify-capacity` (#884).
 
 ## 0.10.0 - 2026-12-18
 

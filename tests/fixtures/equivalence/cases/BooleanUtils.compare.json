@@ -1,0 +1,26 @@
+{
+  "signature": "org.apache.commons.lang3.BooleanUtils#compare(ZZ)I",
+  "java_sha256": "ca82c9a1b5930dc2d43b6607fabc7a0be14c3e3a808f3167a65027fb1ad8f85f",
+  "cases": [
+    {
+      "origin": ["synthetic", "java-source-review", "equal arguments return 0"],
+      "inputs": [["boolean", "false"], ["boolean", "false"]],
+      "expected": ["return", "int", "0"]
+    },
+    {
+      "origin": ["synthetic", "java-source-review", "false before true returns -1"],
+      "inputs": [["boolean", "false"], ["boolean", "true"]],
+      "expected": ["return", "int", "-1"]
+    },
+    {
+      "origin": ["synthetic", "java-source-review", "true before false returns 1"],
+      "inputs": [["boolean", "true"], ["boolean", "false"]],
+      "expected": ["return", "int", "1"]
+    },
+    {
+      "origin": ["synthetic", "java-source-review", "equal arguments return 0"],
+      "inputs": [["boolean", "true"], ["boolean", "true"]],
+      "expected": ["return", "int", "0"]
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "signature": "com.google.common.math.GuavaPrecedenceMath#expandedCapacity(I)I",
+  "java_sha256": "f7d2b6a5c227c3156691ca55eaf1d47802b23de18a4a03f33788ba26aed1e9a0",
+  "cases": [
+    {
+      "origin": ["synthetic", "int-max", "MAX_VALUE + 1 wraps to MIN_VALUE and doubling wraps to zero"],
+      "inputs": [["int", "2147483647"]],
+      "expected": ["return", "int", "0"]
+    }
+  ]
+}
