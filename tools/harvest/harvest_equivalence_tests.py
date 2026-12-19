@@ -4,13 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
-import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from j2py.config.loader import ConfigLoader
 from j2py.parse.java_ast import JavaNode, ParsedFile, parse_file
@@ -549,65 +550,163 @@ def _skip(invocation: JavaNode, assertion_name: str, reason: str) -> SkippedAsse
     )
 
 
-def _verify_capacity(result: HarvestResult, destination: Path) -> int:
-    """Accept one literal assertion. Never execute harvested assertion text."""
-    from j2py import __version__
-    from j2py.pipeline import _config_fingerprint, translate_file
-    from j2py.translate.runtime import runtime_module_source
+_JVM_TYPES = {"int": "I", "long": "J", "boolean": "Z", "char": "C"}
 
+
+def _method_replay() -> Any:
+    """Import the standalone replay module from a package or a script run."""
     if __package__:
         from tools.harvest import method_replay
     else:
         import method_replay
+    return method_replay
 
-    fixture = _EQUIVALENCE_FIXTURES / "GuavaPrecedenceMath.java"
-    if (
-        result.target_class != "GuavaPrecedenceMath"
-        or _resolve_java_fixture(result.java_fixture).resolve() != fixture.resolve()
-        or result.harvested_count != 1
-        or result.skipped
-    ):
-        raise ValueError(
-            "pilot requires one literal assertion for the vendored GuavaPrecedenceMath"
-        )
-    assertion = result.harvested[0]
-    match = re.fullmatch(
-        r"assert guava_precedence_math[.]expanded_capacity[(](-?[0-9]+)[)] == (-?[0-9]+)",
-        assertion.python_assertion,
-    )
-    if not match or any(not -(2**31) <= int(n) < 2**31 for n in match.groups()):
-        raise ValueError("expected expandedCapacity(int) with an int literal oracle")
-    argument, expected = map(int, match.groups())
-    java_digest = hashlib.sha256(fixture.read_bytes()).hexdigest()
-    if java_digest != "f7d2b6a5c227c3156691ca55eaf1d47802b23de18a4a03f33788ba26aed1e9a0":
-        raise ValueError("review the changed fixture before execution")
-    translated = translate_file(fixture, cfg=_CFG, use_llm=False, validate=False)
-    record = {
-        "schema": "j2py.method.v1",
-        "signature": method_replay.SIGNATURE,
-        "java_sha256": java_digest,
-        "translation": method_replay.fingerprint(
-            "translation", [__version__, _config_fingerprint(_CFG), "rule-only", "no-validation"]
-        ),
-        "cases": [
+
+def _method_signature(fixture: ParsedFile, *, target_class: str, method_name: str) -> str:
+    """Resolve the erased JVM signature of one static method of primitives."""
+    blocked = _method_replay().Blocked
+    class_node = _target_class_node(fixture.root, target_class=target_class)
+    body = first_child_by_type(class_node, "class_body") if class_node else None
+    methods = [
+        method
+        for method in (body.named_children if body else [])
+        if method.type == "method_declaration" and _method_declaration_name(method) == method_name
+    ]
+    if not methods:
+        raise ValueError(f"method {method_name!r} not found in {target_class}")
+    if len(methods) > 1:
+        raise blocked("ambiguous-overload")
+    method = methods[0]
+    if not _is_static_method_declaration(method):
+        raise blocked("not-static")
+    parameters = method.child_by_field("parameters")
+    types = [method.child_by_field("type")]
+    for parameter in parameters.named_children if parameters else []:
+        if parameter.type != "formal_parameter":
+            raise blocked(f"unsupported-type:{parameter.text}")
+        types.append(parameter.child_by_field("type"))
+    codes = []
+    for node in types:
+        if node is None or node.text not in _JVM_TYPES:
+            raise blocked(f"unsupported-type:{node.text if node else 'unknown'}")
+        codes.append(_JVM_TYPES[node.text])
+    owner = _target_class_fqn(fixture, target_class=target_class)
+    return f"{owner}#{method_name}({''.join(codes[1:])}){codes[0]}"
+
+
+def _typed_literal(kind: str, value: object) -> list[str]:
+    if kind in ("int", "long") and type(value) is int:
+        return [kind, str(value)]
+    if kind == "boolean" and type(value) is bool:
+        return [kind, "true" if value else "false"]
+    if kind == "char" and type(value) is str and len(value) == 1 and ord(value) < 0x10000:
+        return [kind, format(ord(value), "04x")]
+    raise ValueError(f"literal {value!r} is not a Java {kind}")
+
+
+def _literal_cases(
+    result: HarvestResult, *, python_name: str, params: list[str], returns: str
+) -> list[dict[str, object]]:
+    """Read harvested exact assertions as data. Never execute assertion text."""
+    target = f"{_fixture_var_name(result.target_class)}.{python_name}"
+    digest = hashlib.sha256(result.test_source.read_bytes()).hexdigest()
+    cases: list[dict[str, object]] = []
+    for assertion in result.harvested:
+        statement = ast.parse(assertion.python_assertion).body[0]
+        test = statement.test if isinstance(statement, ast.Assert) else None
+        if not (
+            isinstance(test, ast.Compare)
+            and isinstance(test.left, ast.Call)
+            and ast.unparse(test.left.func) == target
+            and isinstance(test.ops[0], ast.Eq | ast.Is)
+        ):
+            continue
+        try:
+            arguments = [ast.literal_eval(node) for node in test.left.args]
+            inputs = [_typed_literal(k, v) for k, v in zip(params, arguments, strict=True)]
+            expected = _typed_literal(returns, ast.literal_eval(test.comparators[0]))
+        except ValueError as exc:
+            raise ValueError(f"{result.test_source.name}:{assertion.line}: {exc}") from None
+        cases.append(
             {
                 "origin": [
                     "literal",
                     result.test_source.name,
                     assertion.test_name,
                     str(assertion.line),
-                    hashlib.sha256(result.test_source.read_bytes()).hexdigest(),
+                    digest,
                 ],
-                "inputs": [["int", str(argument)]],
-                "expected": ["return", "int", str(expected)],
-            },
-            # Java int MAX_VALUE + 1 wraps to MIN_VALUE. Doubling it wraps to zero.
-            {
-                "origin": ["synthetic", "int-max"],
-                "inputs": [["int", "2147483647"]],
-                "expected": ["return", "int", "0"],
-            },
-        ],
+                "inputs": inputs,
+                "expected": ["return", *expected],
+            }
+        )
+    return cases
+
+
+def _reviewed_cases(path: Path, *, signature: str, java_digest: str) -> list[dict[str, object]]:
+    """Load reviewed synthetic cases pinned to one signature and Java source."""
+    reviewed = json.loads(path.read_bytes())
+    if reviewed.get("signature") != signature:
+        raise ValueError(f"{path.name} is not for {signature}")
+    if reviewed.get("java_sha256") != java_digest:
+        raise ValueError("review the changed Java source before execution")
+    cases = reviewed.get("cases")
+    if not isinstance(cases, list) or any(
+        not isinstance(case, dict)
+        or set(case) not in ({"origin", "inputs", "expected"}, {"origin", "domain", "expected"})
+        or not isinstance(case["origin"], list)
+        or case["origin"][:1] != ["synthetic"]
+        for case in cases
+    ):
+        raise ValueError(f"{path.name} needs synthetic cases with origin, inputs and expected")
+    return cases
+
+
+def _verify_method(
+    *,
+    method_name: str,
+    target_class: str,
+    java_fixture: str,
+    literals: HarvestResult | None,
+    reviewed: Path | None,
+    destination: Path,
+) -> int:
+    """Compare one isolated method with independent expected results and export a bundle."""
+    from j2py import __version__
+    from j2py.pipeline import _config_fingerprint, translate_file
+    from j2py.translate.runtime import runtime_module_source
+
+    method_replay = _method_replay()
+    fixture_path = _resolve_java_fixture(java_fixture)
+    try:
+        signature = _method_signature(
+            _parse_file_checked(fixture_path), target_class=target_class, method_name=method_name
+        )
+    except method_replay.Blocked as exc:
+        print(json.dumps([{"method": method_name, "state": "blocked", "reason": str(exc)}]))
+        return 2
+    _, params, returns = method_replay.parse_signature(signature)
+    python_name = translate_method_name(method_name)
+    java_digest = hashlib.sha256(fixture_path.read_bytes()).hexdigest()
+    cases: list[dict[str, object]] = []
+    if literals is not None:
+        cases += _literal_cases(literals, python_name=python_name, params=params, returns=returns)
+    if reviewed is not None:
+        cases += _reviewed_cases(reviewed, signature=signature, java_digest=java_digest)
+    if not cases:
+        raise ValueError(f"no literal or reviewed case for {signature}")
+    for case in cases:
+        next(method_replay.expand(case, params, returns))
+    translated = translate_file(fixture_path, cfg=_CFG, use_llm=False, validate=False)
+    record = {
+        "schema": method_replay.SCHEMA,
+        "signature": signature,
+        "python": [target_class, python_name],
+        "java_sha256": java_digest,
+        "translation": method_replay.fingerprint(
+            "translation", [__version__, _config_fingerprint(_CFG), "rule-only", "no-validation"]
+        ),
+        "cases": cases,
     }
     destination.mkdir(parents=True, exist_ok=False)
     for name, text in {
@@ -627,7 +726,7 @@ def _verify_capacity(result: HarvestResult, destination: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--test-source", type=Path, required=True, help="Java test source file")
+    parser.add_argument("--test-source", type=Path, help="Java test source file")
     parser.add_argument("--target-class", required=True, help="Java class under test")
     parser.add_argument(
         "--java-fixture",
@@ -636,25 +735,43 @@ def main() -> int:
     )
     parser.add_argument("--write", type=Path, default=None, help="Write the pytest draft to a file")
     parser.add_argument(
-        "--verify-capacity",
-        type=Path,
-        metavar="NEW_DIR",
-        help="Run the reviewed expandedCapacity pilot and export a pytest bundle",
+        "--verify-method",
+        metavar="NAME",
+        help="Opt in to executing one translated static method of the target class",
+    )
+    parser.add_argument(
+        "--cases", type=Path, help="Reviewed synthetic cases for --verify-method (JSON)"
+    )
+    parser.add_argument(
+        "--export", type=Path, metavar="NEW_DIR", help="New pytest bundle for --verify-method"
     )
     args = parser.parse_args()
-    if args.verify_capacity and args.write:
-        parser.error("choose either --write or --verify-capacity")
+    if args.verify_method:
+        if args.write or not args.export or not (args.test_source or args.cases):
+            parser.error("--verify-method needs --export, --test-source or --cases, and no --write")
+    elif args.cases or args.export or not args.test_source:
+        parser.error("--test-source is required; --cases and --export need --verify-method")
 
-    result = harvest_file(
-        args.test_source,
-        target_class=args.target_class,
-        java_fixture=args.java_fixture,
+    result = (
+        harvest_file(
+            args.test_source, target_class=args.target_class, java_fixture=args.java_fixture
+        )
+        if args.test_source
+        else None
     )
-    if args.verify_capacity:
+    if args.verify_method:
         try:
-            return _verify_capacity(result, args.verify_capacity)
+            return _verify_method(
+                method_name=args.verify_method,
+                target_class=args.target_class,
+                java_fixture=args.java_fixture,
+                literals=result,
+                reviewed=args.cases,
+                destination=args.export,
+            )
         except (ValueError, OSError) as exc:
             parser.error(str(exc))
+    assert result is not None
     draft = render_pytest_draft(result)
     if args.write is None:
         print(draft)
