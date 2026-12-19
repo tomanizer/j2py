@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from j2py.equivalence import method_reference, method_replay
 from tools.harvest import harvest_equivalence_tests as harvester
-from tools.harvest import method_reference, method_replay
 
 
 def _write_java(tmp_path: Path, body: str) -> Path:

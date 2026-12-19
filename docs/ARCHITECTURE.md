@@ -201,6 +201,15 @@ Java source file(s)
 - Checks class and method presence plus declaration order; constructors map to `__init__`
 - Structural failures are stored on `TranslationResult` and fed into the single LLM retry
 
+### `equivalence/` — Opt-in behavioural verification
+- Runs one translated static method on typed inputs in an isolated child process and
+  compares each outcome with an independent expected outcome (ADR 0014, ADR 0029)
+- `methods.py` resolves signatures, exports one pytest bundle per method and summarises
+  method states; `method_replay.py` is the standalone replay file copied into each
+  bundle; `method_reference.py` captures reference outcomes from a local JVM
+- Never part of translation. Only `j2py verify` and the harvest tool call it, and it
+  changes neither confidence nor review state
+
 ### `validate/` — Output validation
 - `checks.py`: three-stage check: syntax → ruff → mypy
 - Returns `ValidationResult`; never raises; errors are collected, not thrown
@@ -234,7 +243,8 @@ Java source file(s)
   the same package may start earlier than they did under the old wave barrier.
 
 ### `cli/` — User interface
-- `typer`-based CLI; `j2py translate`, `j2py analyze`, `j2py compare`, `j2py watch`
+- `typer`-based CLI; `j2py translate`, `j2py analyze`, `j2py compare`, `j2py verify`
+  (opt-in method verification states and standalone pytest bundles), `j2py watch`
   (incremental re-translate on file changes), `j2py dashboard` (HTML review report), and
   `j2py doctor` / `j2py sarif` (rule-only project assessment and diagnostic export)
 - `main.py` owns Typer app wiring and delegates command bodies to focused command modules:
@@ -304,6 +314,9 @@ before pushing rule-layer PRs.
 - `translate/` imports `parse/`, `analyze/`, `config/`
 - `llm/` has no parse/analyze/translate imports; pipeline passes context into it
 - `verify/` imports `analyze/` symbols and pure naming helpers only
+- `equivalence/` sits above the pipeline: it imports `pipeline.py`, `parse/`, `config/`
+  and pure naming helpers, and no stage imports it. `method_replay.py` imports only the
+  standard library
 - `validate/` imports nothing from j2py
 - `pipeline.py` is the single place that imports across all stages
 - `cli/` imports `pipeline.py` and `config/` only
