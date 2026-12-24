@@ -41,6 +41,8 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `tools/harvest/` to `j2py/equivalence/` (#889).
 
 ### Fixed
+- `j2py verify` checks case files and output paths before running a method. Reports
+  can be refreshed without overwriting source, reviewed cases or exported tests (#901).
 - Verification checks the Java package of supplied helpers and follows the configured
   Python naming policy. A missing helper on an unvisited branch can block a method
   even when individual cases match. Same-named classes in different packages get

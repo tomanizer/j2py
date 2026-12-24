@@ -146,9 +146,15 @@ Options:
 | `--json` | Write the summary as JSON. |
 | `--report` | Write the summary as HTML. |
 
-The command exits 1 when a method is divergent and 2 for invalid options. Blocked
-and untested methods exit 0. The states are behavioural evidence. They never change
-translation confidence or a review decision.
+Choose distinct output paths. You can refresh an existing verification report or
+summary. The command refuses to replace other files, write through links or place
+reports inside a method bundle. It checks selected case files and destinations
+before executing a method.
+
+The command exits 1 when a method is divergent and 2 for invalid options, invalid
+reviewed cases or an output error. Blocked and untested methods exit 0. The states
+are behavioural evidence. They never change translation confidence or a review
+decision.
 
 ## `j2py watch`
 
