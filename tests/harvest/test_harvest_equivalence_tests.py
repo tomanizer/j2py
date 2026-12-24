@@ -1158,6 +1158,21 @@ _SLICE_HEAD = "from j2py_runtime import helper\nfrom pkg.Other import Other\nimp
             "class C:\n    K = 2\n    J = K + 1\n\n    @staticmethod\n    def m(a):\n        pass\n"
             "        return helper(late(a), [C.J for x in range(a)])\n",
         ),
+        (
+            "@staticmethod\n    def m(a):\n        return __j2py_todo__(a)",
+            "unsafe-name:__j2py_todo__",
+        ),
+        (
+            "@staticmethod\n    def m(_j2py_blocked):\n"
+            "        from j2py_runtime import ObjectName\n"
+            "        return ObjectName.get_instance('x')",
+            "unsafe-name:_j2py_blocked",
+        ),
+        (
+            "@staticmethod\n    def m(a: Consumer):\n"
+            "        from j2py_runtime import Consumer\n        return a",
+            "class C:\n\n    @staticmethod\n    def m(a):\n        pass\n        return a\n",
+        ),
         ("def m(a):\n        return a", "not-static"),
         ("@staticmethod\n    @overloaded\n    def m(a):\n        return a", "not-static"),
         (
@@ -1996,6 +2011,82 @@ def test_dispatch_fallthrough_is_blocked_only_when_reached(
     )
     replay = _run_replay(bundle)
     assert replay.returncode == 1 and "overload-dispatch-failed" in replay.stdout
+
+
+def test_platform_stub_refusal_survives_finally_in_replay(tmp_path: Path) -> None:
+    java = tmp_path / "Probe.java"
+    java.write_text("""import javax.management.ObjectName;
+        public class Probe {
+            public static int use(boolean active) throws Exception {
+                if (active) {
+                    try {
+                        ObjectName.getInstance("demo:type=Test");
+                    } finally { return 3; }
+                }
+                return 3;
+            }
+        }""")
+    bundle = tmp_path / "out"
+    reached, skipped = harvester.methods.verify_method(
+        signature="Probe#use(Z)I",
+        fixture_path=java,
+        cfg=harvester._CFG,
+        destination=bundle,
+        cases=[
+            {
+                "origin": ["synthetic", "both returns are 3"],
+                "inputs": [["boolean", b]],
+                "expected": ["return", "int", "3"],
+            }
+            for b in ("true", "false")
+        ],
+    )[0]
+    reason = "platform-stub:javax.management.ObjectName.getInstance"
+    assert reached["state"] == "blocked" and reached["reason"] == reason
+    assert skipped["state"] == "match" and skipped["unresolved"] == [reason]
+    replay = _run_replay(bundle)
+    assert replay.returncode == 1 and reason in replay.stdout
+
+
+@pytest.mark.parametrize(
+    "name,expr,java",
+    [
+        ("ObjectName", "ObjectName(a)", "javax.management.ObjectName"),
+        ("Consumer", "Consumer.accept(a)", "java.util.function.Consumer.accept"),
+        (
+            "MalformedObjectNameException",
+            "MalformedObjectNameException(a)",
+            "javax.management.MalformedObjectNameException",
+        ),
+    ],
+)
+def test_runtime_placeholder_is_refused_only_at_use(name: str, expr: str, java: str) -> None:
+    source = f"""class C:
+        @staticmethod
+        def m(a: {name}):
+            from j2py_runtime import {name}
+            return {expr} if a else 3
+    """
+    unresolved: set[str] = set()
+    sliced, helpers = method_replay.slice_method(source, "C", "m", unresolved=unresolved)
+    reason = f"platform-stub:{java}"
+    assert not helpers and unresolved == {reason}
+    assert f"_j2py_blocked({reason!r})" in sliced
+
+
+def test_project_class_with_runtime_placeholder_name_keeps_its_own_body() -> None:
+    source = """class C:
+    @staticmethod
+    def m(a):
+        return ObjectName.get_instance(a)
+
+class ObjectName:
+    @staticmethod
+    def get_instance(a):
+        return a + 5
+"""
+    sliced, helpers = method_replay.slice_method(source, "C", "m")
+    assert not helpers and "return a + 5" in sliced
 
 
 def test_manual_overload_never_supplies_a_reviewed_exception(tmp_path: Path) -> None:

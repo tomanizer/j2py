@@ -829,6 +829,14 @@ own observations. When a branch remains unresolved, the attempts list its reason
 under `unresolved` and the method is blocked even if every sampled input avoided
 that branch. A divergence still takes precedence.
 
+The runtime includes nominal types for signatures and platform boundaries
+([ADR 0020](decisions/0020-jdk-lowering-vs-platform-boundary-stubs.md)). For
+example, `ObjectName.getInstance` has no implementation. A call blocks the
+input even if a `catch` or `finally` returns the expected value (#916). This
+also applies to runtime uses of `MalformedObjectNameException` and `Consumer`.
+Type annotations alone require no execution. A project class with the same
+name still uses its own resolved implementation.
+
 A generated dispatcher can refuse to choose a Java overload (#910). A manual
 placeholder blocks the method. If a dispatcher handles some values, only inputs
 that reach its final refusal are blocked. For example, a Java exception on
@@ -848,6 +856,7 @@ values or an input without a reference cannot establish that fact.
 | `dependency:<module>` | Supply the Java source that declares this package and class. |
 | `dependency:<module>:import-mismatch` | The Python import disagrees with an explicit Java owner. Check the translated import. |
 | `ambiguous-overload` | Several definitions compete or the Python dispatcher cannot distinguish the Java numeric widths. |
+| `platform-stub:<type or member>` | The runtime supplies only a placeholder. Review the platform dependency. |
 | `manual-overload` | The generated dispatcher is a placeholder. Implement the missing dispatch before comparison. |
 | `overload-dispatch-failed` | No generated branch accepted this input. Check the overload and argument types. |
 | `dependency:<Class>.<member>:<reason>` | The named helper refused dispatch for the given reason. |
@@ -856,7 +865,7 @@ values or an input without a reference cannot establish that fact.
 | `dependency:<Class>.<member>:static-initializer` | A static initialiser may change the constant. |
 | `dependency:<Class>:cycle` | Class constants depend on each other across classes. |
 | `dependency:<name>` | Any other name, such as a builtin outside the allowed list. |
-| `unsafe-name:<name>` | A name that starts with two underscores. |
+| `unsafe-name:<name>` | A name starts with two underscores or hides a required refusal marker. |
 | `dependency-limit` | The slice exceeds 256 members. |
 
 `CharUtils.isAsciiAlphanumeric` reaches four helpers of its class and matches for

@@ -66,6 +66,12 @@ _NULL = ["null", None]
 ISOLATION = "slice-audit-rlimit-watchdog-v3"
 MEMORY = 1 << 30
 MAX_MEMBERS = 256
+# Nominal runtime types (ADR 0020) can describe a signature but supply no behaviour.
+_RUNTIME_PLACEHOLDERS = {
+    "ObjectName": "javax.management.ObjectName",
+    "MalformedObjectNameException": "javax.management.MalformedObjectNameException",
+    "Consumer": "java.util.function.Consumer",
+}
 # Names a sliced method may use without a resolved dependency.
 _BUILTINS = frozenset(
     "abs all any bool chr dict divmod enumerate filter float frozenset int isinstance iter "  # noqa: SIM905
@@ -516,7 +522,18 @@ def _bind_import(node: ast.AST, runtime: set[str], foreign: dict[str, str]) -> b
     return isinstance(node, ast.Import | ast.ImportFrom)
 
 
-class _DropImports(ast.NodeTransformer):
+class _SliceBindings(ast.NodeTransformer):
+    """Drop imports and refuse a placeholder exactly where its value would be read."""
+
+    def __init__(self) -> None:
+        self.refusals: dict[ast.Name, str] = {}
+
+    def visit_Name(self, node: ast.Name) -> ast.expr:
+        reason = self.refusals.get(node)
+        if reason is None:
+            return node
+        return ast.Call(ast.Name("_j2py_blocked", ast.Load()), [ast.Constant(reason)], [])
+
     def visit_Import(self, node: ast.AST) -> ast.AST:
         return ast.Pass()
 
@@ -674,13 +691,7 @@ def slice_method(
                 else:
                     _bind_import(child, local_runtime, local_foreign)
             foreign = {**module.foreign, **local_foreign}
-            if methods:
-                node = _DropImports().visit(node)
-                if fallback is not None:
-                    if "_j2py_blocked" in bound:
-                        raise Blocked("unsafe-name:_j2py_blocked")
-                    methods[-1].body[-1] = fallback
-                methods[-1].decorator_list = [ast.Name("staticmethod", ast.Load())]
+            bindings = _SliceBindings()
             for reference in used:
                 free = reference.id
                 attribute = qualified.get(id(reference))
@@ -710,7 +721,18 @@ def slice_method(
                     if not methods and free != cls_name:
                         before.setdefault(cls_name, set()).add(free)
                 elif free in module.runtime or free in local_runtime:
-                    runtime.add(free)
+                    if free not in _RUNTIME_PLACEHOLDERS:
+                        runtime.add(free)
+                        continue
+                    reason = f"platform-stub:{_RUNTIME_PLACEHOLDERS[free]}"
+                    if attribute:
+                        attr = "getInstance" if attribute == "get_instance" else attribute
+                        reason += f".{attr}"
+                    if not methods:
+                        raise Blocked(reason)
+                    bindings.refusals[reference] = reason
+                    if unresolved is not None:
+                        unresolved.add(reason)
                 elif free in foreign:
                     if not attribute or free in homes:
                         raise Blocked(f"dependency:{foreign[free]}")
@@ -722,6 +744,13 @@ def slice_method(
                         unresolved.add(reason)
                 elif free not in _BUILTINS:
                     raise Blocked(f"dependency:{free}")
+            if methods:
+                if (fallback is not None or bindings.refusals) and "_j2py_blocked" in bound:
+                    raise Blocked("unsafe-name:_j2py_blocked")
+                node = bindings.visit(node)
+                if fallback is not None:
+                    methods[-1].body[-1] = fallback
+                methods[-1].decorator_list = [ast.Name("staticmethod", ast.Load())]
             kept[cls_name, member] = (position, node)
         except Blocked as exc:
             if not methods or selected:
