@@ -153,22 +153,40 @@ def static_methods(fixture: ParsedFile, *, target_class: str) -> list[str]:
     return selectors
 
 
-def reviewed_cases(path: Path, *, signature: str, java_digest: str) -> list[dict[str, object]]:
-    """Load reviewed synthetic cases pinned to one signature and Java source."""
-    reviewed = json.loads(path.read_bytes())
-    if reviewed.get("signature") != signature:
+def _read_reviewed(path: Path, *, java_digest: str) -> tuple[str, list[dict[str, Any]]]:
+    """Read and validate reviewed cases before starting any reference or worker."""
+    try:
+        reviewed = json.loads(path.read_bytes())
+        if not isinstance(reviewed, dict) or not isinstance(reviewed.get("signature"), str):
+            raise ValueError("expected a reviewed method signature")
+        signature = reviewed["signature"]
+        _, params, returns = method_replay.parse_signature(signature)
+        if reviewed.get("java_sha256") != java_digest:
+            raise ValueError("review the changed Java source before execution")
+        cases = reviewed.get("cases")
+        if not isinstance(cases, list) or not cases:
+            raise ValueError("expected nonempty reviewed cases")
+        for case in cases:
+            if (
+                not isinstance(case, dict)
+                or set(case)
+                not in ({"origin", "inputs", "expected"}, {"origin", "domain", "expected"})
+                or not isinstance(case["origin"], list)
+                or case["origin"][:1] != ["synthetic"]
+                or not all(isinstance(item, str) for item in case["origin"])
+            ):
+                raise ValueError("expected synthetic cases with origin, inputs and expected")
+            next(method_replay.expand(case, params, returns))
+    except (ValueError, OverflowError, RecursionError) as exc:
+        raise ValueError(f"{path.name}: {exc}") from exc
+    return signature, cases
+
+
+def reviewed_cases(path: Path, *, signature: str, java_digest: str) -> list[dict[str, Any]]:
+    """Check the source and signature again when running a preflighted method."""
+    declared, cases = _read_reviewed(path, java_digest=java_digest)
+    if declared != signature:
         raise ValueError(f"{path.name} is not for {signature}")
-    if reviewed.get("java_sha256") != java_digest:
-        raise ValueError("review the changed Java source before execution")
-    cases = reviewed.get("cases")
-    if not isinstance(cases, list) or any(
-        not isinstance(case, dict)
-        or set(case) not in ({"origin", "inputs", "expected"}, {"origin", "domain", "expected"})
-        or not isinstance(case["origin"], list)
-        or case["origin"][:1] != ["synthetic"]
-        for case in cases
-    ):
-        raise ValueError(f"{path.name} needs synthetic cases with origin, inputs and expected")
     return cases
 
 
@@ -480,6 +498,7 @@ def verify_files(
     export: Path | None = None,
     dependencies: list[Path] | None = None,
     cases_dir: Path | None = None,
+    reserved: frozenset[Path] = frozenset(),
     jvm: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
     """Summarise every static method of the given Java files by verification state.
@@ -491,6 +510,10 @@ def verify_files(
     owners = Counter(path.stem for path in java_files)
     rows: list[dict[str, Any]] = []
     translations: dict[Path, str] = {}
+    jobs: list[tuple[dict[str, Any], str, Path | None]] = []
+    reviewed: dict[Path, str] = {}
+    matched: set[Path] = set()
+    destinations: set[Path] = set()
     for path in java_files:
         parsed = parse_file(path)
         target_class = path.stem
@@ -526,48 +549,75 @@ def verify_files(
                 row.update(state="untested", reason="not-executed")
                 continue
             label = f"{owner}.{name}"
-            reviewed = cases_dir / f"{label}.json" if cases_dir else None
-            if reviewed is not None and not (
-                reviewed.is_file()
-                and json.loads(reviewed.read_bytes()).get("signature") == signature
-            ):
-                reviewed = None
+            selected = None
+            if cases_dir is not None:
+                candidate = cases_dir / f"{label}.json"
+                if any(output.is_relative_to(candidate.resolve()) for output in reserved):
+                    raise ValueError(f"Output conflicts with reviewed cases: {candidate}")
+                if candidate.exists() or candidate.is_symlink():
+                    if not candidate.is_file():
+                        raise ValueError(f"Expected a reviewed case file: {candidate}")
+                    if candidate not in reviewed:
+                        reviewed[candidate], _ = _read_reviewed(
+                            candidate, java_digest=hashlib.sha256(path.read_bytes()).hexdigest()
+                        )
+                    if reviewed[candidate] == signature:
+                        matched.add(candidate)
+                        selected = candidate
             if names.count(name) > 1:
                 label += "." + method_replay.fingerprint("signature", signature)[:8]
-            try:
-                attempts, record = verify_method(
-                    signature=signature,
-                    fixture_path=path,
-                    cfg=cfg,
-                    destination=export / label,
-                    reviewed=reviewed,
-                    dependencies=[d for d in dependencies or [] if d.stem != target_class],
-                    generate=True,
-                    jvm=jvm,
-                    translations=translations,
-                )
-            except (ValueError, OSError) as exc:
-                row["reason"] = str(exc)
-                continue
-            state, counts = method_state(attempts)
-            blocked = [
-                result.get("reason")
-                for attempt in attempts
-                for result in attempt.get("counterexamples", [attempt])
-                if result["state"] == "blocked"
-            ]
-            if not blocked and attempts:
-                blocked = attempts[0].get("unresolved", [])
-            row.update(
-                state=state,
-                reason=blocked[0] if state == "blocked" and blocked else None,
-                inputs=counts,
-                bundle=label,
-                sampled=record.get("generated", {}).get("sampled") == "true",
-                divergences=_divergences(attempts),
+            destination = (export / label).resolve()
+            if destination in destinations or any(
+                output.is_relative_to(destination) or destination.is_relative_to(output)
+                for output in reserved
+            ):
+                raise ValueError(f"Output conflicts with verification bundle: {destination}")
+            destinations.add(destination)
+            jobs.append((row, label, selected))
+
+    # Validate the complete request before creating bundles or starting a worker.
+    for candidate in reviewed:
+        if candidate not in matched:
+            raise ValueError(f"{candidate.name}: signature does not match a selected method")
+    if export is not None:
+        export.mkdir(parents=True, exist_ok=True)
+    for row, label, selected in jobs:
+        assert export is not None
+        path = Path(row["file"])
+        try:
+            attempts, record = verify_method(
+                signature=row["signature"],
+                fixture_path=path,
+                cfg=cfg,
+                destination=export / label,
+                reviewed=selected,
+                dependencies=[d for d in dependencies or [] if d.stem != path.stem],
+                generate=True,
+                jvm=jvm,
+                translations=translations,
             )
-            if state == "untested":
-                row["reason"] = "no-reference"
+        except ValueError as exc:
+            row["reason"] = str(exc)
+            continue
+        state, counts = method_state(attempts)
+        blocked = [
+            result.get("reason")
+            for attempt in attempts
+            for result in attempt.get("counterexamples", [attempt])
+            if result["state"] == "blocked"
+        ]
+        if not blocked and attempts:
+            blocked = attempts[0].get("unresolved", [])
+        row.update(
+            state=state,
+            reason=blocked[0] if state == "blocked" and blocked else None,
+            inputs=counts,
+            bundle=label,
+            sampled=record.get("generated", {}).get("sampled") == "true",
+            divergences=_divergences(attempts),
+        )
+        if state == "untested":
+            row["reason"] = "no-reference"
     totals = {state: sum(row["state"] == state for row in rows) for state in STATES}
     return {
         "schema": SUMMARY_SCHEMA,

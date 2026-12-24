@@ -492,6 +492,13 @@ j2py verify tests/fixtures/equivalence/CharUtils.java \
   --report /tmp/j2py-char.html
 ```
 
+Use a new or empty directory for `--export-tests`. The command checks output paths
+and reviewed cases before running any methods. `--json` and `--report` can refresh
+their own generated reports. They must be separate from each other, inputs and test
+bundles. An explicit `--json` may name the default `verification.json`. Linked files
+and unrelated existing files are refused. A missing cases directory, malformed case
+file or unmatched signature in a selected case file gives exit code 2.
+
 Each method runs on [generated boundary inputs](#generated-boundary-inputs) and on a
 reviewed case file named `<Class>.<method>.json` in `--cases-dir`, if its signature
 matches. `--jvm-reference` supplies the expected outcome of the generated inputs.
@@ -799,5 +806,11 @@ on the copied replay file. Expect a divergence for 10 with observed 24 and
 expected 22. The case ID stays fixed and the implementation and run IDs change.
 In a copy of the `isAscii` bundle, changing `< 128` to `< 127` reports one divergent
 point with input `["char","007f"]` and 127 matches in the first domain.
+Use importlib mode when running several trusted bundles with the same filename.
+
+```bash
+pytest --import-mode=importlib path/to/first/replay.py path/to/second/replay.py
+```
+
 Replay recomputes every outcome in memory and leaves the original attempts
 untouched. Retain the original implementation when comparing attempts.

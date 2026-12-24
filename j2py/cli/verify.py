@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from pathlib import Path
 
 import typer
@@ -13,6 +15,54 @@ from j2py.cli.config import load_config
 from j2py.cli.output import console
 
 _STYLES = {"verified": "green", "divergent": "red", "blocked": "yellow", "untested": "dim"}
+
+
+def _check_output(path: Path, *, html: bool) -> None:
+    """Only replace a report produced by this command, never a linked file."""
+    from j2py.equivalence.methods import SUMMARY_SCHEMA
+
+    if path.is_symlink():
+        raise ValueError(f"Refusing to write through a link: {path}")
+    if not path.exists():
+        for parent in path.parents:
+            if parent.exists():
+                if not parent.is_dir():
+                    raise ValueError(f"Expected an output directory: {parent}")
+                break
+        return
+    if path.is_file() and path.stat().st_nlink == 1:
+        with path.open("rb") as stream:
+            header = stream.read(512).replace(b"\r\n", b"\n")
+        if html:
+            if (
+                header.startswith(b"<!doctype html>")
+                and b"<title>j2py method verification</title>" in header
+            ):
+                return
+        elif header.startswith(f'{{\n  "schema": "{SUMMARY_SCHEMA}",\n  "executed": '.encode()):
+            return
+    raise ValueError(f"Refusing to overwrite a file that is not a verification report: {path}")
+
+
+def _output_paths(
+    export: Path | None, summary: Path | None, report: Path | None, inputs: list[Path]
+) -> dict[Path, bool]:
+    """Resolve aliases and reserve the JSON and HTML paths before execution."""
+    outputs: dict[Path, bool] = {}
+    default = export / "verification.json" if export is not None else None
+    for path, html in ((default, False), (summary, False), (report, True)):
+        if path is None:
+            continue
+        _check_output(path, html=html)
+        dest = path.resolve()
+        if dest in outputs and not html:
+            continue  # Explicit --json may name the default summary.
+        if any(dest == src.resolve() for src in inputs) or any(
+            dest.is_relative_to(other) or other.is_relative_to(dest) for other in outputs
+        ):
+            raise ValueError(f"Conflicting verification output: {path}")
+        outputs[dest] = html
+    return outputs
 
 
 def verify(
@@ -73,37 +123,57 @@ def verify(
     if (jvm_sourcepath or jvm_classpath) and not jvm_reference:
         console.print("[red]Error:[/red] --jvm-sourcepath and --jvm-classpath need --jvm-reference")
         raise typer.Exit(code=2)
-    if (
-        export_tests is not None
-        and export_tests.exists()
-        and (not export_tests.is_dir() or any(export_tests.iterdir()))
-    ):
-        console.print(f"[red]Error:[/red] {export_tests} must be new or an empty directory")
-        raise typer.Exit(code=2)
-    missing = [path for path in dependency if not path.is_file()]
-    if missing:
-        console.print(f"[red]Error:[/red] dependency not found: {missing[0]}")
-        raise typer.Exit(code=2)
+    try:
+        if (
+            export_tests is not None
+            and export_tests.exists()
+            and (not export_tests.is_dir() or any(export_tests.iterdir()))
+        ):
+            raise ValueError(f"{export_tests} must be new or an empty directory")
+        for path in dependency:
+            if not path.is_file():
+                raise ValueError(f"dependency not found: {path}")
+        if cases_dir is not None and not cases_dir.is_dir():
+            raise ValueError(f"--cases-dir must be a directory: {cases_dir}")
 
-    java_files = sorted(source.rglob("*.java")) if source.is_dir() else [source]
-    cfg = load_config(config, source if source.is_dir() else source.parent)
-    if export_tests is not None:
-        export_tests.mkdir(parents=True, exist_ok=True)
-    summary = verify_files(
-        java_files,
-        cfg=cfg,
-        export=export_tests,
-        dependencies=dependency,
-        cases_dir=cases_dir,
-        jvm={"classpath": jvm_classpath, "sourcepath": jvm_sourcepath} if jvm_reference else None,
-    )
-    if export_tests is not None:
-        (export_tests / "verification.json").write_text(json.dumps(summary, indent=2))
-    if json_path is not None:
-        json_path.parent.mkdir(parents=True, exist_ok=True)
-        json_path.write_text(json.dumps(summary, indent=2))
-    if report is not None:
-        write_verification_report(report, summary, bundles=export_tests)
+        java_files = sorted(source.rglob("*.java")) if source.is_dir() else [source]
+        input_paths = [source, *java_files, *dependency, *config]
+        if cases_dir is not None:
+            input_paths.append(cases_dir)
+        for search_path in (jvm_classpath, jvm_sourcepath):
+            if search_path:
+                input_paths.extend(Path(entry) for entry in search_path.split(os.pathsep) if entry)
+        outputs = _output_paths(export_tests, json_path, report, input_paths)
+        cfg = load_config(config, source if source.is_dir() else source.parent)
+        summary = verify_files(
+            java_files,
+            cfg=cfg,
+            export=export_tests,
+            dependencies=dependency,
+            cases_dir=cases_dir,
+            reserved=frozenset(outputs),
+            jvm={"classpath": jvm_classpath, "sourcepath": jvm_sourcepath}
+            if jvm_reference
+            else None,
+        )
+        for path, html in outputs.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # Stage beside the destination. A failed write cannot truncate a prior report.
+            with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+                staged = Path(folder) / path.name
+                if html:
+                    write_verification_report(staged, summary, bundles=export_tests)
+                else:
+                    staged.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+                _check_output(path, html=html)
+                if path.exists():
+                    staged.chmod(path.stat().st_mode & 0o777)
+                staged.replace(path)
+    except typer.Exit:
+        raise
+    except (OSError, ValueError, RuntimeError) as exc:
+        console.print(f"[red]Error:[/red] {escape(str(exc))}")
+        raise typer.Exit(code=2) from exc
 
     table = Table(title="Method verification")
     for column in ("Method", "State", "Inputs", "Reason"):
@@ -137,8 +207,8 @@ def verify(
     )
     if not execute:
         console.print("Nothing was run. Add --execute --export-tests DIR to run the methods.")
-    for path, label in ((export_tests, "Tests"), (json_path, "JSON"), (report, "Report")):
-        if path is not None:
-            console.print(f"[green]{label}:[/green] {path}")
+    for result_path, label in ((export_tests, "Tests"), (json_path, "JSON"), (report, "Report")):
+        if result_path is not None:
+            console.print(f"[green]{label}:[/green] {escape(str(result_path))}")
     if totals["divergent"]:
         raise typer.Exit(code=1)

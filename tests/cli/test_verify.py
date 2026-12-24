@@ -104,6 +104,147 @@ def test_verify_rejects_inconsistent_options(
     assert _run(tmp_path / "missing").exit_code == 2
 
 
+@pytest.mark.parametrize(
+    "alias", ["source", "symlink", "hardlink", "manual", "directory", "parent"]
+)
+def test_verify_static_report_preserves_existing_files(tmp_path: Path, alias: str) -> None:
+    java = _java(tmp_path)
+    original = java.read_bytes()
+    report = tmp_path / "report.html"
+    if alias == "source":
+        report = java
+    elif alias == "symlink":
+        report.symlink_to(java)
+    elif alias == "hardlink":
+        report.hardlink_to(java)
+    elif alias == "manual":
+        report.write_text("hand-written report")
+    elif alias == "directory":
+        report.mkdir()
+    else:
+        report = java / "nested.html"
+    result = _run(java.parent, "--report", report)
+    assert result.exit_code == 2 and "Error" in result.output
+    assert java.read_bytes() == original
+    if alias == "manual":
+        assert report.read_text() == "hand-written report"
+
+
+def test_verify_never_writes_json_over_the_source(tmp_path: Path) -> None:
+    java = _java(tmp_path)
+    original = java.read_bytes()
+    result = _run(java, "--json", java)
+    assert result.exit_code == 2 and "Error" in result.output
+    assert java.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--json", "report", "--report", "report"],
+        ["--json", "report", "--report", "report/test.html"],
+        ["--report", "out"],
+        ["--json", "out/Calc.grow"],
+        ["--report", "out/Calc.grow/replay.py"],
+        ["--json", "out/Calc.grow/dependencies/Rate.py"],
+        ["--report", "out/verification.json"],
+        ["--dependency", "Fees.java", "--report", "Fees.java"],
+        ["--cases-dir", "cases", "--json", "cases/Calc.grow.json"],
+        ["--cases-dir", "absent"],
+        ["--json", "link/Calc.grow/cases.json"],
+    ],
+)
+def test_verify_rejects_collisions_before_execution(
+    tmp_path: Path, arguments: list[str], monkeypatch
+) -> None:
+    java = _java(tmp_path)
+    (tmp_path / "cases").mkdir()
+    (tmp_path / "Fees.java").write_text("public class Fees {}")
+    (tmp_path / "link").symlink_to(tmp_path / "out", target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(methods, "verify_method", lambda **kw: pytest.fail("unexpected execution"))
+    result = _run(java, "--execute", "--export-tests", "out", *arguments)
+    assert result.exit_code == 2 and "Error" in result.output, result.output
+    assert not (tmp_path / "out").exists() and not (tmp_path / "report").exists()
+    assert (tmp_path / "Fees.java").read_text() == "public class Fees {}"
+    assert not list((tmp_path / "cases").iterdir())
+
+
+@pytest.mark.parametrize("invalid", ["[]", "{", "null", "bad-signature", "bad-input", "empty"])
+def test_verify_checks_reviewed_files_before_any_execution(
+    tmp_path: Path, invalid: str, monkeypatch
+) -> None:
+    java = _java(tmp_path)
+    reviewed = tmp_path / "Calc.pick.json"
+    if invalid.startswith("bad") or invalid == "empty":
+        case = {
+            "origin": ["synthetic", "test"],
+            "inputs": [["boolean", "false"], ["int", "7"]],
+            "expected": ["return", "int", "0"],
+        }
+        if invalid == "bad-input":
+            case["inputs"] = [["boolean", "wrong"], ["int", "7"]]
+        reviewed.write_text(
+            json.dumps(
+                {
+                    "signature": "demo.Calc#pick(ZI)I"
+                    if invalid != "bad-signature"
+                    else "demo.B#pick(ZI)I",
+                    "java_sha256": hashlib.sha256(java.read_bytes()).hexdigest(),
+                    "cases": [] if invalid == "empty" else [case],
+                }
+            )
+        )
+    else:
+        reviewed.write_text(invalid)
+    original = reviewed.read_bytes()
+    monkeypatch.setattr(methods, "verify_method", lambda **kw: pytest.fail("unexpected execution"))
+    export = tmp_path / "tests"
+    result = _run(java, "--execute", "--export-tests", export, "--cases-dir", tmp_path)
+    assert result.exit_code == 2 and reviewed.name in result.output, result.output
+    assert reviewed.read_bytes() == original and not export.exists()
+
+
+def test_verify_refreshes_its_own_reports_and_preserves_the_bundle(tmp_path: Path) -> None:
+    java = tmp_path / "Demo.java"
+    java.write_text("class Demo { static int add(int n) { return n; } }")
+    summary, report = tmp_path / "details.json", tmp_path / "index.html"
+    for name in ("add", "price"):
+        java.write_text(java.read_text().replace("add", name))
+        assert _run(java, "--json", summary, "--report", report).exit_code == 0
+        assert name in report.read_text() and name in summary.read_text()
+
+    export = tmp_path / "tests"
+    args = ["--execute", "--export-tests", export, "--json", export / "verification.json"]
+    result = _run(java, *args, "--report", export / "report.html")
+    assert result.exit_code == 0 and (export / "report.html").is_file()
+    replay = export / "Demo.price" / "replay.py"
+    original = replay.read_bytes()
+    assert _run(java, "--json", replay).exit_code == 2
+    assert replay.read_bytes() == original
+
+
+def test_verify_stages_refresh_and_preserves_permissions(tmp_path: Path, monkeypatch) -> None:
+    java = _java(tmp_path)
+    report = tmp_path / "report.html"
+    assert _run(java, "--report", report).exit_code == 0
+    report.chmod(0o600)
+    mode = report.stat().st_mode
+    assert _run(java, "--report", report).exit_code == 0
+    assert report.stat().st_mode == mode
+    original = report.read_bytes()
+
+    def interrupted(path: Path, *_args, **_kwargs) -> None:
+        path.write_text("incomplete")
+        raise OSError("interrupted write")
+
+    monkeypatch.setattr("j2py.reporting.report.write_verification_report", interrupted)
+    result = _run(java, "--report", report)
+    assert result.exit_code == 2 and "interrupted write" in result.output
+    assert report.read_bytes() == original
+    assert sorted(tmp_path.iterdir()) == [report, java.parent]
+
+
 def test_verify_executes_exports_and_reports_each_state(tmp_path: Path) -> None:
     java = _java(tmp_path)
     cases = tmp_path / "cases"
@@ -276,6 +417,26 @@ def _reviewed_case(folder: Path, source: Path, signature: str, *, expected: int 
             }
         )
     )
+
+
+def test_verify_rechecks_source_pin_after_preflight(tmp_path: Path, monkeypatch) -> None:
+    source = tmp_path / "Cost.java"
+    source.write_text("package demo; class Cost { static int fee(int x) { return x; } }")
+    _reviewed_case(tmp_path, source, "demo.Cost#fee(I)I")
+    verify = methods.verify_method
+
+    def source_changed(**kwargs):
+        source.write_text(source.read_text().replace("return x", "return x + 1"))
+        return verify(**kwargs)
+
+    monkeypatch.setattr(methods, "verify_method", source_changed)
+    monkeypatch.setattr(
+        methods.method_replay, "_execute", lambda *_a, **_k: pytest.fail("stale case")
+    )
+    export = tmp_path / "out"
+    result = _run(source, "--execute", "--export-tests", export, "--cases-dir", tmp_path)
+    assert result.exit_code == 0 and "review the changed Java source" in result.output
+    assert not (export / "Cost.fee").exists()
 
 
 def test_verify_resolves_the_configured_target_and_qualified_dependency(tmp_path: Path) -> None:
