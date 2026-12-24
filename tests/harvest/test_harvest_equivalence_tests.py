@@ -817,6 +817,33 @@ def grow(x):
 """
 
 
+def test_watchdog_preserves_large_job_during_slow_child_startup(
+    monkeypatch, tmp_path: Path
+) -> None:
+    # Start reading a request larger than a pipe buffer only after the first poll.
+    marker = tmp_path / "polled"
+    prefix = f"import os, time\nwhile not os.path.exists({str(marker)!r}): time.sleep(0.01)\n"
+
+    def poll(_pid: int) -> int:
+        marker.touch()
+        return 0
+
+    monkeypatch.setattr(method_replay, "_resident", poll)
+    monkeypatch.setattr(method_replay, "_WORKER", prefix + method_replay._WORKER)
+    values = [str(n) for n in range(65536)]
+    _, rows = method_replay._execute(b"", _job("return x", values))
+    assert marker.exists()
+    assert [row[1][1] for row in rows] == values
+
+
+def test_watchdog_keeps_flushed_rows_when_a_later_input_stalls() -> None:
+    job = _job("while x: pass\n        return x", ["0", "1"])
+    job["flush"] = True
+    with pytest.raises(method_replay.Stopped, match="timeout") as stopped:
+        method_replay._execute(b"", job, timeout=1.5)
+    assert stopped.value.rows == [["return", ["integer", "0"], "int"]]
+
+
 def test_child_isolation_and_refused_operations(monkeypatch) -> None:
     monkeypatch.setenv("PILOT_SECRET", "never copy")
 

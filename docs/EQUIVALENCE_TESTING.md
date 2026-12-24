@@ -726,8 +726,10 @@ all 65,536 `char` values.
 [ADR 0029](decisions/0029-method-verification-isolation.md) defines the threat model.
 Each case or domain runs in one separate Python process with isolated mode, site
 loading disabled, an empty inherited environment, a fresh temporary directory and a
-ten-second limit. Standard input carries only the slice and typed inputs. Only the
-runtime module is copied there. The slice runs with restricted globals. An audit
+ten-second limit. The parent stages the slice, typed inputs and limits in a private
+temporary file and passes it as standard input. Memory checks can then run even
+while the child is still starting. Only the runtime module is copied into the
+working directory. The slice runs with restricted globals. An audit
 hook refuses file writes, sockets, subprocesses and foreign calls. Resource limits
 cap CPU time, file size and child processes, and address space at one GiB on Linux.
 The parent also reads the resident memory of the child ten times a second and stops

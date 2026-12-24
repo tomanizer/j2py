@@ -714,25 +714,28 @@ def _execute(
         job, builtins=sorted(_BUILTINS), denied=_DENIED.split(), cpu=int(TIMEOUT) + 2, memory=MEMORY
     )
     stopped = None
-    with tempfile.TemporaryDirectory() as directory:
+    # A timed-out communicate(input=...) may have written only part of a pipe.
+    # Finish staging stdin before the child starts so polling cannot truncate it.
+    with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryFile() as request:
+        request.write(json.dumps(job).encode("ascii"))
+        request.seek(0)
         root = Path(directory)
         (root / "j2py_runtime.py").write_bytes(runtime)
         with subprocess.Popen(
             [sys.executable, "-I", "-S", "-B", "-c", _WORKER],
             cwd=root,
             env={},
-            stdin=subprocess.PIPE,
+            stdin=request,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         ) as proc:
             started = time.monotonic()
-            sent: bytes | None = json.dumps(job).encode("ascii")
             while True:
                 try:
-                    output = proc.communicate(sent, timeout=0.1)[0]
+                    output = proc.communicate(timeout=0.1)[0]
                     break
                 except subprocess.TimeoutExpired:
-                    sent = None
+                    pass
                 # Not every platform enforces an address-space limit, so watch the child.
                 if time.monotonic() - started > timeout:
                     stopped = "timeout"
