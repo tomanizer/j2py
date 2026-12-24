@@ -5,7 +5,11 @@ from __future__ import annotations
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
-from j2py.translate.expr.assignments import _ASSIGN_OR_UPDATE, _desugar_embedded_assign
+from j2py.translate.expr.assignments import (
+    _ASSIGN_OR_UPDATE,
+    _conditional_value,
+    _desugar_embedded_assign,
+)
 from j2py.translate.expr.facade import translate_expression
 from j2py.translate.expr.types import _expression_py_type
 from j2py.translate.java_types import (
@@ -53,7 +57,14 @@ def _translate_binary_expression(node: JavaNode, ctx: TranslationContext) -> str
         if null_comparison is not None:
             return null_comparison
         left = _translate_binary_operand(left_node, operator_text, ctx, is_right=False)
+        before_right = len(ctx.hoisted_pre_stmts)
         right = _translate_binary_operand(right_node, operator_text, ctx, is_right=True)
+        after_right = len(ctx.hoisted_pre_stmts)
+        if after_right > before_right:
+            if operator_text == "&&":
+                return _conditional_value(ctx, left, right, "False", before_right, after_right)
+            if operator_text == "||":
+                return _conditional_value(ctx, left, "True", right, before_right, before_right)
         expression = f"{left} {binary_operator} {right}"
         if operator_text in {"+", "-", "*"}:
             width = java_integral_width(node, ctx)

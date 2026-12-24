@@ -49,6 +49,7 @@ __all__ = [
     "StringBuilder",
     "__j2py_todo__",
     "_j2py_array_get",
+    "_j2py_array_length",
     "_j2py_array_to_string",
     "_j2py_arraycopy",
     "_j2py_decode_int",
@@ -420,6 +421,14 @@ def _j2py_index(index: int) -> int:
     if index < 0:
         raise IndexError(index)
     return index
+
+
+def _j2py_array_length(
+    values: Sequence[object] | None, *, null_error: type[Exception] = AttributeError
+) -> int:
+    if values is None:
+        raise null_error("null array")
+    return len(values)
 
 
 def _j2py_array_get(

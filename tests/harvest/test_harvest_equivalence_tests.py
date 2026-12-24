@@ -2204,14 +2204,24 @@ def test_jvm_reference_gives_generated_inputs_an_expected_outcome(
     assert by_input["0041"] == ["return", "list", []]
 
     # A Java exception is a reference outcome like any other.
-    code, _, rows, _ = _reference(monkeypatch, capsys, tmp_path, "size")
-    assert code == 1
-    assert [(row["state"], row["expected"]) for row in rows][0] == (
-        "divergent",
-        ["throw", "java.lang.NullPointerException"],
-    )
-    assert rows[0]["python_exception"] == "builtins.TypeError"
-    assert [row["state"] for row in rows[1:]] == ["match"] * 3
+    code, bundle, rows, _ = _reference(monkeypatch, capsys, tmp_path, "size")
+    assert code == 0 and [row["state"] for row in rows] == ["match"] * 4
+    assert rows[0]["expected"] == ["throw", "java.lang.NullPointerException"]
+    assert rows[0]["python_exception"] == "builtins.AttributeError"
+    assert _run_replay(bundle).returncode == 0
+
+    # Restore the old translation to prove the same JVM evidence still catches it.
+    target = bundle / "translated.py"
+    target.write_text(target.read_text().replace("_j2py_array_length(values)", "len(values)"))
+    changed = method_replay.replay(bundle)
+    assert [row["state"] for row in changed] == ["divergent", "match", "match", "match"]
+    assert changed[0]["reason"] == "exception-mismatch"
+    assert changed[0]["expected"] == rows[0]["expected"]
+    assert changed[0]["python_exception"] == "builtins.TypeError"
+    assert changed[0]["case_id"] == rows[0]["case_id"]
+    assert changed[0]["run_key"] != rows[0]["run_key"]
+    replay = _run_replay(bundle)
+    assert replay.returncode == 1 and "exception-mismatch" in replay.stdout
 
 
 @_needs_jdk

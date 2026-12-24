@@ -20,6 +20,16 @@ Evaluate the array and index once in source order. If the index needs
 preceding statements, save the array before them. An exception from either
 operand propagates. The helper checks for null before calling the existing
 negative-index guard. The subscript still checks the upper bound.
+For a known array, lower `values.length` to `_j2py_array_length(values)`.
+The same null check precedes the element count. Array length stays
+independent of UTF-16 code units.
+
+Keep operand statements inside the selected branch of `&&`, `||` and
+`?:`. For example, `enabled && load()[++i] > 0` must skip both the call
+and the increment when disabled. Use an explicit branch and a temporary
+only when the conditional operand requires statements. Run condition
+statements each time the loop tests its guard. Keep ordinary conditions
+as expressions.
 
 Use the JDK identity `java.lang.NullPointerException` for this null check
 and for the UTF-16 helpers behind `length`, `charAt`, `substring` and
@@ -40,4 +50,5 @@ evaluation rules.
 
 - [Issue #933](https://github.com/tomanizer/j2py/issues/933)
 - [Java Language Specification §15.10.4, array access](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.10.4)
+- [Java Language Specification §§15.23–15.25, conditional operators](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.23)
 - [Java Language Specification §15.12.4, method invocation](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.12.4)

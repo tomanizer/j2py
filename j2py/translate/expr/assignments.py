@@ -18,6 +18,28 @@ def _next_temp_id(ctx: TranslationContext) -> int:
     return ctx.temporary_counter
 
 
+def _conditional_value(
+    ctx: TranslationContext,
+    condition: str,
+    if_true: str,
+    if_false: str,
+    before_true: int,
+    before_false: int,
+) -> str:
+    """Keep statements produced by conditional operands in their selected branch."""
+    pending = ctx.hoisted_pre_stmts
+    value = f"_j2py_choice_{_next_temp_id(ctx)}"
+    pending[before_true:] = [
+        f"if {condition}:",
+        *(f"    {line}" for line in pending[before_true:before_false]),
+        f"    {value} = {if_true}",
+        "else:",
+        *(f"    {line}" for line in pending[before_false:]),
+        f"    {value} = {if_false}",
+    ]
+    return value
+
+
 def _stable_target(node: JavaNode, ctx: TranslationContext) -> str:
     """Hold an array location for operations that read and write it."""
     if node.type != "array_access":

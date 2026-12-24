@@ -255,8 +255,8 @@ expects the latter stays blocked until you supply one. Verification can compare
 built-in Python exception classes and their subclasses. A mapping never imports
 a module into the replay worker.
 
-The implicit null check for an array element read or a supported UTF-16
-string operation uses `java.lang.NullPointerException`. It defaults to
+Array element reads, known array lengths and supported UTF-16 string
+operations use `java.lang.NullPointerException` for a null receiver. It defaults to
 `AttributeError`. Use a built-in exception class for overrides. Other
 mappings produce a warning and leave the default check in place. A null
 array takes precedence over an invalid index after both operands have run.

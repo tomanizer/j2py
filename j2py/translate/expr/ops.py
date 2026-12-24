@@ -6,6 +6,7 @@ from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.assignments import _ASSIGN_OR_UPDATE as _ASSIGN_OR_UPDATE
+from j2py.translate.expr.assignments import _conditional_value
 from j2py.translate.expr.assignments import (
     _desugar_embedded_assign as _desugar_embedded_assign,
 )
@@ -39,16 +40,20 @@ def _translate_ternary_expression(node: JavaNode, ctx: TranslationContext) -> st
         condition = _desugar_embedded_assign(cond_inner, ctx)
     else:
         condition = translate_expression(condition_node, ctx)
+    before_true = len(ctx.hoisted_pre_stmts)
     true_inner = unwrap_parens(true_node)
     if true_inner.type in _ASSIGN_OR_UPDATE:
         if_true = _desugar_embedded_assign(true_inner, ctx)
     else:
         if_true = translate_expression(true_node, ctx)
+    before_false = len(ctx.hoisted_pre_stmts)
     false_inner = unwrap_parens(false_node)
     if false_inner.type in _ASSIGN_OR_UPDATE:
         if_false = _desugar_embedded_assign(false_inner, ctx)
     else:
         if_false = translate_expression(false_node, ctx)
+    if len(ctx.hoisted_pre_stmts) > before_true:
+        return _conditional_value(ctx, condition, if_true, if_false, before_true, before_false)
     return f"{if_true} if {condition} else {if_false}"
 
 

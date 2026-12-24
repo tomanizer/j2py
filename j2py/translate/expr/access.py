@@ -15,6 +15,7 @@ from j2py.translate.java_types import (
     java_integral_width,
     java_type_of_value,
     java_type_simple_name,
+    java_type_strip_one_array_dimension,
 )
 from j2py.translate.member_resolution import (
     static_import_field_fallback,
@@ -89,6 +90,9 @@ def _translate_field_access(node: JavaNode, ctx: TranslationContext) -> str:
         snake_case=ctx.cfg.snake_case_fields,
     )
     if children[-1].text == "length":
+        owner = java_expression_type(children[0], ctx)
+        if owner and java_type_strip_one_array_dimension(owner) is not None:
+            return _checked_read(node, "_j2py_array_length", [target], ctx)
         return f"len({target})"
     return f"{target}.{field_name}"
 

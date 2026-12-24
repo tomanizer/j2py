@@ -584,12 +584,79 @@ def test_array_read_order_and_null_catches() -> None:
     assert reads.size(None) == -2
 
 
+def test_conditional_array_reads_keep_receiver_and_index_in_selected_branch() -> None:
+    import pytest
+
+    from tests.equivalence.harness import load_translated_module
+
+    src, _ = translate_source((CFG_FIXTURES / "java/LazyReads.java").read_text())
+    reads = load_translated_module(src, "_LazyReads").LazyReads
+    assert reads.both(False, None) is False
+    assert reads.both(True, [-1, 1]) is True
+    assert reads.either(True, None) is True
+    assert reads.either(False, [1]) is True
+    with pytest.raises(ValueError):
+        reads.both(True, None)
+    assert reads.choose(True, [7, 8], None) == 9
+    assert reads.choose(False, None, [7, 8]) == 8
+    assert reads.nested(False, False, None) is False
+    assert reads.nested(True, True, None) is True
+    assert reads.nested(True, False, [1, 0]) is False
+    assert reads.alternative(True, True, None) == 7
+    assert reads.alternative(False, False, None) == 0
+    assert reads.alternative(False, True, [-1, 2]) == 1
+    assert reads.count([1, 3, 2]) == 3
+    assert reads.count([1, 0, 9]) == 1
+    assert reads.count([]) == 0
+    with pytest.raises(AttributeError):
+        reads.count(None)
+
+
+def test_array_reads_in_for_and_do_while_conditions() -> None:
+    from tests.equivalence.harness import load_translated_module
+
+    src, _ = translate_source("""
+    public class LoopReads {
+        public static int countPositive(int[] values) {
+            int i = 0;
+            int count = 0;
+            for (; i < values.length && values[i++] > 0; count++) {
+                if (count > values.length) { return -1; }
+            }
+            return count;
+        }
+        public static int last(int[] values) {
+            int i = 0;
+            do {
+                if (i == values.length) { return i; }
+            } while (values[i++] > 0);
+            return i;
+        }
+        public static int changingBound(int[] limits) {
+            int j = 0;
+            for (int i = 0; i < limits[j++]; i++) { }
+            return j;
+        }
+    }
+    """)
+    loops = load_translated_module(src, "_LoopReads").LoopReads
+    assert loops.count_positive([]) == 0
+    assert loops.count_positive([1, 2, 0]) == 2
+    assert loops.last([4, 0, 2]) == 2
+    assert loops.last([]) == 0
+    assert loops.changing_bound([4, 1]) == 2
+
+
 def test_implicit_null_uses_the_jdk_mapping_and_flags_unknown_exceptions() -> None:
     from tests.equivalence.harness import load_translated_module
 
     source = """
     import vendor.NullPointerException;
     class Reads {
+        static int size(int[] a) {
+            try { return a.length; }
+            catch (java.lang.NullPointerException ex) { return -1; }
+        }
         static int value(int[] a) {
             try { return a[0]; }
             catch (java.lang.NullPointerException ex) { return -1; }
@@ -606,6 +673,8 @@ def test_implicit_null_uses_the_jdk_mapping_and_flags_unknown_exceptions() -> No
     reads = load_translated_module(result.source, "_MappedReads").Reads
     assert reads.value(None) == -1
     assert reads.value([8]) == 8
+    assert reads.size(None) == -1
+    assert reads.size([8]) == 1
 
     cfg.exception_map["NullPointerException"] = "custom.Error"
     result = translate_source_with_diagnostics(
@@ -684,9 +753,10 @@ def test_string_index_operations_use_utf16_boundaries() -> None:
         public int size(CharSequence seq) { return seq.length(); }
     }
     """)
-    assert "return len(strings)" in result.source
+    assert "return _j2py_array_length(strings)" in result.source
     assert any("UTF-16 length" in w.reason for w in result.diagnostics.warnings)
     units = load_translated_module(result.source, "_Units").Units
+    assert units().count(["😀"]) == 1
     for method, args in (
         (units.unit, (-1,)),
         (units.point, (0,)),
