@@ -1165,6 +1165,13 @@ _SLICE_HEAD = "from j2py_runtime import helper\nfrom pkg.Other import Other\nimp
             "        return a",
             "ambiguous-overload",
         ),
+        (
+            "@staticmethod\n    @overload\n    def m(a): ...\n"
+            "    @staticmethod\n    def m(*args):\n"
+            "        if args:\n            _j2py_blocked = args[0]\n"
+            "        raise TypeError('m overload dispatch failed')",
+            "unsafe-name:_j2py_blocked",
+        ),
         ("@staticmethod\n    def other(a):\n        return a", "method-not-found"),
         ("@staticmethod\n    def m(a):\n        return C.LIMIT", "dependency:C.LIMIT"),
         ("@staticmethod\n    def m(a):\n        return C().x", "dependency:C"),
@@ -1957,6 +1964,81 @@ def test_explicit_jdk_string_array_round_trips(monkeypatch, capsys, tmp_path: Pa
     assert record["signature"] == "demo.Ref#names([Ljava/lang/String;)[Ljava/lang/String;"
     assert code == 0 and len(rows) > 1 and all(r["state"] == "match" for r in rows)
     assert _run_replay(bundle).returncode == 0
+
+
+@_needs_jdk
+def test_dispatch_fallthrough_is_blocked_only_when_reached(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    # Real application code and the final dispatcher refusal produce identical
+    # TypeErrors. Only the former is a valid ClassCastException comparison.
+    source = """package demo;
+        public class Ref {
+            public static int handle(Character c) {
+                throw new ClassCastException("handle overload dispatch failed");
+            }
+            public static int handle(String text) {
+                if (text == null) { throw new ClassCastException("null"); }
+                return 3;
+            }
+        }
+    """
+    code, bundle, rows, _ = _reference(
+        monkeypatch, capsys, tmp_path, "handle(Character)", source=source
+    )
+    assert code == 2 and len(rows) == 11
+    assert all(r["expected"] == ["throw", "java.lang.ClassCastException"] for r in rows)
+    assert rows[0]["inputs"] == [["null", None]] and rows[0]["state"] == "blocked"
+    assert rows[0]["reason"] == "overload-dispatch-failed" and "observed_id" not in rows[0]
+    assert all(
+        row["state"] == "match" and row["python_exception"] == "builtins.TypeError"
+        for row in rows[1:]
+    )
+    replay = _run_replay(bundle)
+    assert replay.returncode == 1 and "overload-dispatch-failed" in replay.stdout
+
+
+def test_manual_overload_never_supplies_a_reviewed_exception(tmp_path: Path) -> None:
+    java = tmp_path / "Ref.java"
+    java.write_text("""public class Ref {
+        public static int read(String s) { throw new UnsupportedOperationException("read"); }
+        public static int read(CharSequence s) { return 7; }
+    }""")
+    bundle = tmp_path / "bundle"
+    case = {
+        "origin": ["synthetic", "read rejects strings"],
+        "inputs": [["String", "0061"]],
+        "expected": ["throw", "java.lang.UnsupportedOperationException"],
+    }
+    rows, _ = harvester.methods.verify_method(
+        signature="Ref#read(Ljava/lang/String;)I",
+        fixture_path=java,
+        cfg=harvester._CFG,
+        destination=bundle,
+        cases=[case],
+    )
+    assert rows[0]["state"] == "blocked" and rows[0]["reason"] == "manual-overload"
+    assert "python_outcome" not in rows[0]
+    replay = _run_replay(bundle)
+    assert replay.returncode == 1 and "manual-overload" in replay.stdout
+
+
+def test_ambiguous_overload_text_is_an_ordinary_application_value() -> None:
+    source = """class Ref:
+        @staticmethod
+        @overload
+        def name(s: str) -> str: ...
+        @staticmethod
+        @overload
+        def name(i: int) -> str: ...
+        @staticmethod
+        def name(*args):
+            if isinstance(args[0], str):
+                return "name overload dispatch is ambiguous"
+            return "number"
+    """
+    sliced, _ = method_replay.slice_method(source, "Ref", "name")
+    assert "return 'name overload dispatch is ambiguous'" in sliced
 
 
 @_needs_jdk
