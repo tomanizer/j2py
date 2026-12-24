@@ -656,7 +656,7 @@ def slice_method(
                     if free in foreign and qualified_names is not None:
                         # A static import or a fully qualified call can lose its
                         # package during translation. Check both sides of the binding.
-                        for java in (java_references or {}).get(home or owner, []):
+                        for java in (java_references or {}).get(f"{cls_name}.{member}", []):
                             if java.rpartition(".")[2] == free and java != foreign[free]:
                                 raise Blocked(f"dependency:{java}:import-mismatch")
                         if qualified_names.get(free) != foreign[free]:

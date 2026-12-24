@@ -284,6 +284,7 @@ def test_verify_resolves_the_configured_target_and_qualified_dependency(tmp_path
         import pricing.Fees;
         public class Revenue {
             public static int plusFee(int value) { return Fees.add(value); }
+            public static int otherFee(int value) { return other.Fees.add(value); }
         }
     """)
     config = tmp_path / "j2py.toml"
@@ -314,6 +315,9 @@ def test_verify_resolves_the_configured_target_and_qualified_dependency(tmp_path
     assert wrong["state"] == "blocked" and wrong["reason"] == "dependency:pricing.Fees"
     fees.write_text(fees.read_text().replace("package other", "package pricing"))
     assert verify("right")["state"] == "verified"
+    # A fully qualified call elsewhere in the same Java class has its own binding.
+    other = json.loads((export / "right" / "verification.json").read_bytes())["methods"][1]
+    assert other["state"] == "blocked" and "other.Fees" in other["reason"]
     bundle = export / "right" / "Revenue.plusFee"
     record = json.loads((bundle / "cases.json").read_bytes())
     assert record["python"] == ["Revenue", "plusFee"]
@@ -377,6 +381,8 @@ def test_verify_reports_missing_transitive_dependency_even_on_unvisited_branch(
     rates.write_text("""package demo;
         public class Rates {
             public static int fee(int x) { return x == 4 ? Fees.add(x) : x; }
+            public static int other(int x) { return other.Fees.add(x); }
+            private static final int UNUSED = other.Fees.DEFAULT;
         }
     """)
     cases = tmp_path / "cases"
@@ -411,6 +417,11 @@ def test_verify_reports_missing_transitive_dependency_even_on_unvisited_branch(
     resolved = tmp_path / "resolved"
     result = _run(*args, "--dependency", fees, "--export-tests", resolved)
     assert result.exit_code == 0 and "1 verified" in result.output
+    record = json.loads((resolved / "Revenue.total" / "cases.json").read_bytes())
+    assert record["java_references"] == {
+        "Rates.other": ["other.Fees"],
+        "Rates.UNUSED": ["other.Fees"],
+    }
 
 
 def test_verify_same_class_name_in_distinct_packages(tmp_path: Path) -> None:

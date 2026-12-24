@@ -18,7 +18,11 @@ from j2py.equivalence import method_replay
 from j2py.parse.java_ast import JavaNode, ParsedFile, parse_file
 from j2py.translate.name_resolution import is_static_import, java_import_name
 from j2py.translate.node_utils import first_child_by_type
-from j2py.translate.rules.naming import translate_class_name, translate_method_name
+from j2py.translate.rules.naming import (
+    translate_class_name,
+    translate_field_name,
+    translate_method_name,
+)
 
 STATES = ("verified", "divergent", "blocked", "untested")
 SUMMARY_SCHEMA = "j2py.verification.v1"
@@ -168,19 +172,47 @@ def reviewed_cases(path: Path, *, signature: str, java_digest: str) -> list[dict
     return cases
 
 
-def _qualified_references(parsed: ParsedFile, owners: set[str]) -> list[str]:
-    """Keep explicit Java owners that may have been shortened in a Python import."""
-    names = set()
-    for node in parsed.root.find_all("import_declaration", "field_access"):
-        if node.type == "import_declaration":
-            name = java_import_name(node)
-            if is_static_import(node) and not first_child_by_type(node, "asterisk"):
-                name = name.rpartition(".")[0]
-        else:
-            name = "".join(node.text.split())
-        if "." in name and name.rpartition(".")[2] in owners:
-            names.add(name)
-    return sorted(names)
+def _qualified_references(
+    parsed: ParsedFile, owners: set[str], cfg: TranslationConfig
+) -> dict[str, list[str]]:
+    """Keep original Java owners for each emitted method or field in the slice."""
+    imports: dict[str, str] = {}
+    for node in parsed.root.children_by_type("import_declaration"):
+        if first_child_by_type(node, "asterisk"):
+            continue
+        name = java_import_name(node)
+        prefix, _, simple = name.rpartition(".")
+        imports[simple] = prefix if is_static_import(node) else name
+
+    references: dict[str, set[str]] = {}
+    for cls in parsed.root.children_by_type("class_declaration", "interface_declaration"):
+        body, owner = cls.child_by_field("body"), cls.child_by_field("name")
+        if body is None or owner is None:
+            continue
+        for member in body.named_children:
+            method = member.type == "method_declaration"
+            parts = [member] if method else member.children_by_type("variable_declarator")
+            for part in parts:
+                name_node = part.child_by_field("name")
+                if name_node is None:
+                    continue
+                name = (
+                    translate_method_name(name_node.text, snake_case=cfg.snake_case_methods)
+                    if method
+                    else translate_field_name(name_node.text, snake_case=cfg.snake_case_fields)
+                )
+                key = f"{translate_class_name(owner.text)}.{name}"
+                for use in part.find_all("method_invocation", "field_access"):
+                    receiver = use.child_by_field("object")
+                    if receiver is not None:
+                        raw = "".join(receiver.text.split())
+                        java = imports.get(raw, raw)
+                    else:
+                        called = use.child_by_field("name")
+                        java = imports.get(called.text, "") if called else ""
+                    if "." in java and java.rpartition(".")[2] in owners:
+                        references.setdefault(key, set()).add(java)
+    return {key: sorted(names) for key, names in references.items()}
 
 
 def verify_method(
@@ -229,17 +261,19 @@ def verify_method(
         raise ValueError(f"no literal, reviewed or generated case for {signature}")
     dependencies = dependencies or []
     manifest = []
-    references = {}
-    owners = {target_class, *(d.stem for d in dependencies)}
-    if dependencies:
-        references[target_class] = _qualified_references(parse_file(fixture_path), owners)
+    owners = {target_class}
     for path in dependencies:
-        if path.stem in references:
+        if path.stem in owners:
             raise ValueError(f"duplicate dependency {path.stem}")
+        owners.add(path.stem)
+    references = (
+        _qualified_references(parse_file(fixture_path), owners, cfg) if dependencies else {}
+    )
+    for path in dependencies:
         parsed = parse_file(path)
-        references[path.stem] = _qualified_references(parsed, owners)
         if parsed.has_errors:
             raise ValueError(f"dependency:{path.stem}:java-parse-error")
+        references.update(_qualified_references(parsed, owners, cfg))
         qualified = _target_class_fqn(parsed, target_class=path.stem)
         manifest.append([qualified, hashlib.sha256(path.read_bytes()).hexdigest()])
     reference: dict[str, Any] | None = None

@@ -706,8 +706,9 @@ uv run --extra test python -m tools.harvest.harvest_equivalence_tests \
 Repeat `--dependency` for each class. Each file is translated rule-only, stored
 under `dependencies/` in the bundle and listed in the dependency manifest with its
 qualified Java name and Java and Python digests. The supplied package must agree
-with the translated import and any explicit Java qualification, including a static
-import. Two dependencies with the same simple name are ambiguous and rejected.
+with the translated import and explicit Java qualifications in each selected member,
+including static imports. An unrelated member may use a different qualified class.
+Two dependencies with the same simple name are ambiguous and rejected.
 Changing a dependency changes the implementation ID.
 
 A name that does not resolve blocks the cases that need it and names what is
