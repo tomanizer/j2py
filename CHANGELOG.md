@@ -40,6 +40,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   from confidence and review decisions. The verification engine moved from
   `tools/harvest/` to `j2py/equivalence/` (#889).
 
+### Fixed
+- Method verification now delivers large input domains in full even when the
+  worker starts slowly. A timeout still preserves completed rows (#897).
+
 ## 0.10.0 - 2026-12-18
 
 ### Fixed
