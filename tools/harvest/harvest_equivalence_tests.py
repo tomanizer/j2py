@@ -15,14 +15,10 @@ from pathlib import Path
 
 from j2py.config.loader import ConfigLoader, TranslationConfig
 from j2py.equivalence import method_replay, methods
-from j2py.equivalence.methods import (
-    _is_static_method_declaration,
-    _method_declaration_name,
-    _target_class_fqn,
-    _target_class_node,
-)
+from j2py.equivalence.methods import _target_class_fqn
 from j2py.equivalence.methods import method_signature as _method_signature
 from j2py.parse.java_ast import JavaNode, ParsedFile, parse_file
+from j2py.state import sha256_file
 from j2py.translate.node_utils import first_child_by_type
 from j2py.translate.rules.literals import translate_literal, translate_string_literal
 from j2py.translate.rules.naming import camel_to_snake, safe_identifier, translate_method_name
@@ -265,11 +261,13 @@ def _dedupe_test_name(test_name: str, used_test_names: dict[str, int]) -> str:
 
 def _parse_file_checked(path: Path) -> ParsedFile:
     parsed = parse_file(path)
-    if parsed.has_errors:
+    if problem := methods.source_error(parsed):
         locations = ", ".join(
             f"{error.type}@{error.location.line}:{error.location.column}" for error in parsed.errors
         )
-        raise ValueError(f"Cannot harvest from Java source with parse errors: {path} ({locations})")
+        raise ValueError(
+            f"Cannot harvest from Java source with parse errors: {path} ({locations or problem})"
+        )
     return parsed
 
 
@@ -324,18 +322,9 @@ def _declared_methods(parsed: ParsedFile, *, target_class: str) -> set[str]:
 
 
 def _direct_target_method_names(parsed: ParsedFile, *, target_class: str) -> list[str]:
-    target_class_node = _target_class_node(parsed.root, target_class=target_class)
-    if target_class_node is None:
-        return []
-    class_body = first_child_by_type(target_class_node, "class_body")
-    if class_body is None:
-        return []
     return [
-        name
-        for method in class_body.named_children
-        if method.type == "method_declaration"
-        if _is_static_method_declaration(method)
-        if (name := _method_declaration_name(method)) is not None
+        selector.partition("(")[0]
+        for selector in methods.static_methods(parsed, target_class=target_class)
     ]
 
 
@@ -604,6 +593,7 @@ def _verify_method(
 ) -> int:
     """Compare one isolated method with independent expected results and export a bundle."""
     fixture_path = _resolve_java_fixture(java_fixture)
+    source_pin = sha256_file(fixture_path)
     try:
         signature = _method_signature(
             _parse_file_checked(fixture_path), target_class=target_class, selector=method_name
@@ -619,6 +609,7 @@ def _verify_method(
     attempts, record = methods.verify_method(
         signature=signature,
         fixture_path=fixture_path,
+        source_pin=source_pin,
         cfg=cfg,
         destination=destination,
         cases=cases,

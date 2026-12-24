@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,15 @@ _JVM_TYPES = {
 }
 
 
+def source_error(parsed: ParsedFile) -> str | None:
+    """Refuse invalid sources before reading declarations or executing any method."""
+    try:
+        parsed.source.decode("utf-8")
+    except UnicodeDecodeError:
+        return "invalid-utf8"
+    return "java-parse-error" if parsed.has_errors else None
+
+
 def _target_class_fqn(parsed: ParsedFile, *, target_class: str) -> str:
     if _target_class_node(parsed.root, target_class=target_class) is None:
         raise ValueError(f"Target class {target_class!r} not found in {parsed.path}")
@@ -72,13 +82,50 @@ def _target_class_node(root: JavaNode, *, target_class: str) -> JavaNode | None:
     return None
 
 
-def _method_declaration_name(method: JavaNode) -> str | None:
-    name_node = method.child_by_field("name") or first_child_by_type(method, "identifier")
-    return name_node.text if name_node is not None else None
+def _declared_type(declaration: JavaNode) -> str:
+    """Erase generics, retaining dimensions on both the type and the declarator."""
+    node = declaration.child_by_field("type")
+    spread = declaration.type == "spread_parameter"
+    if spread:
+        node = next(
+            (
+                c
+                for c in declaration.named_children
+                if c.type
+                not in {"modifiers", "line_comment", "block_comment", "variable_declarator"}
+            ),
+            None,
+        )
+    dimensions = declaration.child_by_field("dimensions")
+    rank = len(dimensions.children_by_type("[")) if dimensions else 0
+    if node is not None and node.type == "array_type":
+        axes = node.child_by_field("dimensions")
+        rank += len(axes.children_by_type("[")) if axes else 0
+        node = node.child_by_field("element")
+    base = re.sub(r"<.*>", "", "".join(node.text.split())) if node else "unknown"
+    # Varargs need spread calling conventions. Keep them visibly unsupported.
+    return base + "[]" * rank + ("..." if spread else "")
 
 
-def _erased(type_text: str) -> str:
-    return re.sub(r"<.*>", "", "".join(type_text.replace("final", "", 1).split()))
+def _declarations(
+    fixture: ParsedFile, target_class: str, name: str | None = None
+) -> Iterator[tuple[str, list[str], JavaNode]]:
+    """Read direct members for both discovery and overload selection."""
+    owner = _target_class_node(fixture.root, target_class=target_class)
+    body = owner.child_by_field("body") if owner else None
+    if body is None:
+        return
+    for method in body.children_by_type("method_declaration"):
+        identifier = method.child_by_field("name")
+        if identifier is None or (name is not None and identifier.text != name):
+            continue
+        params = method.child_by_field("parameters")
+        types = [
+            _declared_type(param)
+            for param in (params.named_children if params else [])
+            if param.type not in {"line_comment", "block_comment"}
+        ]
+        yield identifier.text, types, method
 
 
 def method_signature(fixture: ParsedFile, *, target_class: str, selector: str) -> str:
@@ -93,23 +140,11 @@ def method_signature(fixture: ParsedFile, *, target_class: str, selector: str) -
         raise ValueError(f"invalid method selector {selector!r}")
     method_name = chosen.group(1)
     wanted = None if chosen.group(2) is None else [t for t in chosen.group(2).split(",") if t]
-    class_node = _target_class_node(fixture.root, target_class=target_class)
-    body = first_child_by_type(class_node, "class_body") if class_node else None
-    methods = []
-    for method in body.named_children if body else []:
-        if method.type != "method_declaration" or _method_declaration_name(method) != method_name:
-            continue
-        parameters = method.child_by_field("parameters")
-        types = []
-        for parameter in parameters.named_children if parameters else []:
-            node = parameter.child_by_field("type")
-            types.append(
-                _erased(node.text)
-                if parameter.type == "formal_parameter" and node is not None
-                else _erased(parameter.text)
-            )
-        if wanted is None or wanted == types:
-            methods.append((method, types))
+    methods = [
+        (method, types)
+        for _, types, method in _declarations(fixture, target_class, method_name)
+        if wanted is None or wanted == types
+    ]
     if not methods:
         raise ValueError(f"method {selector!r} not found in {target_class}")
     if len(methods) > 1:
@@ -117,9 +152,8 @@ def method_signature(fixture: ParsedFile, *, target_class: str, selector: str) -
     method, types = methods[0]
     if not _is_static_method_declaration(method):
         raise blocked("not-static")
-    returns = method.child_by_field("type")
     codes = []
-    for text in [_erased(returns.text) if returns else "unknown", *types]:
+    for text in [_declared_type(method), *types]:
         base, dimensions = text.replace("[]", ""), text.count("[]")
         code = _JVM_TYPES.get(base)
         if code is None or dimensions > 1 or (dimensions and code.startswith("Ljava/util/")):
@@ -131,26 +165,11 @@ def method_signature(fixture: ParsedFile, *, target_class: str, selector: str) -
 
 def static_methods(fixture: ParsedFile, *, target_class: str) -> list[str]:
     """Return one selector such as ``pad(String,int)`` per static method, in source order."""
-    class_node = _target_class_node(fixture.root, target_class=target_class)
-    body = first_child_by_type(class_node, "class_body") if class_node else None
-    selectors = []
-    for method in body.named_children if body else []:
-        name = _method_declaration_name(method)
-        if method.type != "method_declaration" or name is None:
-            continue
-        if not _is_static_method_declaration(method):
-            continue
-        parameters = method.child_by_field("parameters")
-        types = []
-        for parameter in parameters.named_children if parameters else []:
-            node = parameter.child_by_field("type")
-            types.append(
-                _erased(node.text)
-                if parameter.type == "formal_parameter" and node is not None
-                else _erased(parameter.text)
-            )
-        selectors.append(f"{name}({','.join(types)})")
-    return selectors
+    return [
+        f"{name}({','.join(types)})"
+        for name, types, method in _declarations(fixture, target_class)
+        if _is_static_method_declaration(method)
+    ]
 
 
 def _read_reviewed(path: Path, *, java_digest: str) -> tuple[str, list[dict[str, Any]]]:
@@ -245,11 +264,14 @@ def verify_method(
     generate: bool = False,
     jvm: dict[str, str | None] | None = None,
     translations: dict[tuple[Path, str], str] | None = None,
+    input_states: dict[str, str] | None = None,
+    source_pin: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Compare one isolated method with independent expected outcomes and export a bundle.
 
     Returns the attempts and the exported record. ``translations`` caches rule-only
-    translations between calls for the same files.
+    translations between calls for the same files. Pass a fresh ``input_states``
+    mapping to collect per-input verdicts without expanding the on-disk format.
     """
     from j2py import __version__
     from j2py.pipeline import _config_fingerprint, translate_file
@@ -268,6 +290,10 @@ def verify_method(
         signature.partition("#")[2].partition("(")[0], snake_case=cfg.snake_case_methods
     )
     java_digest = sha256_file(fixture_path)
+    if source_pin is not None and source_pin != java_digest:
+        raise ValueError("review the changed Java source before execution")
+    if source_pin is None and (problem := source_error(parse_file(fixture_path))):
+        raise ValueError(problem)
     source_digests = {fixture_path: java_digest}
     cases = list(cases or [])
     if reviewed is not None:
@@ -291,8 +317,8 @@ def verify_method(
     for path in dependencies:
         source_digests[path] = sha256_file(path)
         parsed = parse_file(path)
-        if parsed.has_errors:
-            raise ValueError(f"dependency:{path.stem}:java-parse-error")
+        if problem := source_error(parsed):
+            raise ValueError(f"dependency:{path.stem}:{problem}")
         references.update(_qualified_references(parsed, owners, cfg))
         qualified = _target_class_fqn(parsed, target_class=path.stem)
         manifest.append([qualified, source_digests[path]])
@@ -354,24 +380,19 @@ def verify_method(
     }.items():
         (destination / name).write_bytes(text.encode("utf-8"))
     (destination / "replay.py").write_bytes(Path(method_replay.__file__).read_bytes())
-    attempts = method_replay.replay(destination)
+    attempts = method_replay.replay(destination, input_states=input_states)
     (destination / "attempts.json").write_text(json.dumps(attempts, indent=2), encoding="utf-8")
     return attempts, record
 
 
-def method_state(attempts: list[dict[str, Any]]) -> tuple[str, dict[str, int]]:
-    """Summarise the attempts of one method as a state and the number of inputs per state.
-
-    A difference outranks a blocked input, which outranks a match. ``verified`` means that
-    every compared input matched. It is not a claim about inputs that were not run.
-    """
-    counts: dict[str, int] = {}
-    for attempt in attempts:
-        for state, count in attempt.get("states", {attempt["state"]: 1}).items():
-            counts[state] = counts.get(state, 0) + count
+def method_state(
+    input_states: dict[str, str], *, unresolved: bool = False
+) -> tuple[str, dict[str, int]]:
+    """Summarise distinct input IDs of one method independently of the number of attempts."""
+    counts = dict(Counter(input_states.values()))
     if counts.get("divergent"):
         return "divergent", counts
-    if counts.get("blocked") or any(a.get("unresolved") for a in attempts):
+    if counts.get("blocked") or unresolved:
         return "blocked", counts
     if counts.get("match"):
         return "verified", counts
@@ -554,10 +575,14 @@ def show(value: Any) -> str:
 def _divergences(attempts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Collect the first inputs on which Python differs from the expected Java outcome."""
     found: list[dict[str, Any]] = []
+    seen: set[str] = set()
     for attempt in attempts:
         for result in attempt.get("counterexamples", [attempt]):
-            if result["state"] != "divergent" or len(found) == MAX_DIVERGENCES:
+            if len(found) == MAX_DIVERGENCES:
+                return found
+            if result["state"] != "divergent" or result["input_id"] in seen:
                 continue
+            seen.add(result["input_id"])
             if "observed" in result:
                 observed = result["observed"]
             elif "python_exception" in result:
@@ -593,14 +618,21 @@ def verify_files(
     and gets a pytest bundle under ``export``.
     """
     owners = Counter(path.stem for path in java_files)
+    file_errors = []
     rows: list[dict[str, Any]] = []
     translations: dict[tuple[Path, str], str] = {}
     jobs: list[tuple[dict[str, Any], str, Path | None]] = []
     reviewed: dict[Path, str] = {}
     matched: set[Path] = set()
     destinations: set[Path] = set()
+    source_pins: dict[Path, str] = {}
     for path in java_files:
+        if export is not None:
+            source_pins[path] = sha256_file(path)
         parsed = parse_file(path)
+        if problem := source_error(parsed):
+            file_errors.append({"file": str(path), "state": "blocked", "reason": problem})
+            continue
         target_class = path.stem
         selectors = static_methods(parsed, target_class=target_class)
         owner = (
@@ -623,8 +655,6 @@ def verify_files(
             }
             rows.append(row)
             try:
-                if parsed.has_errors:
-                    raise method_replay.Blocked("java-parse-error")
                 signature = method_signature(parsed, target_class=target_class, selector=selector)
             except (method_replay.Blocked, ValueError) as exc:
                 row["reason"] = str(exc)
@@ -644,7 +674,7 @@ def verify_files(
                         raise ValueError(f"Expected a reviewed case file: {candidate}")
                     if candidate not in reviewed:
                         reviewed[candidate], _ = _read_reviewed(
-                            candidate, java_digest=sha256_file(path)
+                            candidate, java_digest=source_pins[path]
                         )
                     if reviewed[candidate] == signature:
                         matched.add(candidate)
@@ -669,6 +699,7 @@ def verify_files(
     for row, label, selected in jobs:
         assert export is not None
         path = Path(row["file"])
+        input_states: dict[str, str] = {}
         try:
             attempts, record = verify_method(
                 signature=row["signature"],
@@ -680,11 +711,15 @@ def verify_files(
                 generate=True,
                 jvm=jvm,
                 translations=translations,
+                input_states=input_states,
+                source_pin=source_pins[path],
             )
         except ValueError as exc:
             row["reason"] = str(exc)
             continue
-        state, counts = method_state(attempts)
+        state, counts = method_state(
+            input_states, unresolved=any(a.get("unresolved") for a in attempts)
+        )
         blocked = [
             result.get("reason")
             for attempt in attempts
@@ -710,4 +745,5 @@ def verify_files(
         "reference": "jvm" if jvm is not None else None,
         "totals": totals,
         "methods": rows,
+        "file_errors": file_errors,
     }

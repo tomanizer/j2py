@@ -130,7 +130,12 @@ j2py verify src/main/java/demo --execute --export-tests build/j2py-tests --repor
 ```
 
 Without `--execute` nothing is translated or run. Each method with supported types
-is listed as untested, and the others as blocked with the reason.
+is listed as untested, and the others as blocked with the reason. The command
+looks for direct static methods in the top-level class or interface named by
+the file. Files with parse errors or invalid UTF-8 appear separately under
+`file_errors` in JSON. They are blocked before execution and excluded from the
+method totals. Each typed input counts once per signature.
+[See how overlaps are resolved](EQUIVALENCE_TESTING.md#verify-a-file-or-directory).
 
 Options:
 

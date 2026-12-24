@@ -104,6 +104,10 @@ def render_verification_report(
 
     totals = summary["totals"]
     metrics = "".join(_metric(state, str(totals[state])) for state in STATES)
+    file_errors = "".join(
+        f"<p>Blocked file <code>{escape(error['file'])}</code> ({escape(error['reason'])})</p>"
+        for error in summary.get("file_errors", [])
+    )
     rows, details = [], []
     for method in summary["methods"]:
         counts = ", ".join(f"{count} {state}" for state, count in sorted(method["inputs"].items()))
@@ -154,8 +158,9 @@ def render_verification_report(
   translation confidence and from human review decisions. Verified means every compared
   input matched. It is not a claim about other inputs.</p>
   <section class="metrics">{metrics}</section>
+  {file_errors}
   <table>
-    <thead><tr><th>Method</th><th>State</th><th>Inputs</th><th>Reason</th></tr></thead>
+    <thead><tr><th>Method</th><th>State</th><th>Distinct inputs</th><th>Reason</th></tr></thead>
     <tbody>
     {"".join(rows)}
     </tbody>

@@ -177,8 +177,10 @@ def verify(
         console.print(f"[red]Error:[/red] {escape(str(exc))}")
         raise typer.Exit(code=2) from exc
 
+    for error in summary["file_errors"]:
+        console.print(f"[yellow]blocked[/yellow] {escape(error['file'])} ({error['reason']})")
     table = Table(title="Method verification")
-    for column in ("Method", "State", "Inputs", "Reason"):
+    for column in ("Method", "State", "Distinct inputs", "Reason"):
         table.add_column(column, overflow="fold")
     for row in summary["methods"]:
         style = _STYLES[row["state"]]

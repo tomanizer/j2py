@@ -528,11 +528,28 @@ For example, use `pricing.Calc.fee.json` and `billing.Calc.fee.json`.
 | blocked | No difference was found, and at least one input or the whole method could not be checked. |
 | untested | Nothing was compared: not executed, or no expected outcome exists. |
 
-The input counts per case state are always shown beside the method state. Verified is
-not a claim about inputs that were not run. For each divergence the command and the
-HTML report show the input, the expected Java outcome, the observed Python outcome and
-the `pytest <bundle>/replay.py` command that reproduces it. Up to five are listed per
-method. The rest are in `attempts.json`.
+The CLI, JSON and HTML count each typed input once per signature (#902).
+For repeated inputs a divergence takes precedence over a blocked attempt,
+then a match, then an untested input. A discrepancy stays visible even
+when another expectation matched. For example, the four reviewed pairs for
+`BooleanUtils.compare(boolean,boolean)` overlap all four generated pairs.
+They give four matches across eight attempts. The two reviewed ranges for
+`CharUtils.isAscii(char)` cover all 65,536 Java characters including the ten
+generated boundaries. Every attempt retains its original provenance and counts
+in `attempts.json`, including overlapping domains.
+
+The CLI and HTML show up to five distinct counterexamples per method with the
+expected Java outcome, the observed Python outcome and the `pytest <bundle>/replay.py`
+command. To run several trusted bundles together, use
+`pytest --import-mode=importlib path/one/replay.py path/two/replay.py`.
+
+Discovery and selection read the direct methods of the top-level class or
+interface named by the file. `int f(int a[])[]` has selector `f(int[])` and
+descriptor `([I)[I`. Multidimensional arrays and varargs remain blocked. Files
+with invalid UTF-8 or Java parse errors appear as blocked files in `file_errors`
+and in both rendered reports. Their declarations contribute no method counts
+and create no bundles. Parsing does not establish that a file would compile.
+A source edit between discovery and execution blocks the affected method.
 
 `verification.json` in the export directory and `--json` hold the same summary with
 schema `j2py.verification.v1`. The summary is separate from translation confidence,

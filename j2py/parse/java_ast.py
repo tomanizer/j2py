@@ -106,7 +106,15 @@ def parse_source(source: bytes | str, *, path: Path | None = None) -> ParsedFile
     parser = Parser(JAVA_LANGUAGE)
     tree = parser.parse(source)
     root = JavaNode(tree.root_node, source)
-    errors = list(root.find_all("ERROR", "MISSING"))
+    # A missing token has its ordinary type (often anonymous punctuation).
+    # Visit only erroneous branches, keeping diagnostics in source order.
+    errors = []
+    pending = [root] if root.node.has_error else []
+    while pending:
+        node = pending.pop()
+        if node.node.is_error or node.node.is_missing:
+            errors.append(node)
+        pending.extend(c for c in reversed(node.children) if c.node.has_error)
 
     return ParsedFile(
         path=path or Path("<string>"),

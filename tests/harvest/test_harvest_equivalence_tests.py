@@ -2404,3 +2404,33 @@ def test_verify_and_check_share_the_selected_exception_config(monkeypatch, capsy
     with pytest.raises(SystemExit) as error:
         harvester.main()
     assert error.value.code == 2 and "TOML or YAML" in capsys.readouterr().err
+
+
+def test_harvest_static_interface_methods_and_select_declarator_arrays(tmp_path: Path) -> None:
+    fixture = tmp_path / "Picker.java"
+    fixture.write_text("""
+        interface Picker {
+            static int one(int x) { return x; }
+            static int many(int x[])[] { return x; }
+        }
+    """)
+    source = _write_java(
+        tmp_path,
+        """
+        class PickerTest {
+            public void testOne() { assertEquals(3, Picker.one(3)); }
+        }
+    """,
+    )
+    result = harvester.harvest_file(source, target_class="Picker", java_fixture=str(fixture))
+    assert result.harvested_count == 1
+    parsed = harvester._parse_file_checked(fixture)
+    assert (
+        harvester._method_signature(parsed, target_class="Picker", selector="many(int[])")
+        == "Picker#many([I)[I"
+    )
+    with pytest.raises(ValueError, match="not found"):
+        harvester._method_signature(parsed, target_class="Picker", selector="many(int)")
+    fixture.write_text("class Picker { static int one(int x) { return x } }")
+    with pytest.raises(ValueError, match="parse errors"):
+        harvester._parse_file_checked(fixture)
