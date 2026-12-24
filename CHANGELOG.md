@@ -41,6 +41,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `tools/harvest/` to `j2py/equivalence/` (#889).
 
 ### Fixed
+- Verification blocks shadowed or uncertain Java type names. JVM capture checks
+  the complete static declaration, including its return type. A mismatched
+  declaration can no longer earn a match by returning null (#909).
 - Overload guards for `char`, `Character`, `char[]` elements and character
   varargs now require exactly one UTF-16 unit. A supplementary code point
   selects the string branch. Isolated surrogates remain valid (#903).

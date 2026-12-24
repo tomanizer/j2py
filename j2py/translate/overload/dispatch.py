@@ -24,6 +24,7 @@ from j2py.translate.diagnostics import (
 )
 from j2py.translate.member_resolution import JavaMemberBinding
 from j2py.translate.name_resolution import NameResolver
+from j2py.translate.node_utils import type_parameter_names
 from j2py.translate.overload.equivalence import (
     collapse_equivalent_arity_guard_members,
 )
@@ -668,32 +669,8 @@ def _value_dispatch_member_return_type(
 
 
 def _uses_method_type_parameter(py_type: str, members: list[JavaNode]) -> bool:
-    type_params = {name for member in members for name in _method_type_parameter_names(member)}
+    type_params = {name for member in members for name in type_parameter_names(member)}
     return any(re.search(rf"\b{re.escape(name)}\b", py_type) for name in type_params)
-
-
-def _method_type_parameter_names(member: JavaNode) -> list[str]:
-    type_parameters = next(
-        (child for child in member.named_children if child.type == "type_parameters"),
-        None,
-    )
-    if type_parameters is None:
-        return []
-    names: list[str] = []
-    for child in type_parameters.named_children:
-        if child.type != "type_parameter":
-            continue
-        name_node = next(
-            (
-                grandchild
-                for grandchild in child.named_children
-                if grandchild.type in {"identifier", "type_identifier"}
-            ),
-            None,
-        )
-        if name_node is not None:
-            names.append(name_node.text)
-    return names
 
 
 def _translate_overload_branch_body(

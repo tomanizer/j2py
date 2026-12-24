@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -25,7 +24,6 @@ DRIVER = "J2pyReference"
 TIMEOUT = 10
 COMPILE_TIMEOUT = 300
 HEAP = "512m"
-_DESCRIPTOR = re.compile(r"\[?(?:[ZBSCIJ]|L[\w/$]+;)")
 _LETTERS = {
     "boolean": "Z",
     "byte": "B",
@@ -36,14 +34,15 @@ _LETTERS = {
     "String": "S",
 }
 _TAGS = {letter: tag for tag, letter in _LETTERS.items()}
-_PRIMITIVES = {"Z": "boolean", "B": "byte", "S": "short", "C": "char", "I": "int", "J": "long"}
 _SOURCE = """\
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Array;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -56,18 +55,6 @@ import java.util.Set;
 public final class J2pyReference {
     private static String[] tokens;
     private static int next;
-
-    private static Class<?> type(String name) throws ClassNotFoundException {
-        switch (name) {
-            case "boolean": return boolean.class;
-            case "byte": return byte.class;
-            case "short": return short.class;
-            case "char": return char.class;
-            case "int": return int.class;
-            case "long": return long.class;
-            default: return Class.forName(name);
-        }
-    }
 
     private static Object read() {
         String token = tokens[next++];
@@ -176,11 +163,22 @@ public final class J2pyReference {
     public static void main(String[] args) throws Exception {
         PrintStream out = new PrintStream(System.out, false, "US-ASCII");
         System.setOut(new PrintStream(System.err, true));
-        Class<?>[] types = new Class<?>[args.length - 2];
-        for (int i = 0; i < types.length; i++) {
-            types[i] = type(args[i + 2]);
+        ClassLoader loader = J2pyReference.class.getClassLoader();
+        MethodType signature = MethodType.fromMethodDescriptorString(args[2], loader);
+        Class<?>[] types = signature.parameterArray();
+        Method method;
+        try {
+            Class<?> owner = Class.forName(args[0], false, loader);
+            method = owner.getDeclaredMethod(args[1], types);
+            if (!Modifier.isStatic(method.getModifiers())
+                    || method.getReturnType() != signature.returnType()) {
+                throw new NoSuchMethodException();
+            }
+        } catch (ClassNotFoundException | NoSuchMethodException mismatch) {
+            out.println("D");
+            out.flush();
+            return;
         }
-        Method method = Class.forName(args[0]).getDeclaredMethod(args[1], types);
         method.setAccessible(true);
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, "US-ASCII"));
         for (String line = in.readLine(); line != null; line = in.readLine()) {
@@ -245,17 +243,6 @@ def _jdk() -> tuple[str, str, str, str]:
         return lines[0].strip() if lines else "unknown"
 
     return os.path.abspath(java), os.path.abspath(javac), version(java), version(javac)
-
-
-def _java_types(signature: str) -> list[str]:
-    """Return the reflection name of each parameter type in a JVM signature."""
-    names = []
-    for item in _DESCRIPTOR.findall(signature.partition("(")[2].partition(")")[0]):
-        if item.startswith("["):
-            names.append(item.replace("/", "."))
-        else:
-            names.append(_PRIMITIVES.get(item) or item[1:-1].replace("/", "."))
-    return names
 
 
 def _scalar(tag: str, payload: str | None) -> str:
@@ -428,8 +415,8 @@ def capture(
         except (OSError, subprocess.SubprocessError) as exc:
             raise Unavailable("jvm-compile-failed") from exc
         path = os.pathsep.join([str(classes), *classes_path])
-        command = [java, f"-Xmx{HEAP}", "-cp", path, DRIVER, owner, rest.partition("(")[0]]
-        command += _java_types(signature)
+        name, _, descriptor = rest.partition("(")
+        command = [java, f"-Xmx{HEAP}", "-cp", path, DRIVER, owner, name, "(" + descriptor]
         while len(outcomes) < len(lines):
             pending = lines[len(outcomes) :]
             reason = "jvm-failed"
@@ -447,6 +434,9 @@ def capture(
                 done, reason = exc.stdout or b"", "jvm-timeout"
             except OSError:
                 done = b""
+            # A declaration mismatch invalidates even reviewed cases with that signature.
+            if done.strip() == b"D":
+                raise Unavailable(method_replay.SIGNATURE_MISMATCH)
             rows = done.decode("ascii", "replace").split("\n")[:-1][: len(pending)]
             outcomes += [_outcome(row, returns) for row in rows]
             if len(rows) < len(pending):

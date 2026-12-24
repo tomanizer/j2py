@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -17,8 +17,9 @@ from j2py.config.loader import TranslationConfig
 from j2py.equivalence import method_replay
 from j2py.parse.java_ast import JavaNode, ParsedFile, parse_file
 from j2py.state import sha256_file
+from j2py.translate.classes.members import direct_nested_type_names
 from j2py.translate.name_resolution import is_static_import, java_import_name
-from j2py.translate.node_utils import first_child_by_type
+from j2py.translate.node_utils import first_child_by_type, type_parameter_names
 from j2py.translate.rules.naming import (
     translate_class_name,
     translate_field_name,
@@ -30,19 +31,12 @@ SUMMARY_SCHEMA = "j2py.verification.v1"
 MAX_DIVERGENCES = 5
 _NULL = ["null", None]
 
+# Preserve Java identity even when two types share a replay representation
+# (notably String and CharSequence). Only these exact JDK types are supported.
+_JDK_NAMES = {name.rsplit("/", 1)[-1]: name.replace("/", ".") for name in method_replay._REFERENCES}
 _JVM_TYPES = {
-    "boolean": "Z",
-    "byte": "B",
-    "short": "S",
-    "char": "C",
-    "int": "I",
-    "long": "J",
-    **{
-        name: f"Ljava/lang/{name};"
-        for name in ("Boolean", "Byte", "Short", "Character", "Integer", "Long", "String")
-    },
-    "CharSequence": "Ljava/lang/CharSequence;",
-    **{name: f"Ljava/util/{name};" for name in ("List", "Set", "Map")},
+    **{name: code for code, name in method_replay._PRIMITIVES.items()},
+    **{name.replace("/", "."): f"L{name};" for name in method_replay._REFERENCES},
 }
 
 
@@ -55,16 +49,31 @@ def source_error(parsed: ParsedFile) -> str | None:
     return "java-parse-error" if parsed.has_errors else None
 
 
+def _package_prefix(parsed: ParsedFile) -> str:
+    package = first_child_by_type(parsed.root, "package_declaration")
+    if package is not None:
+        name = first_child_by_type(package, "identifier", "scoped_identifier")
+        if name is not None:
+            return ".".join(part.text for part in name.find_all("identifier")) + "."
+    return ""
+
+
+def package_types(sources: Iterable[ParsedFile]) -> frozenset[str]:
+    """Keep only supplied top-level declarations that could hide a supported JDK name."""
+    names = set()
+    for parsed in sources:
+        if not source_error(parsed):
+            prefix = _package_prefix(parsed)
+            for name in direct_nested_type_names(parsed.root):
+                if name in _JDK_NAMES or name == "java":
+                    names.add(prefix + name)
+    return frozenset(names)
+
+
 def _target_class_fqn(parsed: ParsedFile, *, target_class: str) -> str:
     if _target_class_node(parsed.root, target_class=target_class) is None:
         raise ValueError(f"Target class {target_class!r} not found in {parsed.path}")
-    package_node = first_child_by_type(parsed.root, "package_declaration")
-    if package_node is None:
-        return target_class
-    package_name = first_child_by_type(package_node, "identifier", "scoped_identifier")
-    if package_name is None:
-        return target_class
-    return f"{package_name.text}.{target_class}"
+    return _package_prefix(parsed) + target_class
 
 
 def _is_static_method_declaration(method: JavaNode) -> bool:
@@ -128,7 +137,64 @@ def _declarations(
         yield identifier.text, types, method
 
 
-def method_signature(fixture: ParsedFile, *, target_class: str, selector: str) -> str:
+def _type_codes(
+    fixture: ParsedFile,
+    owner: JavaNode,
+    method: JavaNode,
+    types: list[str],
+    known_types: frozenset[str],
+) -> list[str]:
+    """Resolve only supported Java names. Never infer a JDK type from a suffix."""
+    body = owner.child_by_field("body")
+    declared = direct_nested_type_names(fixture.root)
+    if body:
+        declared.update(direct_nested_type_names(body))
+    declared.update(type_parameter_names(owner))
+    declared.update(type_parameter_names(method))
+    imports: set[str] = set()
+    packages = {"java.lang"}
+    for node in fixture.root.children_by_type("import_declaration"):
+        # Keep the Java name even when the import contains spaces or comments.
+        name = ".".join(part.text for part in node.find_all("identifier"))
+        if first_child_by_type(node, "asterisk"):
+            packages.add(name)
+        elif is_static_import(node) or _JDK_NAMES.get(name.rpartition(".")[2]) != name:
+            declared.add(name.rpartition(".")[2])
+        else:
+            imports.add(name)
+
+    prefix = _package_prefix(fixture)
+    unknown_packages = not packages.issubset({"java.lang", "java.util"})
+    # An inherited member type can take precedence over even a single-type import.
+    inherits = first_child_by_type(owner, "superclass", "super_interfaces", "extends_interfaces")
+    codes = []
+    for text in types:
+        base, dimensions = text.replace("[]", ""), text.count("[]")
+        qualified = _JDK_NAMES.get(base, base)
+        code = _JVM_TYPES.get(qualified)
+        head = base.partition(".")[0]
+        if code is not None and (
+            head in declared or (qualified not in imports and prefix + head in known_types)
+        ):
+            raise method_replay.Blocked(f"shadowed-type:{base}")
+        if code is None or dimensions > 1 or (dimensions and code.startswith("Ljava/util/")):
+            raise method_replay.Blocked(f"unsupported-type:{text}")
+        unresolved_import = qualified not in imports and (
+            unknown_packages or qualified.rpartition(".")[0] not in packages
+        )
+        if base != qualified and (inherits is not None or unresolved_import):
+            raise method_replay.Blocked(f"unresolved-type:{base}")
+        codes.append("[" * dimensions + code)
+    return codes
+
+
+def method_signature(
+    fixture: ParsedFile,
+    *,
+    target_class: str,
+    selector: str,
+    known_types: frozenset[str] = frozenset(),
+) -> str:
     """Resolve the erased JVM signature of one static method.
 
     The selector is a method name, or a name with Java parameter types such as
@@ -152,13 +218,9 @@ def method_signature(fixture: ParsedFile, *, target_class: str, selector: str) -
     method, types = methods[0]
     if not _is_static_method_declaration(method):
         raise blocked("not-static")
-    codes = []
-    for text in [_declared_type(method), *types]:
-        base, dimensions = text.replace("[]", ""), text.count("[]")
-        code = _JVM_TYPES.get(base)
-        if code is None or dimensions > 1 or (dimensions and code.startswith("Ljava/util/")):
-            raise blocked(f"unsupported-type:{text}")
-        codes.append("[" * dimensions + code)
+    cls = _target_class_node(fixture.root, target_class=target_class)
+    assert cls is not None  # _declarations found a direct member
+    codes = _type_codes(fixture, cls, method, [_declared_type(method), *types], known_types)
     owner = _target_class_fqn(fixture, target_class=target_class)
     return f"{owner}#{method_name}({''.join(codes[1:])}){codes[0]}"
 
@@ -170,6 +232,24 @@ def static_methods(fixture: ParsedFile, *, target_class: str) -> list[str]:
         for name, types, method in _declarations(fixture, target_class)
         if _is_static_method_declaration(method)
     ]
+
+
+def _declares_signature(
+    fixture: ParsedFile, target_class: str, signature: str, known_types: frozenset[str]
+) -> bool:
+    """Recheck an externally supplied or previously stored descriptor against the source."""
+    method = signature.partition("#")[2].partition("(")[0]
+    for name, types, _ in _declarations(fixture, target_class, method):
+        selector = f"{name}({','.join(types)})"
+        try:
+            actual = method_signature(
+                fixture, target_class=target_class, selector=selector, known_types=known_types
+            )
+        except method_replay.Blocked:
+            continue
+        if actual == signature:
+            return True
+    return False
 
 
 def _read_reviewed(path: Path, *, java_digest: str) -> tuple[str, list[dict[str, Any]]]:
@@ -292,7 +372,8 @@ def verify_method(
     java_digest = sha256_file(fixture_path)
     if source_pin is not None and source_pin != java_digest:
         raise ValueError("review the changed Java source before execution")
-    if source_pin is None and (problem := source_error(parse_file(fixture_path))):
+    fixture = parse_file(fixture_path)
+    if problem := source_error(fixture):
         raise ValueError(problem)
     source_digests = {fixture_path: java_digest}
     cases = list(cases or [])
@@ -311,17 +392,19 @@ def verify_method(
         if path.stem in owners:
             raise ValueError(f"duplicate dependency {path.stem}")
         owners.add(path.stem)
-    references = (
-        _qualified_references(parse_file(fixture_path), owners, cfg) if dependencies else {}
-    )
+    references = _qualified_references(fixture, owners, cfg) if dependencies else {}
+    known_types: set[str] = set()
     for path in dependencies:
         source_digests[path] = sha256_file(path)
         parsed = parse_file(path)
         if problem := source_error(parsed):
             raise ValueError(f"dependency:{path.stem}:{problem}")
+        known_types.update(package_types([parsed]))
         references.update(_qualified_references(parsed, owners, cfg))
         qualified = _target_class_fqn(parsed, target_class=path.stem)
         manifest.append([qualified, source_digests[path]])
+    if not _declares_signature(fixture, target_class, signature, frozenset(known_types)):
+        raise ValueError(f"signature does not match a supported declaration: {signature}")
     reference: dict[str, Any] | None = None
     unknown = [case for case in cases if case["expected"] == method_replay.UNKNOWN]
     if jvm is not None and unknown:
@@ -458,6 +541,13 @@ def check_evidence(
     reasons = []
     if sha256_file(fixture_path) != record["java_sha256"]:
         reasons.append("java-changed")
+    elif not _declares_signature(
+        parse_file(fixture_path),
+        target_class,
+        record["signature"],
+        package_types(parse_file(p) for p in dependencies or [] if p.is_file()),
+    ):
+        reasons.append("signature-changed")
     if translated(fixture_path) != (bundle / "translated.py").read_bytes():
         reasons.append("python-changed")
     current = {path.stem: path for path in dependencies or []}
@@ -618,6 +708,10 @@ def verify_files(
     and gets a pytest bundle under ``export``.
     """
     owners = Counter(path.stem for path in java_files)
+    # Scan names before selecting any method. A later file can shadow a JDK name
+    # and need not be named after its package-private declaration.
+    sources = [*java_files, *(dependencies or [])]
+    known_types = package_types(map(parse_file, sources)) if len(sources) > 1 else frozenset()
     file_errors = []
     rows: list[dict[str, Any]] = []
     translations: dict[tuple[Path, str], str] = {}
@@ -655,7 +749,9 @@ def verify_files(
             }
             rows.append(row)
             try:
-                signature = method_signature(parsed, target_class=target_class, selector=selector)
+                signature = method_signature(
+                    parsed, target_class=target_class, selector=selector, known_types=known_types
+                )
             except (method_replay.Blocked, ValueError) as exc:
                 row["reason"] = str(exc)
                 continue

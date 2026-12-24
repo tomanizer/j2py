@@ -594,9 +594,13 @@ def _verify_method(
     """Compare one isolated method with independent expected results and export a bundle."""
     fixture_path = _resolve_java_fixture(java_fixture)
     source_pin = sha256_file(fixture_path)
+    helpers = [_resolve_java_fixture(dependency) for dependency in dependencies]
     try:
         signature = _method_signature(
-            _parse_file_checked(fixture_path), target_class=target_class, selector=method_name
+            _parse_file_checked(fixture_path),
+            target_class=target_class,
+            selector=method_name,
+            known_types=methods.package_types(map(_parse_file_checked, helpers)),
         )
     except method_replay.Blocked as exc:
         print(json.dumps([{"method": method_name, "state": "blocked", "reason": str(exc)}]))
@@ -614,7 +618,7 @@ def _verify_method(
         destination=destination,
         cases=cases,
         reviewed=reviewed,
-        dependencies=[_resolve_java_fixture(dependency) for dependency in dependencies],
+        dependencies=helpers,
         generate=generate,
         jvm=jvm,
     )
