@@ -346,13 +346,15 @@ def test_verify_with_jvm_reference_shows_the_java_result(tmp_path: Path) -> None
 
 def test_method_state_and_display() -> None:
     state = methods.method_state
-    assert state([]) == ("untested", {})
-    assert state([{"state": "untested"}, {"state": "match"}]) == (
+    assert state({}) == ("untested", {})
+    assert state({"first": "untested", "second": "match"}) == (
         "verified",
         {"untested": 1, "match": 1},
     )
-    assert state([{"state": "match"}, {"state": "blocked"}])[0] == "blocked"
-    mixed = [{"state": "divergent", "states": {"match": 40, "divergent": 2}}, {"state": "blocked"}]
+    assert state({"first": "match", "second": "blocked"})[0] == "blocked"
+    assert state({"first": "match"}, unresolved=True) == ("blocked", {"match": 1})
+    mixed = {str(n): "match" for n in range(40)}
+    mixed.update(first="divergent", second="divergent", third="blocked")
     assert state(mixed) == ("divergent", {"match": 40, "divergent": 2, "blocked": 1})
 
     show = methods.show
@@ -419,14 +421,21 @@ def _reviewed_case(folder: Path, source: Path, signature: str, *, expected: int 
     )
 
 
-def test_verify_rechecks_source_pin_after_preflight(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("reviewed", [True, False])
+def test_verify_rechecks_source_pin_after_preflight(
+    tmp_path: Path, monkeypatch, reviewed: bool
+) -> None:
     source = tmp_path / "Cost.java"
     source.write_text("package demo; class Cost { static int fee(int x) { return x; } }")
-    _reviewed_case(tmp_path, source, "demo.Cost#fee(I)I")
+    if reviewed:
+        _reviewed_case(tmp_path, source, "demo.Cost#fee(I)I")
     verify = methods.verify_method
 
     def source_changed(**kwargs):
-        source.write_text(source.read_text().replace("return x", "return x + 1"))
+        original = source.read_text()
+        source.write_text(
+            original.replace("return x;", "return x + 1;" if reviewed else "return x")
+        )
         return verify(**kwargs)
 
     monkeypatch.setattr(methods, "verify_method", source_changed)
@@ -555,7 +564,8 @@ def test_verify_reports_missing_transitive_dependency_even_on_unvisited_branch(
     summary = json.loads((export / "verification.json").read_bytes())
     (row,) = summary["methods"]
     assert row["state"] == "blocked" and row["reason"] == "dependency:demo.Fees"
-    assert row["inputs"] == {"match": 1, "untested": 7}
+    assert row["inputs"] == {"match": 1, "untested": 6}
+    assert len(json.loads((export / row["bundle"] / "attempts.json").read_bytes())) == 8
     assert row["reason"] in result.output and row["reason"] in report.read_text()
     replay = export / row["bundle"] / "replay.py"
     check = subprocess.run(
@@ -609,3 +619,163 @@ def test_verify_static_config_never_imports_python(tmp_path: Path) -> None:
     config.write_text("raise AssertionError('must not be imported')\n")
     result = _run(java, "--config", config)
     assert result.exit_code == 2 and "TOML or YAML" in result.output
+
+
+def test_verify_discovers_array_and_interface_signatures(tmp_path: Path) -> None:
+    java = tmp_path / "Picker.java"
+    java.write_text("""package demo;
+        interface Picker {
+            static int pick(int x) { return x; }
+            static int pick(int x[])[] { return x; }
+            static int[] echo(final int /* element */ [] a, /** other */ boolean b) { return a; }
+            static int grid(int[] x[]) { return 1; }
+            static int count(int... xs) { return xs.length; }
+            default int other() { return 1; }
+            class Nested { static int hidden() { return 1; } }
+        }
+    """)
+    summary = tmp_path / "summary.json"
+    result = _run(java, "--json", summary)
+    assert result.exit_code == 0, result.output
+    rows = json.loads(summary.read_bytes())["methods"]
+    assert [(r["method"], r["signature"], r["reason"]) for r in rows] == [
+        ("Picker.pick(int)", "demo.Picker#pick(I)I", "not-executed"),
+        ("Picker.pick(int[])", "demo.Picker#pick([I)[I", "not-executed"),
+        ("Picker.echo(int[],boolean)", "demo.Picker#echo([IZ)[I", "not-executed"),
+        ("Picker.grid(int[][])", None, "unsupported-type:int[][]"),
+        ("Picker.count(int...)", None, "unsupported-type:int..."),
+    ]
+
+
+@pytest.mark.parametrize("execute", [False, True])
+def test_verify_reports_invalid_files_separately_and_never_runs_them(
+    tmp_path: Path, monkeypatch, execute: bool
+) -> None:
+    bad = tmp_path / "Broken.java"
+    bad.write_text("class Broken { static int id(int x) { return x } }")
+    empty = tmp_path / "NoDeclaration.java"
+    empty.write_text("class {")
+    binary = tmp_path / "Binary.java"
+    binary.write_bytes(b"class Binary { static int id(int x){return x;} } // \xff")
+    good = tmp_path / "Ready.java"
+    good.write_text("class Ready { static int id(int x) { return x; } }")
+    summary, report, export = tmp_path / "s.json", tmp_path / "s.html", tmp_path / "out"
+    verify = methods.verify_method
+
+    def only_ready(**kwargs):
+        assert kwargs["fixture_path"] == good
+        return verify(**kwargs)
+
+    monkeypatch.setattr(methods, "verify_method", only_ready)
+    args = ["--execute", "--export-tests", export] if execute else []
+    result = _run(tmp_path, "--json", summary, "--report", report, *args)
+    assert result.exit_code == 0, result.output
+    data = json.loads(summary.read_bytes())
+    assert [m["method"] for m in data["methods"]] == ["Ready.id(int)"]
+    assert data["totals"] == {"verified": 0, "divergent": 0, "blocked": 0, "untested": 1}
+    assert data["file_errors"] == [
+        {"file": str(path), "state": "blocked", "reason": reason}
+        for path, reason in [
+            (binary, "invalid-utf8"),
+            (bad, "java-parse-error"),
+            (empty, "java-parse-error"),
+        ]
+    ]
+    for error in data["file_errors"]:
+        for text in (result.output, report.read_text()):
+            assert error["file"] in text and error["reason"] in text
+    assert not execute or sorted(p.name for p in export.iterdir()) == [
+        "Ready.id",
+        "verification.json",
+    ]
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_verify_counts_distinct_inputs_across_domains_points_and_boundaries(
+    tmp_path: Path, conflict: bool
+) -> None:
+    java = tmp_path / "Sign.java"
+    java.write_text("class Sign { static boolean positive(int x) { return x > 0; } }")
+    cases = [
+        {
+            "origin": ["synthetic", "nonpositive"],
+            "domain": [["int", "-3", "0"]],
+            "expected": ["return", "boolean", "false"],
+        },
+        {
+            "origin": ["synthetic", "overlap"],
+            "domain": [["int", "-2", "1" if conflict else "0"]],
+            "expected": ["return", "boolean", "false"],
+        },
+        {
+            "origin": ["synthetic", "positive"],
+            "inputs": [["int", "1"]],
+            "expected": ["return", "boolean", "true"],
+        },
+    ]
+    (tmp_path / "Sign.positive.json").write_text(
+        json.dumps(
+            {
+                "signature": "Sign#positive(I)Z",
+                "java_sha256": hashlib.sha256(java.read_bytes()).hexdigest(),
+                "cases": cases,
+            }
+        )
+    )
+    export, report = tmp_path / "out", tmp_path / "report.html"
+    result = _run(
+        java, "--execute", "--export-tests", export, "--cases-dir", tmp_path, "--report", report
+    )
+    assert result.exit_code == int(conflict), result.output
+    (row,) = json.loads((export / "verification.json").read_bytes())["methods"]
+    assert row["state"] == ("divergent" if conflict else "verified")
+    expected = (
+        {"match": 4, "divergent": 1, "untested": 4} if conflict else {"match": 5, "untested": 4}
+    )
+    assert row["inputs"] == expected
+    counts = ", ".join(f"{n} {s}" for s, n in sorted(expected.items()))
+    assert counts in result.output and counts in report.read_text()
+    if conflict:
+        assert [d["inputs"] for d in row["divergences"]] == [[["int", "1"]]]
+    attempts = json.loads((export / "Sign.positive" / "attempts.json").read_bytes())
+    assert [a["origin"] for a in attempts[:3]] == [c["origin"] for c in cases]
+    assert len(attempts) == 10
+    assert attempts[0]["states"] == {"match": 4}
+    assert attempts[1]["states"] == ({"match": 3, "divergent": 1} if conflict else {"match": 3})
+    assert attempts[2]["state"] == "match"
+
+
+def test_verify_overlapping_failure_and_missing_reference_win_over_matches(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from j2py.equivalence import method_reference
+
+    java = tmp_path / "Cost.java"
+    java.write_text("class Cost { static int fee(int x) { return x; } }")
+    _reviewed_case(tmp_path, java, "Cost#fee(I)I")
+    selected = tmp_path / "Cost.fee.json"
+    reviewed = json.loads(selected.read_bytes())
+    # Beyond the five saved counterexamples, 0 diverges but 1 still matches.
+    wrong = {
+        "origin": ["synthetic", "conflict"],
+        "domain": [["int", "-8", "1"]],
+        "expected": ["return", "int", "1"],
+    }
+    repeated = {**wrong, "domain": [["int", "-8", "-7"]]}
+    reviewed["cases"].extend([repeated, wrong])
+    selected.write_text(json.dumps(reviewed))
+
+    def unavailable():
+        raise method_reference.Unavailable("jvm-unavailable")
+
+    monkeypatch.setattr(method_reference, "_jdk", unavailable)
+    export = tmp_path / "out"
+    result = _run(
+        java, "--execute", "--jvm-reference", "--export-tests", export, "--cases-dir", tmp_path
+    )
+    assert result.exit_code == 1, result.output
+    (row,) = json.loads((export / "verification.json").read_bytes())["methods"]
+    assert row["inputs"] == {"divergent": 9, "blocked": 5}
+    assert len({d["inputs"][0][1] for d in row["divergences"]}) == methods.MAX_DIVERGENCES
+    retained = json.loads((export / row["bundle"] / "attempts.json").read_bytes())
+    assert len(retained) == 10 and retained[0]["state"] == "match"

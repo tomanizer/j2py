@@ -899,8 +899,13 @@ def policy_id(record: dict[str, Any]) -> str:
     )
 
 
-def replay(root: Path) -> list[dict[str, Any]]:
-    """Recompute identities and execute every case. Never trust a saved verdict."""
+def replay(root: Path, *, input_states: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """Execute every case, optionally retaining the strongest state per typed input.
+
+    Summarise before compressing domain results. The five saved counterexamples
+    alone cannot reconstruct the states of overlapping domains.
+    """
+    priority = {"untested": 0, "match": 1, "blocked": 2, "divergent": 3}
     record = json.loads((root / "cases.json").read_bytes())
     if record["schema"] != SCHEMA or not record["cases"]:
         raise ValueError("unsupported replay contract")
@@ -1012,6 +1017,10 @@ def replay(root: Path) -> list[dict[str, Any]]:
                 result.update(state="blocked", reason=reason)
             else:
                 result.update(_compare(rows[index], returns, case, mapped))
+            if input_states is not None:
+                key, state = ids["input_id"], result["state"]
+                if key not in input_states or priority[state] > priority[input_states[key]]:
+                    input_states[key] = state
             results.append(result)
         attempt = dict(
             case,

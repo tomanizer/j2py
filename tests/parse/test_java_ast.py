@@ -51,3 +51,10 @@ def test_nullable_varargs_type_use_annotation_parses_cleanly() -> None:
     assert len(methods) == 1
     assert "@Nullable Object" in methods[0].text
     assert "... args" in methods[0].text
+
+
+def test_missing_punctuation_is_a_parse_error_with_a_location() -> None:
+    result = parse_source("class Broken {\n static int f() { return 1 } }")
+    assert result.has_errors
+    (error,) = result.errors
+    assert error.node.is_missing and error.type == ";" and error.location.line == 2

@@ -41,6 +41,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `tools/harvest/` to `j2py/equivalence/` (#889).
 
 ### Fixed
+- `j2py verify` counts distinct typed inputs across reviewed and generated cases
+  and keeps every attempt. Method selection respects array declarators and static
+  interface methods. Files with parse errors, including missing tokens, or invalid
+  UTF-8 are reported separately and skipped before execution (#902).
 - Verification uses the configured exception map, respects qualified Java names and
   retains actual Python outcomes with separate identifiers. Invalid collection
   results produce counterexamples. Static verification refuses executable configs
