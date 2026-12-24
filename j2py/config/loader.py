@@ -103,6 +103,17 @@ class TranslationConfig(BaseModel):
                 return normalized
         raise ValueError("unsupported LLM provider; choose 'anthropic', 'gemini', or 'openai'")
 
+    def effective_exception_map(self) -> dict[str, str]:
+        """Expand only known JDK aliases. A qualified override takes precedence."""
+        mapping = self.exception_map.copy()
+        for java in default.JDK_EXCEPTION_MAP:
+            simple = java.rpartition(".")[2]
+            if java in mapping:
+                mapping[simple] = mapping[java]
+            elif simple in mapping:
+                mapping[java] = mapping[simple]
+        return mapping
+
     @classmethod
     def default(cls) -> TranslationConfig:
         return cls(

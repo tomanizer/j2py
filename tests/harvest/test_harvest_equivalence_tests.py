@@ -981,6 +981,13 @@ def test_char_is_ascii_matches_every_char_and_reports_counterexample(
     (counterexample,) = low["counterexamples"]
     assert counterexample["inputs"] == [["char", "007f"]]
     assert counterexample["observed"] == ["return", "boolean", "false"]
+    assert low["observations_id"] != rows[0]["observations_id"]
+    assert high["observations_id"] == rows[1]["observations_id"]
+    assert "observed_id" not in low and "python_outcome" not in low
+    assert counterexample["input_id"] == method_replay.fingerprint("inputs", [["char", "007f"]])
+    assert counterexample["observed_id"] == method_replay.fingerprint(
+        "outcome", counterexample["observed"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -1423,7 +1430,11 @@ def test_arrays_collections_and_boxed_values_match(
     expected = ["return", *returned]
     java, cases = _bag(tmp_path, method, descriptor, [{"inputs": inputs, "expected": expected}])
     code, bundle, rows = _verify(monkeypatch, tmp_path, "Bag", method, cases, str(java))
-    assert code == 0 and rows[0]["state"] == "match" and rows[0]["observed"] == expected
+    assert code == 0 and rows[0]["state"] == "match" and rows[0]["expected"] == expected
+    # Python's one-character strings have no Character type after generic erasure.
+    actual = ["return", "set", [_A, _B]] if method == "letters" else expected
+    assert rows[0]["observed"] == rows[0]["python_outcome"] == actual
+    assert rows[0]["observed_id"] == method_replay.fingerprint("outcome", actual)
     assert _run_replay(bundle).returncode == 0
 
 
@@ -1470,7 +1481,14 @@ def test_exception_policy_and_lazy_dependencies(monkeypatch, tmp_path: Path) -> 
         ("divergent", "return-versus-throw"),
     ]
     assert rows[0]["states"] == {"match": 8}
-    assert rows[1]["observed"] == cases[1]["expected"]
+    assert rows[1]["expected"] == cases[1]["expected"]
+    assert rows[1]["observed"] == ["throw", "builtins.IndexError"]
+    assert rows[1]["observed_id"] == rows[2]["observed_id"]
+    assert rows[1]["expected_id"] != rows[2]["expected_id"]
+    assert rows[0]["python_outcome"] == ["throw", "builtins.IndexError"]
+    assert rows[0]["observed_id"] == rows[1]["observed_id"]
+    assert len(rows[0]["observations_id"]) == 64
+    assert "inputs" not in rows[0] and not rows[0]["counterexamples"]
     assert rows[1]["python_exception"] == "builtins.IndexError"
     assert rows[5]["observed"] == ["return", "int", "5"]
     assert rows[1]["policy"] == rows[5]["policy"]
@@ -1527,6 +1545,18 @@ def test_exception_policy_and_lazy_dependencies(monkeypatch, tmp_path: Path) -> 
         ("Set", ["set", [["int", "1"], ["long", "1"]]], "sorted, distinct"),
         ("Map", ["map", [[["int", "1"]]]], "key and value"),
         ("Map", ["set", []], "invalid Map value"),
+        ("Set", ["set", [["boolean", "true"], ["int", "1"]]], "collapse in Python"),
+        (
+            "Map",
+            [
+                "map",
+                [
+                    [["boolean", "false"], ["int", "1"]],
+                    [["long", "0"], ["int", "2"]],
+                ],
+            ],
+            "collapse in Python",
+        ),
         ("String", "0061", "invalid typed value"),
     ],
 )
@@ -2124,6 +2154,9 @@ def test_evidence_requires_unchanged_replay_policy_and_case_records(
     assert reasons() == ["attempts-changed"]
     attempts.write_text(json.dumps([None] * len(rows)))
     assert reasons() == ["attempts-changed"]
+    for component in ("signature_id", "input_id", "expected_id", "observed_id", "case_id"):
+        attempts.write_text(json.dumps([{**rows[0], component: "0" * 64}, *rows[1:]]))
+        assert reasons() == ["attempts-changed"]
     attempts.write_text(json.dumps(rows))
     cases = bundle / "cases.json"
     record = json.loads(cases.read_bytes())
@@ -2154,3 +2187,220 @@ def test_source_edit_during_reference_capture_prevents_export(tmp_path: Path, mo
             jvm={},
         )
     assert not (tmp_path / "bundle").exists()
+
+
+@pytest.mark.parametrize(
+    "imports,thrown,expected,overrides,python_class,state",
+    [
+        (
+            "",
+            "IllegalArgumentException",
+            "vendor.IllegalArgumentException",
+            {},
+            "ValueError",
+            "blocked",
+        ),
+        (
+            "",
+            "IllegalArgumentException",
+            "java.lang.IllegalArgumentException",
+            {"IllegalArgumentException": "RuntimeError"},
+            "RuntimeError",
+            "match",
+        ),
+        (
+            "",
+            "IllegalArgumentException",
+            "java.lang.IllegalArgumentException",
+            {"java.lang.IllegalArgumentException": "LookupError"},
+            "LookupError",
+            "match",
+        ),
+        (
+            "import vendor.IllegalArgumentException;",
+            "IllegalArgumentException",
+            "vendor.IllegalArgumentException",
+            {"vendor.IllegalArgumentException": "KeyError"},
+            "KeyError",
+            "match",
+        ),
+        (
+            "",
+            "java.lang.IllegalArgumentException",
+            "java.lang.IllegalArgumentException",
+            {},
+            "ValueError",
+            "match",
+        ),
+        (
+            "",
+            "IllegalArgumentException",
+            "java.lang.IllegalStateException",
+            {},
+            "ValueError",
+            "divergent",
+        ),
+        (
+            "",
+            "IllegalArgumentException",
+            "demo.CustomFailure",
+            {"demo.CustomFailure": "object"},
+            "ValueError",
+            "blocked",
+        ),
+        (
+            "",
+            "IllegalArgumentException",
+            "demo.CustomFailure",
+            {"demo.CustomFailure": "unavailable.Error"},
+            "ValueError",
+            "blocked",
+        ),
+    ],
+)
+def test_effective_exception_mapping_and_actual_result_ids(
+    tmp_path: Path,
+    imports,
+    thrown,
+    expected,
+    overrides,
+    python_class,
+    state,
+) -> None:
+    java = tmp_path / "Price.java"
+    java.write_text(
+        f"package demo; {imports} class Price {{ "
+        f'static int price(int n) {{ throw new {thrown}("price"); }} }}'
+    )
+    cfg = harvester._CFG.model_copy(deep=True)
+    cfg.exception_map.update(overrides)
+    case = {
+        "origin": ["synthetic", "exception policy"],
+        "inputs": [["int", "-1"]],
+        "expected": ["throw", expected],
+    }
+    bundle = tmp_path / "price"
+    signature = "demo.Price#price(I)I"
+    rows, record = harvester.methods.verify_method(
+        signature=signature, fixture_path=java, cfg=cfg, cases=[case], destination=bundle
+    )
+    (row,) = rows
+    assert row["state"] == state, row
+    if state == "blocked":
+        assert row["reason"] == f"exception-unmapped:{expected}"
+    if state == "match":
+        assert dict(record["exceptions"])[expected] == python_class
+        assert row["observed"] != row["expected"]
+        assert _run_replay(bundle).returncode == 0
+    assert row["python_outcome"] == ["throw", "builtins." + python_class]
+    H = method_replay.fingerprint
+    assert row["signature_id"] == H("signature", signature)
+    assert row["input_id"] == H("inputs", case["inputs"])
+    assert row["expected_id"] == H("outcome", case["expected"])
+    assert row["observed_id"] == H("outcome", row["python_outcome"])
+    assert row["case_id"] == H("case", [row["signature_id"], row["input_id"], row["expected_id"]])
+    assert row["run_key"] == H("run", [row["case_id"], row["implementation"], row["policy"]])
+    assert row["observed_id"] != row["expected_id"]
+    assert method_replay.replay(bundle)[0]["policy"] == row["policy"]
+    check = harvester.methods.check_evidence
+    assert check(bundle, target_class="Price", fixture_path=java, cfg=cfg)["state"] == "current"
+    cfg.exception_map["java.io.IOException"] = "RuntimeError"
+    stale = check(bundle, target_class="Price", fixture_path=java, cfg=cfg)
+    assert stale["state"] == "stale" and "policy-changed" in stale["reasons"]
+
+
+def test_bad_map_result_is_a_replayable_divergence(monkeypatch, tmp_path: Path) -> None:
+    cases = [{"inputs": [_COUNTS], "expected": ["return", *_COUNTS]}]
+    java, reviewed = _bag(tmp_path, "same", "(Ljava/util/Map;)Ljava/util/Map;", cases)
+    code, bundle, rows = _verify(monkeypatch, tmp_path, "Bag", "same", reviewed, str(java))
+    assert code == 0 and rows[0]["state"] == "match"
+    target = bundle / "translated.py"
+    target.write_text(target.read_text().replace("return counts\n", "return [None]\n"))
+    (changed,) = method_replay.replay(bundle)
+    assert (changed["state"], changed["reason"]) == ("divergent", "result-not-Map")
+    assert changed["python_outcome"] == ["value", ["list", [None]]]
+    assert changed["observed_id"] != rows[0]["observed_id"]
+    assert changed["case_id"] == rows[0]["case_id"]
+    assert changed["run_key"] != rows[0]["run_key"]
+    failed = _run_replay(bundle)
+    assert failed.returncode == 1 and "result-not-Map" in failed.stdout
+
+
+@pytest.mark.parametrize(
+    "value,kind",
+    [
+        (["list", [None]], "Map"),
+        (["map", [[None]]], "Map"),
+        (["map", [[None, ["list", []]]]], "Map"),
+        (["list", [["integer", str(2**63)]]], "List"),
+        (["list", [["boolean", "maybe"]]], "Set"),
+        (["list", [["boolean", "maybe"]]], "List"),
+        (["integer", "xyz"], "int"),
+        (["string", "xxxx"], "char"),
+        (["string", "0"], "String"),
+    ],
+)
+def test_invalid_python_result_cannot_conform(value, kind) -> None:
+    assert not method_replay._conforms(value, kind)
+
+
+def test_verify_and_check_share_the_selected_exception_config(monkeypatch, capsys, tmp_path: Path):
+    java = tmp_path / "Price.java"
+    java.write_text(
+        "package demo; class Price { static int price(int n) { "
+        'throw new IllegalArgumentException("price"); } }'
+    )
+    config = tmp_path / "project.toml"
+    config.write_text('[exception_map]\nIllegalArgumentException = "RuntimeError"\n')
+    cases = tmp_path / "case.json"
+    cases.write_text(
+        json.dumps(
+            {
+                "signature": "demo.Price#price(I)I",
+                "java_sha256": hashlib.sha256(java.read_bytes()).hexdigest(),
+                "cases": [
+                    {
+                        "origin": ["synthetic", "negative price"],
+                        "inputs": [["int", "-1"]],
+                        "expected": ["throw", "java.lang.IllegalArgumentException"],
+                    }
+                ],
+            }
+        )
+    )
+    bundle = tmp_path / "bundle"
+    args = ["harvest_equivalence_tests.py", "--target-class", "Price", "--java-fixture", str(java)]
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            *args,
+            "--verify-method",
+            "price",
+            "--cases",
+            str(cases),
+            "--config",
+            str(config),
+            "--export",
+            str(bundle),
+        ],
+    )
+    assert harvester.main() == 0
+    assert json.loads(capsys.readouterr().out)[0]["observed"] == ["throw", "builtins.RuntimeError"]
+    assert _run_replay(bundle).returncode == 0
+    monkeypatch.setattr(
+        sys, "argv", [*args, "--check-evidence", str(bundle), "--config", str(config)]
+    )
+    assert harvester.main() == 0
+    assert json.loads(capsys.readouterr().out)["state"] == "current"
+    config.write_text('[exception_map]\nIllegalArgumentException = "ValueError"\n')
+    assert harvester.main() == 1
+    assert "policy-changed" in json.loads(capsys.readouterr().out)["reasons"]
+    python = tmp_path / "config.py"
+    python.write_text("raise AssertionError('must not be imported')\n")
+    monkeypatch.setattr(
+        sys, "argv", [*args, "--check-evidence", str(bundle), "--config", str(python)]
+    )
+    with pytest.raises(SystemExit) as error:
+        harvester.main()
+    assert error.value.code == 2 and "TOML or YAML" in capsys.readouterr().err

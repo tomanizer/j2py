@@ -124,6 +124,8 @@ def verify(
         console.print("[red]Error:[/red] --jvm-sourcepath and --jvm-classpath need --jvm-reference")
         raise typer.Exit(code=2)
     try:
+        if not execute and any(path.suffix.lower() == ".py" for path in config):
+            raise ValueError("Static verification needs a TOML or YAML config.")
         if (
             export_tests is not None
             and export_tests.exists()

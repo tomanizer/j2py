@@ -148,7 +148,7 @@ def _catch_type(parameter: JavaNode, ctx: TranslationContext) -> str:
 
 
 def _resolve_exception_type(java_type: str, ctx: TranslationContext) -> str:
-    mapped = ctx.cfg.exception_map.get(java_type)
+    _, mapped = ctx.name_resolver.exception_binding(java_type, ctx.cfg)
     if mapped is not None:
         return mapped
     raw_name = java_type.rsplit(".", 1)[-1]
@@ -162,7 +162,11 @@ def _catch_java_types(parameter: JavaNode) -> list[str]:
     catch_type = first_child_by_type(parameter, "catch_type")
     if catch_type is None:
         return []
-    types = [child.text for child in catch_type.named_children if child.type == "type_identifier"]
+    types = [
+        child.text
+        for child in catch_type.named_children
+        if child.type in ("type_identifier", "scoped_type_identifier")
+    ]
     return types or [catch_type.text]
 
 

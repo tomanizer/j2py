@@ -6,6 +6,7 @@ Explicitly run pytest on replay.py in a trusted bundle. No discovery-time execut
 from __future__ import annotations
 
 import ast
+import builtins
 import hashlib
 import itertools
 import json
@@ -24,7 +25,7 @@ SCHEMA = "j2py.method.v1"
 TIMEOUT = 10
 MAX_DOMAIN = 1 << 20
 COUNTEREXAMPLES = 5
-COMPARATOR = "typed-values-mapped-exceptions-v2"
+COMPARATOR = "typed-values-mapped-exceptions-v3"
 GENERATOR = "boundary-v1"
 MAX_GENERATED = 256
 GENERATED_TIMEOUT = 2
@@ -280,14 +281,22 @@ def neutral(kind: str, value: object) -> list[Any] | None:
             if any(type(entry) is not list or len(entry) != 2 for entry in payload):
                 raise ValueError("a map needs key and value pairs")
             entries: list[Any] = [[_element(k), _element(v)] for k, v in payload]
-            keys = [json.dumps(k) for k, _ in entries]
+            members = [k for k, _ in entries]
         else:
             entries = [_element(entry) for entry in payload]
-            keys = [json.dumps(entry) for entry in entries]
+            members = entries
         if kind != "List":
+            keys = [json.dumps(member) for member in members]
             written = [json.dumps(e[0] if kind == "Map" else e) for e in payload]
             if written != sorted(written) or len(set(keys)) != len(keys):
                 raise ValueError(f"a {kind.lower()} needs sorted, distinct entries")
+            # Python treats bool as a subclass of int. Java Boolean and Integer
+            # remain distinct keys even when their values are true and 1.
+            numbers = {m[1] for m in members if m and m[0] == "integer"}
+            if any(
+                m and m[0] == "boolean" and str(int(m[1] == "true")) in numbers for m in members
+            ):
+                raise ValueError(f"distinct Java {kind} entries collapse in Python")
             entries = [entry for _, entry in sorted(zip(keys, entries, strict=True))]
         return [kind.lower(), entries]
     if tag != _UNBOXED.get(kind, kind):
@@ -304,23 +313,43 @@ def neutral(kind: str, value: object) -> list[Any] | None:
 
 
 def _conforms(value: list[Any] | None, kind: str) -> bool:
-    """Whether an observed Python value is a legal value of the Java type."""
+    """Whether the observed neutral value is representable by the declared Java type."""
     if value is None:
         return kind not in _VALUE_TYPES
+    if not isinstance(value, list) or len(value) != 2:
+        return False
     tag, payload = value
     kind = _UNBOXED.get(kind, kind)
     if kind in _BITS:
         limit = 2 ** (_BITS[kind] - 1)
-        return bool(tag == "integer" and -limit <= int(payload) < limit)
-    if kind in ("boolean", "char", "String"):
-        return tag == ("boolean" if kind == "boolean" else "string") and (
-            kind != "char" or len(payload) == 4
+        return (
+            tag == "integer"
+            and isinstance(payload, str)
+            and len(payload) <= 20
+            and _DECIMAL.fullmatch(payload) is not None
+            and -limit <= int(payload) < limit
         )
+    if kind == "boolean":
+        return tag == "boolean" and payload in ("true", "false")
+    if kind in ("char", "String"):
+        pattern = _CHAR if kind == "char" else _UNITS
+        return (
+            tag == "string" and isinstance(payload, str) and pattern.fullmatch(payload) is not None
+        )
+    if not isinstance(payload, list):
+        return False
     if kind.endswith("[]"):
         return tag == "list" and all(_conforms(entry, kind[:-2]) for entry in payload)
-    scalars = [e for entry in payload for e in (entry if kind == "Map" else [entry])]
-    return tag == kind.lower() and all(
-        e is None or e[0] in ("boolean", "integer", "string") for e in scalars
+    if tag != kind.lower():
+        return False
+    if kind == "Map":
+        if any(not isinstance(pair, list) or len(pair) != 2 for pair in payload):
+            return False
+        payload = [item for pair in payload for item in pair]
+    # Generic descriptors erase widths. A scalar must still fit a supported Java value.
+    return all(
+        entry is None or any(_conforms(entry, scalar) for scalar in ("long", "boolean", "String"))
+        for entry in payload
     )
 
 
@@ -792,6 +821,64 @@ def _execute(
     return limits, rows
 
 
+def _compare(
+    row: list[Any], returns: str, case: dict[str, Any], mapped: dict[str, str]
+) -> dict[str, Any]:
+    """Keep the actual Python outcome even when the reference cannot be compared."""
+    if row[0] == "refused":
+        return {"state": "blocked", "reason": row[1]}
+    if row[0] == "throw":
+        outcome = ["throw", row[1]]
+    elif _conforms(row[1], returns):
+        outcome = ["return", *_typed(row[1], returns)]
+    else:
+        outcome = ["value", row[1]]
+    result: dict[str, Any] = {
+        "python_outcome": outcome,
+        "observed_id": fingerprint("outcome", outcome),
+    }
+    expected = case["expected"]
+    if expected == UNKNOWN and case.get("reference", [""])[0] == "blocked":
+        result.update(state="blocked", reason=case["reference"][1])
+        return result
+    if expected[0] == "throw":
+        java = expected[1]
+        python_class = getattr(builtins, mapped.get(java, ""), None)
+        if not isinstance(python_class, type) or not issubclass(python_class, Exception):
+            result.update(state="blocked", reason=f"exception-unmapped:{java}")
+            return result
+        # The worker reports the actual exception followed by its base classes.
+        if row[0] == "throw":
+            result["python_exception"] = row[1]
+            if f"builtins.{python_class.__name__}" in row[1:]:
+                result.update(state="match", observed=outcome)
+            else:
+                result.update(state="divergent", reason="exception-mismatch")
+            return result
+    if outcome[0] == "value":
+        result.update(state="divergent", reason=f"result-not-{returns}", python_result=row[1])
+    elif expected == UNKNOWN:
+        result.update(state="untested", reason="no-reference")
+    elif row[0] == "throw":
+        result.update(state="divergent", reason="return-versus-throw", python_exception=row[1])
+    elif expected[0] == "throw":
+        result.update(state="divergent", reason="throw-versus-return", observed=outcome)
+    else:
+        state = "match" if row[1] == neutral(returns, expected[1:]) else "divergent"
+        result.update(state=state, observed=outcome)
+    return result
+
+
+def point_ids(signature_id: str, inputs: list[Any], expected_id: str) -> dict[str, str]:
+    """Bind one typed input to a method and an independent expectation."""
+    input_id = fingerprint("inputs", inputs)
+    return {
+        "input_id": input_id,
+        "expected_id": expected_id,
+        "case_id": fingerprint("case", [signature_id, input_id, expected_id]),
+    }
+
+
 def policy_id(record: dict[str, Any]) -> str:
     """Identify the comparison policy without loading or executing a bundle."""
     exceptions = sorted(record.get("exceptions", []))
@@ -915,64 +1002,22 @@ def replay(root: Path) -> list[dict[str, Any]]:
         outcome_id = fingerprint("outcome", case["expected"])
         results = []
         for index, point in enumerate(inputs):
-            case_id = fingerprint("case", [signature_id, fingerprint("inputs", point), outcome_id])
+            ids = point_ids(signature_id, point, outcome_id)
             result: dict[str, Any] = {
+                **ids,
                 "inputs": point,
-                "case_id": case_id,
-                "run_key": fingerprint("run", [case_id, implementation, policy]),
+                "run_key": fingerprint("run", [ids["case_id"], implementation, policy]),
             }
-            row = rows[index] if index < len(rows) else None
-            expected = case["expected"]
-            python_class = mapped.get(expected[1].rpartition(".")[2]) if len(expected) == 2 else ""
-            if row is None:
+            if index >= len(rows):
                 result.update(state="blocked", reason=reason)
-            elif row[0] == "refused":
-                result.update(state="blocked", reason=row[1])
-            elif expected == UNKNOWN and case.get("reference", [""])[0] == "blocked":
-                # A reference run was requested and could not produce an outcome.
-                result.update(state="blocked", reason=case["reference"][1])
-            elif expected == UNKNOWN and (row[0] == "throw" or _conforms(row[1], returns)):
-                # Nothing to compare with yet. Keep what Python did for the reference run.
-                result.update(
-                    state="untested",
-                    reason="no-reference",
-                    python_outcome=["throw", row[1]]
-                    if row[0] == "throw"
-                    else ["return", *_typed(row[1], returns)],
-                )
-            elif python_class is None:
-                # A missing mapping can neither match nor diverge.
-                result.update(state="blocked", reason=f"exception-unmapped:{expected[1]}")
-            elif row[0] == "throw":
-                # A subclass matches, as it does for a Java catch or assertThrows.
-                same = f"builtins.{python_class}" in row[1:]
-                result.update(
-                    state="match" if same else "divergent",
-                    reason="exception-mismatch" if python_class else "return-versus-throw",
-                    python_exception=row[1],
-                )
-                if same:
-                    del result["reason"]
-                    result["observed"] = expected
-            elif not _conforms(row[1], returns):
-                # Java could not have returned this value, such as an int beyond 32 bits.
-                result.update(
-                    state="divergent", reason=f"result-not-{returns}", python_result=row[1]
-                )
-            elif python_class:
-                result.update(
-                    state="divergent",
-                    reason="throw-versus-return",
-                    observed=["return", *_typed(row[1], returns)],
-                )
-            elif row[1] == neutral(returns, expected[1:]):
-                result.update(state="match", observed=expected)
             else:
-                result.update(state="divergent", observed=["return", *_typed(row[1], returns)])
+                result.update(_compare(rows[index], returns, case, mapped))
             results.append(result)
         attempt = dict(
             case,
             attempt_id=uuid.uuid4().hex,
+            signature_id=signature_id,
+            expected_id=outcome_id,
             implementation=implementation,
             policy=policy,
             limits=limits,
@@ -986,7 +1031,13 @@ def replay(root: Path) -> list[dict[str, Any]]:
             examples = (
                 r for state in ("divergent", "blocked") for r in results if r["state"] == state
             )
+            observations = [r.get("observed_id") for r in results]
+            if observations[0] is not None and len(set(observations)) == 1:
+                attempt.update(
+                    observed_id=observations[0], python_outcome=results[0]["python_outcome"]
+                )
             attempt.update(
+                observations_id=fingerprint("observations", observations),
                 count=len(results),
                 cases_id=cases_id,
                 run_key=fingerprint("run", [cases_id, implementation, policy]),

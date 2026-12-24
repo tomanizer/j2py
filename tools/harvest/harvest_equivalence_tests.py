@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from j2py.config.loader import ConfigLoader
+from j2py.config.loader import ConfigLoader, TranslationConfig
 from j2py.equivalence import method_replay, methods
 from j2py.equivalence.methods import (
     _is_static_method_declaration,
@@ -598,6 +598,7 @@ def _verify_method(
     reviewed: Path | None,
     dependencies: list[str],
     destination: Path,
+    cfg: TranslationConfig,
     generate: bool = False,
     jvm: dict[str, str | None] | None = None,
 ) -> int:
@@ -618,7 +619,7 @@ def _verify_method(
     attempts, record = methods.verify_method(
         signature=signature,
         fixture_path=fixture_path,
-        cfg=_CFG,
+        cfg=cfg,
         destination=destination,
         cases=cases,
         reviewed=reviewed,
@@ -651,13 +652,14 @@ def _check_evidence(
     dependencies: list[str],
     classpath: str | None,
     sourcepath: str | None,
+    cfg: TranslationConfig,
 ) -> int:
     """Report whether a verification bundle still describes the current Java and Python."""
     report = methods.check_evidence(
         bundle,
         target_class=target_class,
         fixture_path=_resolve_java_fixture(java_fixture),
-        cfg=_CFG,
+        cfg=cfg,
         dependencies=[_resolve_java_fixture(dependency) for dependency in dependencies],
         classpath=classpath,
         sourcepath=sourcepath,
@@ -669,6 +671,14 @@ def _check_evidence(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--test-source", type=Path, help="Java test source file")
+    parser.add_argument(
+        "--config",
+        "-c",
+        action="append",
+        type=Path,
+        default=[],
+        help="TOML or YAML config for verification or freshness checks. Repeatable.",
+    )
     parser.add_argument("--target-class", required=True, help="Java class under test")
     parser.add_argument(
         "--java-fixture",
@@ -723,6 +733,19 @@ def main() -> int:
         "translation. Exit 1 when stale",
     )
     args = parser.parse_args()
+    cfg = _CFG
+    if args.config:
+        if not (args.verify_method or args.check_evidence):
+            parser.error("--config needs --verify-method or --check-evidence")
+        loader = ConfigLoader().add_defaults()
+        try:
+            for path in args.config:
+                if path.suffix.lower() == ".py":
+                    parser.error("--config needs a TOML or YAML file")
+                loader.add_file(path)
+            cfg = loader.build()
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
     if (args.jvm_classpath is not None or args.jvm_sourcepath is not None) and not (
         args.jvm_reference or args.check_evidence
     ):
@@ -742,7 +765,7 @@ def main() -> int:
         ):
             parser.error(
                 "--check-evidence takes only --target-class, --java-fixture, --dependency, "
-                "--jvm-sourcepath and --jvm-classpath"
+                "--jvm-sourcepath, --jvm-classpath and --config"
             )
         try:
             return _check_evidence(
@@ -752,6 +775,7 @@ def main() -> int:
                 dependencies=args.dependency,
                 classpath=args.jvm_classpath,
                 sourcepath=args.jvm_sourcepath,
+                cfg=cfg,
             )
         except (ValueError, OSError, KeyError) as exc:
             parser.error(str(exc))
@@ -785,6 +809,7 @@ def main() -> int:
                 reviewed=args.cases,
                 dependencies=args.dependency,
                 destination=args.export,
+                cfg=cfg,
                 generate=args.boundaries,
                 jvm={"classpath": args.jvm_classpath, "sourcepath": args.jvm_sourcepath}
                 if args.jvm_reference

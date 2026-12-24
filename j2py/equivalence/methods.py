@@ -252,7 +252,6 @@ def verify_method(
     translations between calls for the same files.
     """
     from j2py import __version__
-    from j2py.config.default import EXCEPTION_MAP
     from j2py.pipeline import _config_fingerprint, translate_file
     from j2py.translate.runtime import runtime_module_source
 
@@ -332,7 +331,9 @@ def verify_method(
         "python": [translate_class_name(target_class), python_name],
         "java_sha256": java_digest,
         "dependencies": manifest,
-        "exceptions": sorted([java, python] for java, python in EXCEPTION_MAP.items()),
+        "exceptions": sorted(
+            [java, python] for java, python in cfg.effective_exception_map().items()
+        ),
         "translation": method_replay.fingerprint(
             "translation", [__version__, _config_fingerprint(cfg), "rule-only", "no-validation"]
         ),
@@ -375,6 +376,37 @@ def method_state(attempts: list[dict[str, Any]]) -> tuple[str, dict[str, int]]:
     if counts.get("match"):
         return "verified", counts
     return "untested", counts
+
+
+def _matches_case(attempt: dict[str, Any], case: dict[str, Any], signature_id: str) -> bool:
+    """Check the retained typed data and its IDs without rerunning a method."""
+    if not isinstance(attempt, dict) or not isinstance(case, dict):
+        return False
+    if any(
+        attempt.get(k) != case.get(k)
+        for k in ("origin", "inputs", "domain", "expected", "reference")
+    ):
+        return False
+    expected_id = method_replay.fingerprint("outcome", case["expected"])
+    if attempt.get("signature_id") != signature_id or attempt.get("expected_id") != expected_id:
+        return False
+    examples = attempt.get("counterexamples", [])
+    if not isinstance(examples, list):
+        return False
+    for row in [attempt, *examples]:
+        if not isinstance(row, dict):
+            return False
+        if "inputs" in row:
+            ids = method_replay.point_ids(signature_id, row["inputs"], expected_id)
+            if any(row.get(k) != v for k, v in ids.items()):
+                return False
+        outcome = row.get("python_outcome")
+        if "observed" in row and row["observed"] != outcome:
+            return False
+        observed_id = method_replay.fingerprint("outcome", outcome) if outcome is not None else None
+        if row.get("observed_id") != observed_id:
+            return False
+    return True
 
 
 def check_evidence(
@@ -457,21 +489,21 @@ def check_evidence(
     # local JDK, import replay.py, or execute Python project code to check freshness.
     attempts_file = bundle / "attempts.json"
     attempts = json.loads(attempts_file.read_bytes()) if attempts_file.is_file() else []
+    signature_id = method_replay.fingerprint("signature", record["signature"])
     if (
         not isinstance(attempts, list)
         or not attempts
         or len(attempts) != len(record["cases"])
         or any(
-            not isinstance(attempt, dict)
-            or not isinstance(case, dict)
-            or any(
-                attempt.get(key) != case.get(key)
-                for key in ("origin", "inputs", "domain", "expected", "reference")
-            )
+            not _matches_case(attempt, case, signature_id)
             for attempt, case in zip(attempts, record["cases"], strict=True)
         )
     ):
         reasons.append("attempts-changed")
+    elif record.get("exceptions") != sorted(
+        [k, v] for k, v in cfg.effective_exception_map().items()
+    ):
+        reasons.append("policy-changed")
     elif translation == record["translation"]:
         policy = method_replay.policy_id(record)
         if any(attempt.get("policy") != policy for attempt in attempts):

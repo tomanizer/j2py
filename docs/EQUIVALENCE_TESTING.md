@@ -391,17 +391,21 @@ Compare values, not Python representations. An `int` and a `long` entry with the
 number are equal inside a collection. A set or map compares without order. An array
 or list compares in order. Arguments are rebuilt for every call. Only the returned
 value is compared, so a method that reports its result by changing an argument is not
-verified. A returned value that the Java return type cannot hold, such as an `int`
+verified. Reject sets and map keys that would collapse in Python, such as Java
+`false` and `0` together. A returned value that the Java return type cannot hold, such as an `int`
 beyond 32 bits, is a divergence.
 
 A normal outcome prepends `"return"` to a pair. A thrown outcome is
 `["throw","java.lang.ArithmeticException"]`. Retain the observed Python exception
-type separately. Use the pinned exception mapping in §6 for comparison. The Python
+type separately. Use the bundle's effective
+[exception map](CONFIGURATION.md#map-exceptions-for-verification) for comparison. The Python
 exception matches when it is the mapped class or a subclass of it, as a Java `catch`
 or `assertThrows` accepts a subclass. Several Java classes share one Python class,
 so a match cannot tell them apart. Keep each original qualified class name in its own
 outcome digest. Digest equality alone cannot establish exception equivalence.
-Missing mappings block the case. Do not compare
+An unmapped class or a mapping to anything other than a built-in Python exception
+blocks the case. Resolve a qualified name exactly. An unrelated class named
+`IllegalArgumentException` cannot inherit the `java.lang` mapping. Do not compare
 messages, localized text or stack traces. A harness failure is never an observed
 application exception.
 
@@ -431,6 +435,12 @@ and version strings, excluding checkout paths, clocks and credentials. Missing
 identity fields prevent reuse. Whole-file hashing deliberately invalidates a case
 even for changes outside the method. Preserve origin and its source digest for
 audit. A changed oracle source requires re-extraction before checking the key.
+
+Each case retains `signature_id`, `input_id`, `expected_id` and `case_id`.
+The actual Python outcome has its own `observed_id`, computed from
+`python_outcome`. A failed comparison can still have an observation. There is
+no observed ID for a refused call or timeout. The static freshness check verifies
+the retained point IDs against their typed data.
 
 Store immutable attempts with a unique attempt ID, run key, component digests,
 case reference, observed outcome or blocking reason, and runner provenance.
@@ -462,7 +472,11 @@ and H("cases", ordered case IDs), with run key H("run", [cases ID, implementatio
 ID, policy digest]). Its state is divergent if any point diverges, otherwise blocked
 if any point is blocked, otherwise match. The row retains up to five examples,
 taking divergent inputs first and then blocked inputs in domain order. The counts
-cover the whole domain.
+cover the whole domain. `observations_id` is H("observations", ordered observation
+IDs with null for missing results). When every point has the same actual outcome,
+the row also holds that `python_outcome` and `observed_id` once. The domain
+retains `signature_id` and `expected_id`. Only the saved counterexamples need
+individual input and case IDs on disk.
 
 #### Replay the literal
 
@@ -700,6 +714,11 @@ search order as at capture. The command reads the saved versions of the Java
 tools. It never starts a JVM, runs the translated project or imports `replay.py`.
 A current bundle can still contain blocked, untested or divergent attempts.
 
+Pass the same TOML or YAML files with `--config` when checking a custom
+translation. Both `--verify-method` and `--check-evidence` accept repeated
+`--config` arguments. The developer harvester uses the defaults when none are
+given. Name the project file explicitly if `j2py verify` discovered it for you.
+
 ```bash
 uv run python tools/harvest/harvest_equivalence_tests.py \
   --target-class CharUtils \
@@ -815,8 +834,14 @@ reference are `untested` and still exit 0. A timeout blocks the cases of that pr
 | `throw-versus-return` | Java throws, Python returned. |
 | `exception-mismatch` | Both failed, but the Python exception is not the mapped class. |
 
-A Python exception is recorded as `python_exception`. A Java exception without a
-mapping blocks the case with `exception-unmapped:<class>`.
+A completed call records `python_outcome`, even if a missing reference or mapping
+prevents comparison. For a matched Java `IllegalArgumentException` the actual
+`observed` value can be `["throw","builtins.ValueError"]`. The original qualified
+Java name stays in `expected`. Compared exceptions also have `python_exception`.
+A Java exception without a usable mapping blocks with `exception-unmapped:<class>`.
+Generic collection values use the narrowest supported number type and `String`
+for Python strings. An unrepresentable return keeps its neutral value under
+`["value", ...]` so the counterexample can be inspected.
 
 `CharUtils.toIntValue(char)` matches for all 65,536 `char` values: ten returns and
 65,526 mapped `IllegalArgumentException` outcomes. `Strings.padStart` matches for a

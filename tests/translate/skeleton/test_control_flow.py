@@ -1319,3 +1319,90 @@ def test_for_array_update_rebinds_target_each_iteration() -> None:
     values = [1, 2, 3]
     load_translated_module(src, "_ArrayLoop").Loops.bump(values)
     assert values == [2, 3, 4]
+
+
+@pytest.mark.parametrize(
+    "imports,java_type,translated",
+    [
+        ("", "java.lang.IllegalArgumentException", "ValueError"),
+        ("import java.io.IOException;", "IOException", "OSError"),
+        ("", "java.io.FileNotFoundException", "FileNotFoundError"),
+        (
+            "import vendor.IllegalArgumentException;",
+            "IllegalArgumentException",
+            "IllegalArgumentException",
+        ),
+        ("", "vendor.IOException", "IOException"),
+    ],
+)
+def test_qualified_exception_identity_in_throw_and_catch(imports, java_type, translated):
+    source, coverage = translate_source(
+        f"""
+        {imports}
+        class Price {{
+            static int check(int n) {{
+                try {{ throw new {java_type}("negative"); }}
+                catch ({java_type} ex) {{ return 7; }}
+            }}
+        }}
+        """
+    )
+    assert coverage == 1.0
+    assert f'raise {translated}("negative")' in source
+    assert f"except {translated} as ex:" in source
+    assert_valid_python(source)
+
+
+def test_catch_preserves_qualified_and_simple_alternatives_with_project_mapping() -> None:
+    parsed = parse_source("""
+        import vendor.CustomFailure;
+        class Price {
+            static int check(int n) {
+                try { throw new CustomFailure("bad"); }
+                catch (java.io.IOException | CustomFailure ex) { return 1; }
+                catch (java.lang.IllegalArgumentException | java.lang.IllegalStateException ex) {
+                    return 2;
+                }
+            }
+        }
+    """)
+    cfg = CFG.model_copy(deep=True)
+    cfg.exception_map["CustomFailure"] = "LookupError"
+    source = translate_skeleton_with_diagnostics(parsed, extract_symbols(parsed), cfg).source
+    assert 'raise LookupError("bad")' in source
+    assert "except (OSError, LookupError) as ex:" in source
+    assert "except (ValueError, RuntimeError) as ex:" in source
+    assert_valid_python(source)
+
+
+@pytest.mark.parametrize(
+    "imports,base,identity",
+    [
+        ("", "IllegalArgumentException", "java.lang.IllegalArgumentException"),
+        ("", "java.lang.IllegalArgumentException", "java.lang.IllegalArgumentException"),
+        ("", "RuntimeException", "java.lang.RuntimeException"),
+        (
+            "import vendor.IllegalArgumentException;",
+            "IllegalArgumentException",
+            "vendor.IllegalArgumentException",
+        ),
+    ],
+)
+def test_qualified_exception_override_catches_derived_type(imports, base, identity) -> None:
+    parsed = parse_source(f"""
+        package demo;
+        {imports}
+        class NegativePrice extends {base} {{}}
+        class Price {{
+            static int check() {{
+                try {{ throw new NegativePrice(); }}
+                catch ({base} ex) {{ return 7; }}
+            }}
+        }}
+    """)
+    cfg = CFG.model_copy(deep=True)
+    cfg.exception_map[identity] = "RuntimeError"
+    source = translate_skeleton_with_diagnostics(parsed, extract_symbols(parsed), cfg).source
+    assert _load_translated_class(source, "Price").check() == 7
+    assert "class NegativePrice(RuntimeError):" in source
+    assert "except RuntimeError as ex:" in source

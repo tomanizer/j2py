@@ -146,6 +146,11 @@ Options:
 | `--json` | Write the summary as JSON. |
 | `--report` | Write the summary as HTML. |
 
+Use TOML or YAML for static verification and freshness checks. Explicit Python
+configuration files execute code and require `--execute` with `j2py verify`.
+The [exception map](CONFIGURATION.md#map-exceptions-for-verification) applies to
+both translation and comparison. Each exported bundle retains its selected map.
+
 Only use `--jvm-reference` with Java you trust. It runs with your permissions.
 Resolve relative search paths from the directory where you invoke `j2py`. Keep
 reports and exported tests outside the reference input trees. See the

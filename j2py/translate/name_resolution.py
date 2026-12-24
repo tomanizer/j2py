@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
+from j2py.config.default import EXCEPTION_MAP
 from j2py.translate.rules.imports import implicit_java_lang_type_policy, java_import_policy
 from j2py.translate.rules.imports import (
     python_binding_from_import_map as _python_binding_from_import_map,
@@ -74,6 +75,7 @@ class TypeBinding:
     python_name: str
     import_line: str | None = None
     source: TypeBindingSource = "explicit_import"
+    java_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -115,6 +117,29 @@ class NameResolver:
     @classmethod
     def empty(cls) -> NameResolver:
         return cls(FileNameBindings())
+
+    def exception_binding(
+        self, java_type: str, cfg: TranslationConfig | None
+    ) -> tuple[str, str | None]:
+        """Resolve the same Java identity and Python mapping for extends, throw and catch."""
+        identity = java_type
+        imported = self.bindings.imported_types.get(java_type)
+        if imported and imported.java_name:
+            identity = imported.java_name
+        elif (
+            java_type in self.bindings.compilation_unit_types
+            or java_type in self.bindings.file_type_paths
+        ):
+            # A declared project class can shadow an implicit java.lang exception.
+            local = self.bindings.file_type_paths.get(java_type, java_type)
+            identity = f"{self.bindings.package_name}.{local.replace('.', '$')}"
+        if cfg is None:
+            return identity, None
+        mapped = cfg.effective_exception_map().get(identity)
+        if mapped is None and java_type not in EXCEPTION_MAP:
+            # Preserve explicit short project mappings for unqualified Java syntax.
+            mapped = cfg.exception_map.get(java_type)
+        return identity, mapped
 
     def resolve_identifier(self, raw_name: str, scope: NameScope) -> ResolvedName:
         if raw_name in scope.expression_aliases:
@@ -506,6 +531,7 @@ def imported_type_bindings(
             ) or None
             bindings[raw_name] = TypeBinding(
                 raw_name=raw_name,
+                java_name=imported_name,
                 python_name=policy.python_name,
                 import_line=import_line,
                 source=policy.source,
@@ -518,12 +544,14 @@ def imported_type_bindings(
             owner_py_name = translate_class_name(owner_name)
             bindings[raw_name] = TypeBinding(
                 raw_name=raw_name,
+                java_name=imported_name,
                 python_name=f"{owner_py_name}.{py_name}",
                 import_line=f"from {owner_package}.{owner_py_name} import {owner_py_name}",
             )
             continue
         bindings[raw_name] = TypeBinding(
             raw_name=raw_name,
+            java_name=imported_name,
             python_name=py_name,
             import_line=f"from {package}.{py_name} import {py_name}" if package else None,
         )

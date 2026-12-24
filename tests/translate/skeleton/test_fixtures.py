@@ -28,6 +28,7 @@ from tests.translate.skeleton.helpers import (
         ("SpringTransactional", 1.0),
         ("AbstractClass", 1.0),
         ("AssertProbe", 1.0),
+        ("QualifiedException", 1.0),
         ("JavadocConversion", 1.0),
         ("OuterThisCapture", 1.0),
         ("PatternMatchSwitch", 1.0),
