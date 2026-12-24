@@ -8,6 +8,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 ## Unreleased
 
 ### Added
+- The Jackson Core `Version` case study runs nine upstream ordering tests
+  against unpatched rule-layer output. Four reduced examples reproduce
+  value and type gaps with JVM capture and standalone replay (#659).
 - The developer JUnit harvester can opt into a bounded verification run for the
   expandedCapacity fixture and export a standalone pytest regression (#869).
 - Opt-in verification selects any static method of int, long, boolean or char values,

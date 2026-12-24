@@ -19,6 +19,7 @@ from tests.conftest import (
     PYTHON_FIXTURES,
     TARGET_FIXTURES,
 )
+from tests.equivalence.comparator import assert_equivalent
 from tests.equivalence.harness import load_translated_module
 
 CFG = ConfigLoader().add_defaults().build()
@@ -35,6 +36,9 @@ class TranslationTarget:
         "__j2py_todo__",
     )
     fixture_root: Path = field(default=TARGET_FIXTURES)
+    # Reviewed static fixtures only. Each entry gives the Python method, arguments and Java result.
+    calls: tuple[tuple[str, tuple[object, ...], object], ...] = ()
+    raises: type[Exception] | None = None
 
     @property
     def path(self) -> Path:
@@ -53,7 +57,44 @@ class TranslationTarget:
 #     reason="Example construct is not fully supported",
 #     expected_fragments=("expected_python_fragment()",),
 # )
-FUTURE_TARGETS: tuple[TranslationTarget, ...] = ()
+FUTURE_TARGETS: tuple[TranslationTarget, ...] = (
+    TranslationTarget(
+        fixture="VersionQualifierProbe.java",
+        tracking="issue-921",
+        raises=AssertionError,
+        reason="Negating isEmpty in a short circuit must yield a boolean",
+        expected_fragments=("def is_snapshot(",),
+        calls=(("is_snapshot", ("",), False), ("is_snapshot", ("a",), True)),
+    ),
+    TranslationTarget(
+        fixture="VersionQualifierProbe.java",
+        tracking="issue-922",
+        raises=AssertionError,
+        reason="String.compareTo returns the exact UTF-16 difference",
+        expected_fragments=("def compare(",),
+        calls=(
+            ("compare", ("", "//0.0.0"), -7),
+            ("compare", ("😀", "\ue000"), -1987),
+            ("compare", ("alpha", "zeta"), -25),
+        ),
+    ),
+    TranslationTarget(
+        fixture="VersionQualifierProbe.java",
+        tracking="issue-923",
+        raises=NameError,
+        reason="Objects.hashCode must resolve Java String and null operands",
+        expected_fragments=("def hash_of(",),
+        calls=(("hash_of", (None,), 0), ("hash_of", ("a",), 97)),
+    ),
+    TranslationTarget(
+        fixture="VersionQualifierProbe.java",
+        tracking="issue-924",
+        raises=AttributeError,
+        reason="getClass equality must work for non-null String receivers",
+        expected_fragments=("def same_type(",),
+        calls=(("same_type", ("", "a"), True), ("same_type", (None, "a"), False)),
+    ),
+)
 GRADUATED_LLM_FIXTURES = ("MultiDimArray.java",)
 GRADUATED_TARGET_FIXTURES = tuple(
     path.name
@@ -159,7 +200,7 @@ if FUTURE_TARGETS:
             pytest.param(
                 target,
                 id=f"{target.path.stem}-{target.tracking}",
-                marks=pytest.mark.xfail(reason=target.reason, strict=True),
+                marks=pytest.mark.xfail(reason=target.reason, strict=True, raises=target.raises),
             )
             for target in FUTURE_TARGETS
         ],
@@ -179,6 +220,13 @@ if FUTURE_TARGETS:
             assert fragment in result.source
         for fragment in target.forbidden_fragments:
             assert fragment not in result.source
+        if target.calls:
+            module = load_translated_module(result.source, f"_Target{target.path.stem}")
+            subject = getattr(module, target.path.stem)
+            for method, args, expected in target.calls:
+                actual = getattr(subject, method)(*args)
+                assert type(actual) is type(expected)
+                assert_equivalent(expected, actual)
 
 
 @pytest.fixture(scope="module")

@@ -143,7 +143,22 @@ Current future target backlog:
 
 | Fixture | Tracking | Missing rule-layer support |
 |---|---|---|
-| _(none)_ | _(none)_ | This empty future-target backlog is intentional while no deferred concrete construct gap has been selected; add a strict `TranslationTarget` when the next unsupported target is identified. |
+| `VersionQualifierProbe.java` | [#921](https://github.com/tomanizer/j2py/issues/921) | Return a boolean from a short-circuited non-empty check. |
+| `VersionQualifierProbe.java` | [#922](https://github.com/tomanizer/j2py/issues/922) | Return the exact UTF-16 difference from `String.compareTo`. |
+| `VersionQualifierProbe.java` | [#923](https://github.com/tomanizer/j2py/issues/923) | Resolve `Objects.hashCode` for null and String values. |
+| `VersionQualifierProbe.java` | [#924](https://github.com/tomanizer/j2py/issues/924) | Compare Java classes on supported String receivers. |
+
+The [Jackson Core case study](CASE_STUDY_JACKSON_CORE_VERSION.md) shows how
+to reproduce the differences. These strict `TranslationTarget` entries also
+supply `calls` because a generated method can have the right signature and
+return the wrong value. Each call names a static Python method, its arguments
+and the independently known Java result. Only use this option with a reviewed,
+self-contained test fixture whose public class matches the file stem. The
+test uses the shared equivalence loader and checks result type and value.
+The `raises` field limits each of these expected failures to its observed
+exception type. Targets without calls stay static.
+
+An empty backlog is intentional while no deferred concrete construct gap has been selected.
 
 Current graduated harvest fixtures:
 
