@@ -7,9 +7,11 @@ import pytest
 from j2py.analyze.symbols import extract_symbols
 from j2py.parse.java_ast import parse_file, parse_source
 from j2py.translate.skeleton import translate_skeleton, translate_skeleton_with_diagnostics
+from j2py.validate.checks import validate_source
 from tests.translate.skeleton.helpers import (
     CFG,
     FIXTURES,
+    assert_module_executes,
     assert_valid_python,
 )
 
@@ -29,6 +31,7 @@ from tests.translate.skeleton.helpers import (
         ("AbstractClass", 1.0),
         ("AssertProbe", 1.0),
         ("QualifiedException", 1.0),
+        ("Utf16Overload", 1.0),
         ("JavadocConversion", 1.0),
         ("OuterThisCapture", 1.0),
         ("PatternMatchSwitch", 1.0),
@@ -51,6 +54,12 @@ def test_translate_fixture_with_rule_layer(
     else:
         assert coverage == expected_coverage
     assert_valid_python(python_source)
+
+
+def test_utf16_overload_validates_with_the_cli_defaults() -> None:
+    path = FIXTURES / "python/Utf16Overload.py"
+    validation = validate_source(path.read_text(), path)
+    assert validation.ok, validation.ruff_errors + validation.mypy_errors
 
 
 def test_concrete_class_extending_myabc_does_not_import_abc() -> None:
@@ -388,8 +397,7 @@ def test_graduated_issue_9_nested_types_target_fixture_translates() -> None:
     assert "def value(self) -> str:" in result.source
     assert "return LocalEntry()" in result.source
     assert_valid_python(result.source)
-    namespace: dict[str, object] = {}
-    exec(result.source, namespace)
+    namespace = assert_module_executes(result.source)
     mode = namespace["NestedTypes"].Mode
     assert mode.FAST.label() == "fast"
     assert mode.SAFE.order() == 2

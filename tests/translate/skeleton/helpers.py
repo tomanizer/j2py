@@ -28,8 +28,8 @@ def assert_valid_python(source: str) -> None:
     ast.parse(source)
 
 
-def assert_module_executes(source: str) -> None:
-    """Execute *source* as a module body, resolving imports and top-level defs.
+def assert_module_executes(source: str) -> dict[str, object]:
+    """Execute *source* as a module body and return the namespace for value checks.
 
     Stronger than :func:`assert_valid_python` (which only parses): this runs the
     ``from __future__``/import lines — including the vendored ``from j2py_runtime
@@ -42,3 +42,4 @@ def assert_module_executes(source: str) -> None:
     sys.modules.setdefault("j2py_runtime", runtime)
     namespace: dict[str, object] = {}
     exec(compile(source, "<translated>", "exec"), namespace)
+    return namespace

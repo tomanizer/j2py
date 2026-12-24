@@ -1832,6 +1832,27 @@ def _reference(monkeypatch, capsys, tmp_path: Path, method: str, *extra: str, so
 
 
 @_needs_jdk
+def test_supplementary_string_uses_its_own_overload_in_standalone_replay(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    fixture = Path(__file__).parents[1] / "fixtures/java/Utf16Overload.java"
+    code, bundle, rows, _ = _generate(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        "Utf16Overload",
+        "first(String)",
+        str(fixture),
+        "--jvm-reference",
+    )
+    pair = next(row for row in rows if row["inputs"] == [["String", "d83dde00"]])
+    assert pair["expected"] == ["return", "char", "d83d"]
+    assert pair["python_outcome"] == pair["expected"]
+    assert code == 0 and len(rows) == 9 and all(row["state"] == "match" for row in rows)
+    assert _run_replay(bundle).returncode == 0
+
+
+@_needs_jdk
 def test_jvm_reference_gives_generated_inputs_an_expected_outcome(
     monkeypatch, capsys, tmp_path: Path
 ) -> None:
