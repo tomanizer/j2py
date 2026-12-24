@@ -639,6 +639,7 @@ uv run python tools/harvest/harvest_equivalence_tests.py \
   --target-class CharUtils \
   --java-fixture CharUtils.java \
   --verify-method 'toIntValue(char)' \
+  --cases tests/fixtures/equivalence/cases/CharUtils.toIntValue.json \
   --boundaries --jvm-reference \
   --jvm-sourcepath .corpus/commons-lang/src/main/java \
   --export /tmp/j2py-char-reference
@@ -649,9 +650,27 @@ reference comes from the same bytes as `java_sha256`. Use `--jvm-sourcepath` or
 `--jvm-classpath` for the other classes the fixture needs. A small driver calls the
 method by reflection once per input and reports the return value or the class of the
 thrown exception. Each case that got an outcome records it as `expected` with
-`"reference": ["jvm"]` and is then compared like any other case. `cases.json` records
-the Java version, the driver digest and the digest of each class path file under
-`reference`, and they are part of the policy fingerprint.
+`"reference": ["jvm"]` and is then compared like any other case. The ten generated
+inputs in this example overlap the reviewed domain of 65,536 distinct `char` values.
+Without `--cases` all ten JVM comparisons can match while the method remains
+blocked by unvisited dependencies in the overload dispatcher.
+
+Give both search paths relative to the caller or as absolute paths. Separate
+entries with `:` on Unix or `;` on Windows. Use dedicated input roots and keep
+outputs outside them. `cases.json` records the Java runtime and compiler versions,
+driver and capture code digests, and ordered class and source path identities.
+Every archive is hashed in full. A directory identity covers sorted pairs of
+relative file name and byte digest, including resources. Moving an intact tree
+preserves its identity. Editing even an unused file changes it.
+
+The verifier passes only tool lookup, locale, system and temporary directory
+variables to the Java processes. It disables annotation processing and prefers
+source over timestamp order
+([javac options](https://docs.oracle.com/en/java/javase/11/tools/javac.html)).
+Use explicit directories or archives. A wildcard, empty path entry, link within
+a directory or archive with an [indirect search path](https://docs.oracle.com/en/java/javase/11/docs/specs/jar/jar.html#class-path-attribute)
+cannot supply a reference. If inputs change during capture, retry on a stable
+checkout.
 
 A reference that cannot be captured blocks the case. It is never a failure of the
 method and never an expected value.
@@ -660,6 +679,7 @@ method and never an expected value.
 |---|---|
 | `jvm-unavailable` | No working `java` and `javac`. |
 | `jvm-compile-failed` | The sources do not compile. Add a source path or class path. |
+| `jvm-classpath-*`, `jvm-sourcepath-*` | A search path was missing, invalid, indirect or changed during capture. |
 | `jvm-timeout` | The JVM did not answer within ten seconds. Later inputs still run. |
 | `jvm-failed` | The JVM stopped, or the method was not found. |
 | `reference-type` or `reference-type:<class>` | The Java result has no typed form. |
@@ -674,12 +694,17 @@ combinations, and `CharUtils.toIntValue(char)` for all 10.
 #### Stale evidence
 
 A bundle describes one Java source and one translation. `--check-evidence` compares
-it with the current files and reports `current` or `stale`.
+it with the current files and reports `current` or `stale`. Supply the same
+`--dependency`, `--jvm-sourcepath` and `--jvm-classpath` inputs in the same
+search order as at capture. The command reads the saved versions of the Java
+tools. It never starts a JVM, runs the translated project or imports `replay.py`.
+A current bundle can still contain blocked, untested or divergent attempts.
 
 ```bash
 uv run python tools/harvest/harvest_equivalence_tests.py \
   --target-class CharUtils \
   --java-fixture CharUtils.java \
+  --jvm-sourcepath .corpus/commons-lang/src/main/java \
   --check-evidence /tmp/j2py-char-reference
 ```
 
@@ -690,6 +715,11 @@ uv run python tools/harvest/harvest_equivalence_tests.py \
 | `dependency-changed:<Class>`, `dependency-missing:<Class>`, `dependency-added:<Class>` | A `--dependency` source or its translation |
 | `runtime-changed` | The generated runtime module |
 | `translation-changed` | The j2py version or configuration |
+| `replay-changed`, `policy-changed` | The bundled runner or comparison policy, including the Python runtime |
+| `jvm-driver-changed` | The Java driver or capture code |
+| `jvm-classpath-*`, `jvm-sourcepath-*` | Missing, invalid, indirect, reordered or changed search inputs |
+| `reference-unavailable`, `reference-missing` | No usable reference for the supplied JVM inputs |
+| `attempts-changed` | Missing attempt rows or cases inconsistent with those rows |
 
 Exit 0 means current and 1 means stale. Treat every case of a stale bundle as
 `untested` and export a new bundle. The check never edits the old one.

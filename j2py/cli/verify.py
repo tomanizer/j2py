@@ -81,7 +81,7 @@ def verify(
     jvm_reference: bool = typer.Option(
         False,
         "--jvm-reference",
-        help="Take expected outcomes from the original Java in a local JVM.",
+        help="Run trusted Java with your permissions to capture expected outcomes in a local JVM.",
     ),
     jvm_sourcepath: str | None = typer.Option(
         None, "--jvm-sourcepath", help="Java source path for --jvm-reference."
@@ -120,7 +120,7 @@ def verify(
     if (jvm_reference or cases_dir) and not execute:
         console.print("[red]Error:[/red] --jvm-reference and --cases-dir need --execute")
         raise typer.Exit(code=2)
-    if (jvm_sourcepath or jvm_classpath) and not jvm_reference:
+    if (jvm_sourcepath is not None or jvm_classpath is not None) and not jvm_reference:
         console.print("[red]Error:[/red] --jvm-sourcepath and --jvm-classpath need --jvm-reference")
         raise typer.Exit(code=2)
     try:

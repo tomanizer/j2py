@@ -644,7 +644,13 @@ def _verify_method(
 
 
 def _check_evidence(
-    bundle: Path, *, target_class: str, java_fixture: str, dependencies: list[str]
+    bundle: Path,
+    *,
+    target_class: str,
+    java_fixture: str,
+    dependencies: list[str],
+    classpath: str | None,
+    sourcepath: str | None,
 ) -> int:
     """Report whether a verification bundle still describes the current Java and Python."""
     report = methods.check_evidence(
@@ -653,6 +659,8 @@ def _check_evidence(
         fixture_path=_resolve_java_fixture(java_fixture),
         cfg=_CFG,
         dependencies=[_resolve_java_fixture(dependency) for dependency in dependencies],
+        classpath=classpath,
+        sourcepath=sourcepath,
     )
     print(json.dumps(report, indent=2))
     return int(report["state"] == "stale")
@@ -686,12 +694,16 @@ def main() -> int:
     parser.add_argument(
         "--jvm-reference",
         action="store_true",
-        help="Run the Java method in a local JVM to get the expected outcome of each "
+        help="Run trusted Java with your permissions to capture the expected outcome of each "
         "--boundaries input. Without a JDK those inputs are blocked",
     )
-    parser.add_argument("--jvm-classpath", metavar="PATH", help="Class path for --jvm-reference")
     parser.add_argument(
-        "--jvm-sourcepath", metavar="PATH", help="Java source path for --jvm-reference"
+        "--jvm-classpath", metavar="PATH", help="Class path for --jvm-reference or --check-evidence"
+    )
+    parser.add_argument(
+        "--jvm-sourcepath",
+        metavar="PATH",
+        help="Java source path for --jvm-reference or --check-evidence",
     )
     parser.add_argument(
         "--dependency",
@@ -711,19 +723,35 @@ def main() -> int:
         "translation. Exit 1 when stale",
     )
     args = parser.parse_args()
-    if (args.jvm_classpath or args.jvm_sourcepath) and not args.jvm_reference:
-        parser.error("--jvm-classpath and --jvm-sourcepath need --jvm-reference")
+    if (args.jvm_classpath is not None or args.jvm_sourcepath is not None) and not (
+        args.jvm_reference or args.check_evidence
+    ):
+        parser.error(
+            "--jvm-classpath and --jvm-sourcepath need --jvm-reference or --check-evidence"
+        )
     if args.jvm_reference and not (args.verify_method and args.boundaries):
         parser.error("--jvm-reference needs --verify-method and --boundaries")
     if args.check_evidence:
-        if args.verify_method or args.test_source or args.cases or args.export or args.boundaries:
-            parser.error("--check-evidence takes only --target-class, --java-fixture, --dependency")
+        if (
+            args.verify_method
+            or args.test_source
+            or args.cases
+            or args.export
+            or args.boundaries
+            or args.write
+        ):
+            parser.error(
+                "--check-evidence takes only --target-class, --java-fixture, --dependency, "
+                "--jvm-sourcepath and --jvm-classpath"
+            )
         try:
             return _check_evidence(
                 args.check_evidence,
                 target_class=args.target_class,
                 java_fixture=args.java_fixture,
                 dependencies=args.dependency,
+                classpath=args.jvm_classpath,
+                sourcepath=args.jvm_sourcepath,
             )
         except (ValueError, OSError, KeyError) as exc:
             parser.error(str(exc))

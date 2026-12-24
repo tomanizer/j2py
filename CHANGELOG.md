@@ -41,6 +41,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `tools/harvest/` to `j2py/equivalence/` (#889).
 
 ### Fixed
+- JVM reference capture resolves relative paths from the caller and fingerprints
+  search inputs in order. `--check-evidence` detects changed helpers, driver,
+  replay code and comparison policy without running Java or project code (#898).
 - `j2py verify` checks case files and output paths before running a method. Reports
   can be refreshed without overwriting source, reviewed cases or exported tests (#901).
 - Verification checks the Java package of supplied helpers and follows the configured
