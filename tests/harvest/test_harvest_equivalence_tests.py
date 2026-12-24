@@ -2204,14 +2204,24 @@ def test_jvm_reference_gives_generated_inputs_an_expected_outcome(
     assert by_input["0041"] == ["return", "list", []]
 
     # A Java exception is a reference outcome like any other.
-    code, _, rows, _ = _reference(monkeypatch, capsys, tmp_path, "size")
-    assert code == 1
-    assert [(row["state"], row["expected"]) for row in rows][0] == (
-        "divergent",
-        ["throw", "java.lang.NullPointerException"],
-    )
-    assert rows[0]["python_exception"] == "builtins.TypeError"
-    assert [row["state"] for row in rows[1:]] == ["match"] * 3
+    code, bundle, rows, _ = _reference(monkeypatch, capsys, tmp_path, "size")
+    assert code == 0 and [row["state"] for row in rows] == ["match"] * 4
+    assert rows[0]["expected"] == ["throw", "java.lang.NullPointerException"]
+    assert rows[0]["python_exception"] == "builtins.AttributeError"
+    assert _run_replay(bundle).returncode == 0
+
+    # Restore the old translation to prove the same JVM evidence still catches it.
+    target = bundle / "translated.py"
+    target.write_text(target.read_text().replace("_j2py_array_length(values)", "len(values)"))
+    changed = method_replay.replay(bundle)
+    assert [row["state"] for row in changed] == ["divergent", "match", "match", "match"]
+    assert changed[0]["reason"] == "exception-mismatch"
+    assert changed[0]["expected"] == rows[0]["expected"]
+    assert changed[0]["python_exception"] == "builtins.TypeError"
+    assert changed[0]["case_id"] == rows[0]["case_id"]
+    assert changed[0]["run_key"] != rows[0]["run_key"]
+    replay = _run_replay(bundle)
+    assert replay.returncode == 1 and "exception-mismatch" in replay.stdout
 
 
 @_needs_jdk
@@ -2771,6 +2781,39 @@ def test_effective_exception_mapping_and_actual_result_ids(
     cfg.exception_map["java.io.IOException"] = "RuntimeError"
     stale = check(bundle, target_class="Price", fixture_path=java, cfg=cfg)
     assert stale["state"] == "stale" and "policy-changed" in stale["reasons"]
+
+
+@pytest.mark.parametrize(
+    "method,signature,inputs",
+    [
+        ("length", "(Ljava/lang/String;)I", [["null", None]]),
+        ("lookup", "([II)I", [["null", None], ["int", "-1"]]),
+    ],
+)
+def test_null_read_uses_mapped_exception_in_standalone_replay(
+    tmp_path: Path, method: str, signature: str, inputs: list[list[str | None]]
+) -> None:
+    cfg = harvester._CFG.model_copy(deep=True)
+    cfg.exception_map.update(
+        {"NullPointerException": "LookupError", "java.lang.NullPointerException": "RuntimeError"}
+    )
+    bundle = tmp_path / method
+    rows, _ = harvester.methods.verify_method(
+        signature=f"Probe#{method}{signature}",
+        fixture_path=harvester._EQUIVALENCE_FIXTURES.parent / "java/Probe.java",
+        cfg=cfg,
+        cases=[
+            {
+                "origin": ["synthetic", "JVM null receiver"],
+                "inputs": inputs,
+                "expected": ["throw", "java.lang.NullPointerException"],
+            }
+        ],
+        destination=bundle,
+    )
+    assert rows[0]["state"] == "match", rows
+    assert rows[0]["python_outcome"] == ["throw", "builtins.RuntimeError"]
+    assert _run_replay(bundle).returncode == 0
 
 
 def test_bad_map_result_is_a_replayable_divergence(monkeypatch, tmp_path: Path) -> None:

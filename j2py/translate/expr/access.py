@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import ast
+import builtins
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_types import translate_type_annotation
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import PatternBinding, TranslationContext
-from j2py.translate.expr.facade import translate_expression
+from j2py.translate.expr.facade import _ordered_expressions, _save_before, translate_expression
 from j2py.translate.java_types import (
     java_expression_type,
     java_integral_width,
     java_type_of_value,
     java_type_simple_name,
+    java_type_strip_one_array_dimension,
 )
 from j2py.translate.member_resolution import (
     static_import_field_fallback,
@@ -88,6 +90,9 @@ def _translate_field_access(node: JavaNode, ctx: TranslationContext) -> str:
         snake_case=ctx.cfg.snake_case_fields,
     )
     if children[-1].text == "length":
+        owner = java_expression_type(children[0], ctx)
+        if owner and java_type_strip_one_array_dimension(owner) is not None:
+            return _checked_read(node, "_j2py_array_length", [target], ctx)
         return f"len({target})"
     return f"{target}.{field_name}"
 
@@ -103,6 +108,21 @@ def _is_qualified_this_access(node: JavaNode) -> bool:
     )
 
 
+def _checked_read(node: JavaNode, helper: str, args: list[str], ctx: TranslationContext) -> str:
+    """Use the JDK null mapping for implicit dereferences, even with a shadowing import."""
+    ctx.diagnostics.imports.need_line(f"from j2py_runtime import {helper}")
+    _, mapped = ctx.name_resolver.exception_binding("java.lang.NullPointerException", ctx.cfg)
+    if mapped and mapped != "AttributeError":
+        error = getattr(builtins, mapped, None)
+        if isinstance(error, type) and issubclass(error, Exception):
+            args = [*args, f"null_error={mapped}"]
+        else:
+            ctx.diagnostics.warn(
+                node, reason="implicit NullPointerException needs a built-in exception"
+            )
+    return f"{helper}({', '.join(args)})"
+
+
 def _checked_index(index: str, ctx: TranslationContext) -> str:
     if index.isdecimal():
         return index
@@ -116,6 +136,7 @@ def _translate_array_access(node: JavaNode, ctx: TranslationContext) -> str:
         ctx.diagnostics.record(node, supported=False, reason="malformed array access")
         return f"__j2py_todo__({node.text!r})"
     array_expr = translate_expression(children[0], ctx)
+    before_index = len(ctx.hoisted_pre_stmts)
     index_inner = unwrap_parens(children[1])
     index_type = java_expression_type(index_inner, ctx)
     if index_inner.type in {"assignment_expression", "update_expression"}:
@@ -144,13 +165,15 @@ def _translate_array_access(node: JavaNode, ctx: TranslationContext) -> str:
         and not index_expr.startswith("ord(")
     ):
         index_expr = f"ord({index_expr})"
-    return f"{array_expr}[{_checked_index(index_expr, ctx)}]"
+    if len(ctx.hoisted_pre_stmts) > before_index:
+        # An index such as ++i must not change the array selected by source(i).
+        array_expr = _save_before(array_expr, ctx, before_index, name="arr")
+    return _checked_read(node, "_j2py_array_get", [array_expr, index_expr], ctx)
 
 
 def _translate_array_initializer(node: JavaNode, ctx: TranslationContext) -> str:
-    values = [
-        translate_expression(child, ctx) for child in node.named_children if not is_comment(child)
-    ]
+    items = (child for child in node.named_children if not is_comment(child))
+    values = _ordered_expressions(items, ctx)
     return f"[{', '.join(values)}]"
 
 
@@ -192,9 +215,7 @@ def _translate_array_creation(node: JavaNode, ctx: TranslationContext) -> str:
             if has_unsized_dimension
             else java_default_value(type_node.text if type_node is not None else "Object")
         )
-        sizes = [
-            translate_expression(dimension.named_children[0], ctx) for dimension in sized_dimensions
-        ]
+        sizes = _ordered_expressions((dim.named_children[0] for dim in sized_dimensions), ctx)
         return _sized_array_allocation(default, sizes)
     ctx.diagnostics.record(
         node,

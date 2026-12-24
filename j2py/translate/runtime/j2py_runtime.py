@@ -29,7 +29,7 @@ import builtins
 import inspect
 import threading
 import weakref
-from collections.abc import Callable, Iterable, Iterator, MutableSet
+from collections.abc import Callable, Iterable, Iterator, MutableSet, Sequence
 from typing import Any, ClassVar, Generic, NoReturn, Protocol, TypeGuard, TypeVar, cast
 
 _T_contra = TypeVar("_T_contra", contravariant=True)
@@ -48,6 +48,8 @@ __all__ = [
     "RuntimeException",
     "StringBuilder",
     "__j2py_todo__",
+    "_j2py_array_get",
+    "_j2py_array_length",
     "_j2py_array_to_string",
     "_j2py_arraycopy",
     "_j2py_decode_int",
@@ -363,9 +365,9 @@ class EnumSet(MutableSet[Any]):
         return cls(enum_cls=enum_cls, initial=members[low : high + 1])
 
 
-def _utf16_bytes(value: str) -> bytes:
+def _utf16_bytes(value: str, null_error: type[Exception]) -> bytes:
     if value is None:
-        raise TypeError("null string")
+        raise null_error("null string")
     return str(value).encode("utf-16-le", errors="surrogatepass")
 
 
@@ -374,13 +376,15 @@ def _j2py_is_char(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and len(value) == 1 and ord(value) <= 0xFFFF
 
 
-def _j2py_utf16_length(value: str) -> int:
+def _j2py_utf16_length(value: str, *, null_error: type[Exception] = AttributeError) -> int:
     """Return Java String.length(), including any unpaired surrogate units."""
-    return len(_utf16_bytes(value)) // 2
+    return len(_utf16_bytes(value, null_error)) // 2
 
 
-def _j2py_utf16_slice(value: str, start: int, end: int | None = None) -> str:
-    data = _utf16_bytes(value)
+def _j2py_utf16_slice(
+    value: str, start: int, end: int | None = None, *, null_error: type[Exception] = AttributeError
+) -> str:
+    data = _utf16_bytes(value, null_error)
     if end is None:
         end = len(data) // 2
     if not 0 <= start <= end <= len(data) // 2:
@@ -388,12 +392,16 @@ def _j2py_utf16_slice(value: str, start: int, end: int | None = None) -> str:
     return data[start * 2 : end * 2].decode("utf-16-le", errors="surrogatepass")
 
 
-def _j2py_utf16_char(value: str, index: int) -> str:
-    return _j2py_utf16_slice(value, index, index + 1)
+def _j2py_utf16_char(
+    value: str, index: int, *, null_error: type[Exception] = AttributeError
+) -> str:
+    return _j2py_utf16_slice(value, index, index + 1, null_error=null_error)
 
 
-def _j2py_utf16_point(value: str, index: int) -> int:
-    data = _utf16_bytes(value)
+def _j2py_utf16_point(
+    value: str, index: int, *, null_error: type[Exception] = AttributeError
+) -> int:
+    data = _utf16_bytes(value, null_error)
     if not 0 <= index < len(data) // 2:
         raise IndexError("string index out of range")
     # Decode at most two units so a valid pair combines, even next to a lone surrogate.
@@ -413,6 +421,23 @@ def _j2py_index(index: int) -> int:
     if index < 0:
         raise IndexError(index)
     return index
+
+
+def _j2py_array_length(
+    values: Sequence[object] | None, *, null_error: type[Exception] = AttributeError
+) -> int:
+    if values is None:
+        raise null_error("null array")
+    return len(values)
+
+
+def _j2py_array_get(
+    values: Sequence[_T] | None, index: int, *, null_error: type[Exception] = AttributeError
+) -> _T:
+    """Java evaluates both operands before checking for null, then checks bounds."""
+    if values is None:
+        raise null_error("null array")
+    return values[_j2py_index(index)]
 
 
 def _j2py_idiv(left: int, right: int, bits: int = 32) -> int:

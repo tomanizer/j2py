@@ -8,7 +8,7 @@ from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.collection_calls import translate_collection_method_invocation
-from j2py.translate.expr.facade import translate_expression
+from j2py.translate.expr.facade import _ordered_expressions, _save_before, translate_expression
 from j2py.translate.expr.jdk_calls import translate_jdk_instance_method_invocation
 from j2py.translate.expr.static_calls import (
     translate_static_imported_method,
@@ -68,6 +68,7 @@ def _translate_method_invocation(node: JavaNode, ctx: TranslationContext) -> str
     if stream_pipeline is not None:
         return stream_pipeline
 
+    before_args = len(ctx.hoisted_pre_stmts)
     parts = _method_invocation_parts(node, ctx)
     if parts is None:
         ctx.diagnostics.record(node, supported=False, reason="malformed method invocation")
@@ -77,7 +78,7 @@ def _translate_method_invocation(node: JavaNode, ctx: TranslationContext) -> str
     if static_call is not None:
         return static_call
 
-    receiver = _receiver_expression(parts, ctx)
+    receiver = _receiver_expression(parts, ctx, before_args)
     overload_call = _translate_source_proven_overload_call(node, parts, receiver, ctx)
     if overload_call is not None:
         return overload_call
@@ -105,7 +106,7 @@ def _method_invocation_parts(
     method_name = method_node.text
     receiver_nodes = named[: args_index - 1]
     raw_receiver = receiver_nodes[0].text if receiver_nodes else ""
-    arg_expressions = [_translate_argument(child, ctx) for child in arg_nodes]
+    arg_expressions = _ordered_expressions(arg_nodes, ctx, _translate_argument)
     arg_expressions = _mark_null_varargs_array_arg(
         method_name,
         arg_nodes,
@@ -317,8 +318,23 @@ def _translate_static_or_platform_method_invocation(
     return None
 
 
-def _receiver_expression(parts: _MethodInvocationParts, ctx: TranslationContext) -> str:
-    return translate_expression(parts.receiver_nodes[0], ctx) if parts.receiver_nodes else ""
+def _receiver_expression(
+    parts: _MethodInvocationParts, ctx: TranslationContext, before_args: int
+) -> str:
+    if not parts.receiver_nodes:
+        return ""
+    # The router translates arguments first to recognise static calls. At run time
+    # an instance receiver (including its own updates) comes before every argument.
+    pending = ctx.hoisted_pre_stmts
+    if len(pending) == before_args:
+        return translate_expression(parts.receiver_nodes[0], ctx)
+    arg_statements = pending[before_args:]
+    del pending[before_args:]
+    receiver = translate_expression(parts.receiver_nodes[0], ctx)
+    if receiver not in {"self", ctx.containing_class_name}:
+        receiver = _save_before(receiver, ctx, len(pending))
+    pending.extend(arg_statements)
+    return receiver
 
 
 def _translate_receiver_special_method_invocation(

@@ -45,7 +45,7 @@ GRADUATED_HOTSPOTS = (
         fixture="CorpusAssertStatementProbe.java",
         source="Commons Lang CachedRandomBits.java",
         hotspot="unsupported statement assert_statement",
-        expected_fragments=("assert bit_index == len(cache) * 8",),
+        expected_fragments=("assert bit_index == _j2py_array_length(cache) * 8",),
         forbidden_fragments=("unsupported statement assert_statement", "__j2py_todo__"),
     ),
     PromotedHotspot(

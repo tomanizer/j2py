@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
@@ -37,6 +37,37 @@ def translate_expression(node: JavaNode | None, ctx: TranslationContext) -> str:
     if result.startswith("__j2py_todo__("):
         ctx.diagnostics.imports.need_todo_sentinel()
     return result
+
+
+def _save_before(
+    expression: str, ctx: TranslationContext, position: int, *, name: str = "operand"
+) -> str:
+    """Evaluate an earlier operand before statements introduced by a later one."""
+    from j2py.translate.expr.assignments import _next_temp_id
+
+    saved = f"_j2py_{name}_{_next_temp_id(ctx)}"
+    ctx.hoisted_pre_stmts.insert(position, f"{saved} = {expression}")
+    return saved
+
+
+def _ordered_expressions(
+    nodes: Iterable[JavaNode],
+    ctx: TranslationContext,
+    render: _ExpressionHandler = translate_expression,
+) -> list[str]:
+    """Keep earlier argument values even when later arguments update their variables."""
+    expressions: list[str] = []
+    saved = 0
+    for node in nodes:
+        before = len(ctx.hoisted_pre_stmts)
+        expression = render(node, ctx)
+        if len(ctx.hoisted_pre_stmts) > before:
+            for i in range(saved, len(expressions)):
+                expressions[i] = _save_before(expressions[i], ctx, before)
+                before += 1
+            saved = len(expressions)
+        expressions.append(expression)
+    return expressions
 
 
 def _translate_expression(node: JavaNode | None, ctx: TranslationContext) -> str:
@@ -83,9 +114,8 @@ def _translate_super_node(node: JavaNode, ctx: TranslationContext) -> str:
 
 
 def _translate_argument_list_node(node: JavaNode, ctx: TranslationContext) -> str:
-    return ", ".join(
-        translate_expression(child, ctx) for child in node.named_children if not is_comment(child)
-    )
+    args = (child for child in node.named_children if not is_comment(child))
+    return ", ".join(_ordered_expressions(args, ctx))
 
 
 def _translate_parenthesized_node(node: JavaNode, ctx: TranslationContext) -> str:

@@ -30,6 +30,7 @@ from tests.translate.skeleton.helpers import (
         ("SpringTransactional", 1.0),
         ("AbstractClass", 1.0),
         ("AssertProbe", 1.0),
+        ("LazyReads", 1.0),
         ("QualifiedException", 1.0),
         ("Utf16Overload", 1.0),
         ("JavadocConversion", 1.0),
@@ -550,7 +551,7 @@ def test_unsigned_right_shift_resolves_array_element_java_type() -> None:
     )
     result = translate_skeleton_with_diagnostics(parsed, extract_symbols(parsed), CFG)
 
-    assert "return (values[_j2py_index(i)] & 0xFFFFFFFFFFFFFFFF) >> (1 & 0x3F)" in result.source
+    assert "return (_j2py_array_get(values, i) & 0xFFFFFFFFFFFFFFFF) >> (1 & 0x3F)" in result.source
     assert not result.diagnostics.warnings
     assert_valid_python(result.source)
 

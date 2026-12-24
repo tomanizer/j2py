@@ -73,9 +73,14 @@ def _translate_if(
     finally:
         ctx.pattern_bindings = previous_bindings
 
-    # Compound assigns in conditions (rare) are hoisted before the if/elif.
-    pre = _flush_hoisted_pre_stmts(ctx, indent)
-    lines = pre + [_with_expression_comments(f"{indent}{keyword} {condition_text}:", ctx)]
+    lines: list[str] = []
+    if keyword == "elif" and ctx.hoisted_pre_stmts:
+        # An elif condition can need statements only when the previous arm failed.
+        lines.append(f"{indent}else:")
+        indent += "    "
+        keyword = "if"
+    lines.extend(_flush_hoisted_pre_stmts(ctx, indent))
+    lines.append(_with_expression_comments(f"{indent}{keyword} {condition_text}:", ctx))
     if consequence is None:
         ctx.diagnostics.record(node, supported=False, reason="if statement without a body")
         lines.append(f"{indent}    pass")
@@ -159,7 +164,6 @@ def _translate_for(node: JavaNode, ctx: TranslationContext, *, indent: str) -> l
             while_expr = _desugar_embedded_assign(condition, ctx)
         else:
             while_expr = translate_expression(condition, ctx)
-        out.extend(_flush_hoisted_pre_stmts(ctx, indent))
     else:
         ctx.diagnostics.warn(
             node,
@@ -167,7 +171,7 @@ def _translate_for(node: JavaNode, ctx: TranslationContext, *, indent: str) -> l
         )
         while_expr = "True"
 
-    out.append(_with_expression_comments(f"{indent}while {while_expr}:", ctx))
+    out.extend(_while_header(while_expr, ctx, indent))
     out.extend(translate_body(body, ctx, indent=f"{indent}    "))
     for update in updates:
         expression = translate_expression(update, ctx)
@@ -323,6 +327,9 @@ def _range_loop_parts(
         or update.named_children[0].text != name_node.text
     ):
         return None
+    # range would evaluate a bound such as limits[j++] just once.
+    if any(condition_children[2].find_all("assignment_expression", "update_expression")):
+        return None
     stop = translate_expression(condition_children[2], ctx)
     if condition_children[1].text == "<=":
         stop = f"({stop}) + 1"
@@ -334,14 +341,24 @@ def _range_loop_parts(
     )
 
 
+def _while_header(condition: str, ctx: TranslationContext, indent: str) -> list[str]:
+    """Re-evaluate condition statements on every iteration, including after continue."""
+    if not ctx.hoisted_pre_stmts:
+        return [_with_expression_comments(f"{indent}while {condition}:", ctx)]
+    return [
+        f"{indent}while True:",
+        *_flush_hoisted_pre_stmts(ctx, f"{indent}    "),
+        _with_expression_comments(f"{indent}    if not ({condition}):", ctx),
+        f"{indent}        break",
+    ]
+
+
 def _translate_while(node: JavaNode, ctx: TranslationContext, *, indent: str) -> list[str]:
     ctx.diagnostics.record(node, supported=True, reason="translated while statement")
     condition = node.child_by_field("condition") or node.named_children[0]
     body = node.child_by_field("body") or node.named_children[-1]
     while_expr = translate_expression(condition, ctx)
-    # Compound assigns in conditions (rare) are hoisted before the while.
-    pre = _flush_hoisted_pre_stmts(ctx, indent)
-    lines = pre + [_with_expression_comments(f"{indent}while {while_expr}:", ctx)]
+    lines = _while_header(while_expr, ctx, indent)
     lines.extend(translate_body(body, ctx, indent=f"{indent}    "))
     return lines
 
@@ -355,11 +372,8 @@ def _translate_do_while(node: JavaNode, ctx: TranslationContext, *, indent: str)
         lines.append(f"{indent}    pass")
     else:
         lines.extend(translate_body(body, ctx, indent=f"{indent}    "))
-    lines.append(
-        _with_expression_comments(
-            f"{indent}    if not ({translate_expression(condition, ctx)}):",
-            ctx,
-        )
-    )
+    condition_text = translate_expression(condition, ctx)
+    lines.extend(_flush_hoisted_pre_stmts(ctx, f"{indent}    "))
+    lines.append(_with_expression_comments(f"{indent}    if not ({condition_text}):", ctx))
     lines.append(f"{indent}        break")
     return lines

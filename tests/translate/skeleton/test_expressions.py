@@ -480,15 +480,22 @@ def test_arrays_copy_of_range_lowers_to_slices() -> None:
 
     assert result.coverage == 1.0
     assert not result.diagnostics.unhandled
-    assert "return values[start:]" in result.source
+    assert "return values[start:_j2py_array_length(values)]" in result.source
     assert "return values[start:end]" in result.source
     assert "return values[:end]" in result.source
-    assert "return values[:]" in result.source
+    assert "return values[:_j2py_array_length(values)]" in result.source
     assert "return (left if use_left else right)[start:end]" in result.source
     assert "copy_of_range" not in result.source
     assert "copyOfRange" not in result.source
     assert "Arrays." not in result.source
     assert_valid_python(result.source)
+
+    from tests.equivalence.harness import load_translated_module
+
+    copies = load_translated_module(result.source, "_ArrayCopies").ArrayCopies()
+    assert copies.tail(["a", "b"], 1) == ["b"]
+    with pytest.raises(AttributeError):
+        copies.whole(None)
 
 
 def test_arrays_copy_of_and_hash_code_lower_to_python() -> None:
@@ -515,12 +522,12 @@ def test_arrays_copy_of_and_hash_code_lower_to_python() -> None:
     assert result.coverage == 1.0
     assert not result.diagnostics.unhandled
     assert (
-        "return (values[:(_j2py_len := len(values) + 1)] + [None] * (_j2py_len - len(values)))"
-        in result.source
+        "return (values[:(_j2py_len := _j2py_array_length(values) + 1)]"
+        " + [None] * (_j2py_len - len(values)))" in result.source
     )
     assert (
-        "return (values[:(_j2py_len := len(values))] + [None] * (_j2py_len - len(values)))"
-        in result.source
+        "return (values[:(_j2py_len := _j2py_array_length(values))]"
+        " + [None] * (_j2py_len - len(values)))" in result.source
     )
     assert "return hash(tuple(values))" in result.source
     assert "Arrays." not in result.source
@@ -938,7 +945,7 @@ def test_static_field_alias_currently_precedes_local_shadowing() -> None:
         (
             "import static com.google.common.base.Preconditions.checkPositionIndexes;",
             "checkPositionIndexes(0, size, values.length);",
-            "assert 0 <= 0 <= size <= len(values)",
+            "assert 0 <= 0 <= size <= _j2py_array_length(values)",
         ),
         (
             "import static com.google.common.collect.CollectPreconditions.checkNonnegative;",
@@ -1284,7 +1291,7 @@ def test_varargs_parameter_normalizes_to_mutable_list() -> None:
     )
 
     assert coverage == 1.0
-    assert "from j2py_runtime import _j2py_null_varargs" in python_source
+    assert "from j2py_runtime import _j2py_array_get, _j2py_null_varargs" in python_source
     assert "values[0] is _j2py_null_varargs" in python_source
     assert "values[0] is None" not in python_source
     assert "values = list(values[0])" in python_source
@@ -1523,7 +1530,7 @@ def test_sized_array_creation_parenthesizes_non_atomic_sizes() -> None:
     )
 
     assert coverage == 1.0
-    assert "return [0] * (len(data) >> 1)" in python_source
+    assert "return [0] * (_j2py_array_length(data) >> 1)" in python_source
     assert 'return ["\\0"] * (size << 1)' in python_source
     assert "return [0] * _j2py_signed(left + right, 32)" in python_source
     assert_valid_python(python_source)
@@ -1608,7 +1615,10 @@ def test_common_spring_expression_shapes_translate() -> None:
     assert coverage == 1.0
     assert "def type_(self) -> type[Any]:" in python_source
     assert "return Expressions" in python_source
-    assert 'return values[0] if len(values) > 0 else "default"' in python_source
+    assert (
+        'return _j2py_array_get(values, 0) if _j2py_array_length(values) > 0 else "default"'
+        in python_source
+    )
     assert "is not None" not in python_source
     assert 'return values and "x" in values' in python_source
     assert "return values[0]" in python_source
@@ -1777,7 +1787,7 @@ def test_char_array_access_with_char_index_uses_ord_index() -> None:
     )
 
     assert coverage == 1.0
-    assert "return Chars.HEX[_j2py_index(ord(ch) & 3)]" in python_source
+    assert "return _j2py_array_get(Chars.HEX, ord(ch) & 3)" in python_source
     assert_valid_python(python_source)
 
 
@@ -3514,8 +3524,8 @@ def test_corpus_style_integral_density_division_uses_numeric_certainty() -> None
 
     assert result.coverage == 1.0
     assert (
-        "return len(cell_list) > _j2py_idiv(int(len(row_space)) * len(column_space), 2)"
-        in result.source
+        "return _j2py_array_length(cell_list) > _j2py_idiv("
+        "int(_j2py_array_length(row_space)) * _j2py_array_length(column_space), 2)" in result.source
     )
     assert "division requires numeric type certainty" not in [
         item.reason for item in result.diagnostics.unhandled
@@ -3558,7 +3568,9 @@ def test_integral_division_uses_length_type_certainty() -> None:
     )
 
     assert result.coverage == 1.0
-    assert "return _j2py_idiv(len(values), _j2py_utf16_length(text))" in result.source
+    assert (
+        "return _j2py_idiv(_j2py_array_length(values), _j2py_utf16_length(text))" in result.source
+    )
     assert "division requires numeric type certainty" not in [
         item.reason for item in result.diagnostics.unhandled
     ]
@@ -3597,7 +3609,7 @@ def test_integral_division_uses_nested_numeric_expression_certainty() -> None:
     )
 
     assert result.coverage == 1.0
-    assert "return _j2py_idiv((len(values) - 1), 64)" in result.source
+    assert "return _j2py_idiv((_j2py_array_length(values) - 1), 64)" in result.source
     assert "division requires numeric type certainty" not in [
         item.reason for item in result.diagnostics.unhandled
     ]
@@ -3635,7 +3647,9 @@ def test_integral_division_uses_array_access_element_type_certainty() -> None:
     )
 
     assert result.coverage == 1.0
-    assert "return _j2py_idiv(values[0], values[1])" in result.source
+    assert (
+        "return _j2py_idiv(_j2py_array_get(values, 0), _j2py_array_get(values, 1))" in result.source
+    )
     assert "division requires numeric type certainty" not in [
         item.reason for item in result.diagnostics.unhandled
     ]
@@ -3936,7 +3950,7 @@ def test_binary_expression_ignores_line_comments_before_operator() -> None:
     assert "unsupported binary operator" not in result.source
     assert "Third byte trailing-byte test" not in result.source
     assert "return left and right" in result.source
-    assert "or bytes_[_j2py_index(index)] >" in result.source
+    assert "or _j2py_array_get(bytes_, index) >" in result.source
     assert_valid_python(result.source)
 
     namespace: dict[str, object] = {}
@@ -4077,7 +4091,7 @@ def test_caffeine_timerwheel_array_creation_allocates_outer_bucket_shape() -> No
     )
 
     assert result.coverage == 1.0
-    assert "self.wheel = [None] * len(TimerWheel.BUCKETS)" in result.source
+    assert "self.wheel = [None] * _j2py_array_length(TimerWheel.BUCKETS)" in result.source
     assert not any(
         item.reason == "array creation with unsized dimensions requires allocation handling"
         for item in result.diagnostics.unhandled
@@ -4486,7 +4500,15 @@ def test_field_assignment_in_ternary_branch_is_hoisted() -> None:
     )
     src = result.source
     assert "self.cache = self.compute()" in src
-    assert "v if v is not None else self.cache" in src
+    assert "if v is not None:" in src
+    assert "else:\n            self.cache = self.compute()" in src
+    from tests.equivalence.harness import load_translated_module
+
+    lazy = load_translated_module(src, "_Lazy").Lazy()
+    lazy.cache = object()
+    cached = lazy.cache
+    assert lazy.get() is cached
+    assert lazy.cache is cached
     assert_valid_python(src)
 
 
@@ -4581,11 +4603,12 @@ def test_postfix_update_array_access_preserves_original_index() -> None:
     assert not result.diagnostics.warnings
     assert src.count("_j2py_arr_1 = self.values") == 3
     assert src.count("_j2py_index_1 = self.index") == 3
-    assert src.count("_j2py_value_1 = _j2py_arr_1[_j2py_index(_j2py_index_1)]") == 3
+    assert src.count("_j2py_value_1 = _j2py_array_get(_j2py_arr_1, _j2py_index_1)") == 3
     assert src.count("self.index += 1") == 3
     assert "return _j2py_value_1" in src
     assert "value = _j2py_value_1" in src
-    assert "return lookup[_j2py_index(_j2py_value_1)]" in src
+    assert "_j2py_arr_2 = lookup" in src
+    assert "return _j2py_array_get(_j2py_arr_2, _j2py_value_1)" in src
     assert "self.values[self.index += 1]" not in src
     assert_valid_python(src)
 
@@ -4690,7 +4713,7 @@ def test_postfix_update_array_access_evaluates_field_target_receiver_once() -> N
     assert "_j2py_arr_1 = self.values" in src
     assert "_j2py_target_1 = self.get_cursor()" in src
     assert "_j2py_index_1 = _j2py_target_1.index" in src
-    assert "_j2py_value_1 = _j2py_arr_1[_j2py_index(_j2py_index_1)]" in src
+    assert "_j2py_value_1 = _j2py_array_get(_j2py_arr_1, _j2py_index_1)" in src
     assert "_j2py_target_1.index += 1" in src
     assert src.count("self.get_cursor()") == 1
     assert_valid_python(src)

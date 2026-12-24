@@ -12,7 +12,7 @@ from j2py.translate.classes.model import FieldInfo, ParameterInfo
 from j2py.translate.comments import is_comment, translate_comment
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.access import request_type_import
-from j2py.translate.expr.facade import translate_expression
+from j2py.translate.expr.facade import _ordered_expressions, translate_expression
 from j2py.translate.expr.types import infer_expression_py_type
 from j2py.translate.java_types import java_expression_type, java_type_simple_name
 from j2py.translate.node_utils import first_child_by_type, reindent_helper_lines, unwrap_parens
@@ -101,25 +101,26 @@ def _request_constructor_import(class_name: str, ctx: TranslationContext) -> Non
 
 def _translate_object_creation(node: JavaNode, ctx: TranslationContext) -> str:
     type_node = node.child_by_field("type")
-    args_node = first_child_by_type(node, "argument_list")
+    arg_nodes = _constructor_arg_nodes(first_child_by_type(node, "argument_list"))
     body_node = first_child_by_type(node, "class_body")
-    args = translate_expression(args_node, ctx) if args_node is not None else ""
+    arguments = _ordered_expressions(arg_nodes, ctx)
     raw_type = type_node.text if type_node is not None else "object"
     base_type = raw_type.split("<", 1)[0]
 
     if body_node is not None:
-        return _translate_anonymous_class(node, body_node, base_type, args, ctx)
+        return _translate_anonymous_class(node, body_node, base_type, ", ".join(arguments), ctx)
 
-    return _translate_regular_object_creation(node, base_type, args, args_node, ctx)
+    return _translate_regular_object_creation(node, base_type, arguments, arg_nodes, ctx)
 
 
 def _translate_regular_object_creation(
     node: JavaNode,
     base_type: str,
-    args: str,
-    args_node: JavaNode | None,
+    arguments: list[str],
+    arg_nodes: list[JavaNode],
     ctx: TranslationContext,
 ) -> str:
+    args = ", ".join(arguments)
     py_base_type = translate_class_name(base_type)
     _request_constructor_import(base_type, ctx)
     local_inner = _translate_local_inner_constructor(node, py_base_type, args, ctx)
@@ -136,13 +137,15 @@ def _translate_regular_object_creation(
         return "object()"
 
     if base_type in {"String", "java.lang.String"}:
-        return _translate_string_constructor(args_node, ctx)
+        return _translate_string_constructor(arg_nodes, arguments, ctx)
 
     if base_type in {"StringBuilder", "java.lang.StringBuilder"}:
         ctx.diagnostics.imports.need_line("from j2py_runtime import StringBuilder")
         return f"StringBuilder({args})"
 
-    collection_constructor = _translate_collection_constructor(node, base_type, args_node, ctx)
+    collection_constructor = _translate_collection_constructor(
+        node, base_type, arg_nodes, arguments, ctx
+    )
     if collection_constructor is not None:
         return collection_constructor
 
@@ -189,32 +192,36 @@ def _constructor_arg_nodes(args_node: JavaNode | None) -> list[JavaNode]:
     )
 
 
-def _translate_string_constructor(args_node: JavaNode | None, ctx: TranslationContext) -> str:
-    arg_nodes = _constructor_arg_nodes(args_node)
+def _translate_string_constructor(
+    arg_nodes: list[JavaNode], arguments: list[str], ctx: TranslationContext
+) -> str:
     if len(arg_nodes) == 1:
-        value = translate_expression(arg_nodes[0], ctx)
+        value = arguments[0]
         if _is_char_array_expression(arg_nodes[0], ctx):
             return f'"".join({value})'
         ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_from_value")
         return f"_j2py_string_from_value({value})"
     if len(arg_nodes) == 2:
-        value = translate_expression(arg_nodes[0], ctx)
-        charset = translate_expression(arg_nodes[1], ctx)
+        value, charset = arguments
         ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_from_value")
         return f"_j2py_string_from_value({value}, {charset})"
     if len(arg_nodes) == 3:
-        return _translate_string_slice_constructor(arg_nodes, ctx)
+        return _translate_string_slice_constructor(arg_nodes, arguments, ctx)
     return "str()"
 
 
 def _translate_string_slice_constructor(
-    arg_nodes: list[JavaNode],
-    ctx: TranslationContext,
+    arg_nodes: list[JavaNode], arguments: list[str], ctx: TranslationContext
 ) -> str:
-    value = translate_expression(arg_nodes[0], ctx)
-    offset = translate_expression(arg_nodes[1], ctx)
-    count = translate_expression(arg_nodes[2], ctx)
-    window = f"{value}[{offset}:{offset} + {count}]"
+    value, offset, count = arguments
+    start = offset
+    if not (offset.isidentifier() or offset.isdecimal()):
+        from j2py.translate.expr.assignments import _next_temp_id
+
+        # The Java offset runs once. A Python slice needs it in both bounds.
+        offset = f"_j2py_offset_{_next_temp_id(ctx)}"
+        start = f"({offset} := {start})"
+    window = f"{value}[{start}:{offset} + {count}]"
     element_kind = _array_element_kind(arg_nodes[0], ctx)
     if element_kind == "char":
         return f'"".join({window})'
@@ -253,12 +260,12 @@ _COLLECTION_COPY_CONSTRUCTORS = {
 def _translate_collection_constructor(
     node: JavaNode,
     base_type: str,
-    args_node: JavaNode | None,
+    arg_nodes: list[JavaNode],
+    arguments: list[str],
     ctx: TranslationContext,
 ) -> str | None:
     if base_type not in _COLLECTION_LITERALS:
         return None
-    arg_nodes = _constructor_arg_nodes(args_node)
     literal = _COLLECTION_LITERALS[base_type]
     if not arg_nodes:
         return literal
@@ -266,8 +273,7 @@ def _translate_collection_constructor(
         _warn_collection_allocation_hints_ignored(base_type, arg_nodes, ctx)
         return literal
     if len(arg_nodes) == 1:
-        copied = translate_expression(arg_nodes[0], ctx)
-        return f"{_COLLECTION_COPY_CONSTRUCTORS[base_type]}({copied})"
+        return f"{_COLLECTION_COPY_CONSTRUCTORS[base_type]}({arguments[0]})"
     ctx.diagnostics.record(
         node,
         supported=False,

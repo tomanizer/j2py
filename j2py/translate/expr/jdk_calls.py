@@ -8,6 +8,7 @@ from typing import TypeAlias
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.expr.access import _checked_read
 from j2py.translate.expr.types import infer_expression_py_type
 from j2py.translate.java_types import (
     is_integral_java_type,
@@ -79,8 +80,7 @@ def translate_jdk_instance_method_invocation(
         if len(arg_nodes) in arities:
             java_type = java_expression_type(receiver_nodes[0], ctx)
             if java_type in {"String", "java.lang.String"}:
-                ctx.diagnostics.imports.need_line(f"from j2py_runtime import {helper}")
-                return f"{helper}({', '.join([receiver, *arg_expressions])})"
+                return _checked_read(node, helper, [receiver, *arg_expressions], ctx)
             ctx.diagnostics.warn(
                 node, reason=f"verify UTF-16 {method_name} for non-String receiver"
             )

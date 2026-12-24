@@ -285,6 +285,7 @@ See [docs/decisions/](decisions/) for full ADR context.
 | Cross-file class hierarchies | [ADR 0018](decisions/0018-cross-file-class-hierarchies.md), [CASE_STUDY_COMMONS_LANG_TUPLE.md](CASE_STUDY_COMMONS_LANG_TUPLE.md) |
 | Annotation map framework lowering | [ADR 0019](decisions/0019-annotation-map-framework-lowering.md) |
 | JDK lowering vs platform boundary stubs | [ADR 0020](decisions/0020-jdk-lowering-vs-platform-boundary-stubs.md) |
+| Java arithmetic, arrays and UTF-16 reads | [ADR 0028](decisions/0028-java-boundary-operations.md), [ADR 0030](decisions/0030-null-receivers-on-reads.md) |
 | Sibling type refs as body-local imports | [ADR 0021](decisions/0021-sibling-type-refs-as-body-local-imports.md) |
 | Spring extension boundary | [ADR 0024](decisions/0024-spring-extension-boundary.md), [SPRING_DESIGN.md](SPRING_DESIGN.md) |
 | Framework plugin architecture (Tier 4) | [ADR 0022](decisions/0022-framework-plugin-architecture.md), [FRAMEWORK_PLUGINS.md](FRAMEWORK_PLUGINS.md) |
