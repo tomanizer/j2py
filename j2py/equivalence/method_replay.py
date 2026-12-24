@@ -30,6 +30,7 @@ GENERATOR = "boundary-v1"
 MAX_GENERATED = 256
 GENERATED_TIMEOUT = 2
 UNKNOWN = ["unknown"]
+SIGNATURE_MISMATCH = "jvm-signature-mismatch"
 _PRIMITIVES = {"Z": "boolean", "B": "byte", "S": "short", "C": "char", "I": "int", "J": "long"}
 _REFERENCES = {
     "java/lang/Boolean": "Boolean",
@@ -951,6 +952,8 @@ def replay(root: Path, *, input_states: dict[str, str] | None = None) -> list[di
     method, blocked = None, "syntax-error"
     unresolved: set[str] = set()
     try:
+        if record.get("reference", {}).get("unavailable") == SIGNATURE_MISMATCH:
+            raise Blocked(SIGNATURE_MISMATCH)
         method, helpers = slice_method(
             source.decode("utf-8"),
             python_owner,

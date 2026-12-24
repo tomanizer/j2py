@@ -20,6 +20,18 @@ def first_child_by_type(node: JavaNode, *types: str) -> JavaNode | None:
     return None
 
 
+def type_parameter_names(node: JavaNode) -> set[str]:
+    """Read declared type parameters, ignoring annotations and bounds."""
+    params = first_child_by_type(node, "type_parameters")
+    if params is None:
+        return set()
+    return {
+        name.text
+        for param in params.children_by_type("type_parameter")
+        if (name := first_child_by_type(param, "identifier", "type_identifier"))
+    }
+
+
 def direct_children_by_type(node: JavaNode, *types: str) -> list[JavaNode]:
     return [child for child in node.named_children if child.type in types]
 

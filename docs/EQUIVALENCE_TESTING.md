@@ -551,6 +551,21 @@ and in both rendered reports. Their declarations contribute no method counts
 and create no bundles. Parsing does not establish that a file would compile.
 A source edit between discovery and execution blocks the affected method.
 
+Use the Java spelling of a parameter, including its qualifier. For example,
+`names(java.lang.String[])` still means an array of JDK strings when the class
+declares its own `String`. Verification checks type parameters, member types, imports
+and top-level declarations in the supplied sources, including package-private
+types in other files (#909). A conflicting name gives `shadowed-type:String`.
+If inheritance or a wildcard import leaves a simple name uncertain, the method
+is blocked as `unresolved-type:String`. Use an explicit JDK type when that is
+what the source means. Collections need a supported `java.util` import or
+qualification. Only erased types enter a JVM descriptor.
+
+Discovery cannot see omitted sources or classes on the JVM search path. Supply
+the relevant files and use `--jvm-reference` on trusted projects to check the
+declaration against the compiled class. `--check-evidence` reports
+`signature-changed` when the saved descriptor no longer resolves in the inputs.
+
 `verification.json` in the export directory and `--json` hold the same summary with
 schema `j2py.verification.v1`. The summary is separate from translation confidence,
 coverage, incremental state and human review decisions, and changes none of them.
@@ -695,10 +710,16 @@ uv run python tools/harvest/harvest_equivalence_tests.py \
 
 The command compiles the Java fixture and every `--dependency` source, so the
 reference comes from the same bytes as `java_sha256`. Use `--jvm-sourcepath` or
-`--jvm-classpath` for the other classes the fixture needs. A small driver calls the
-method by reflection once per input and reports the return value or the class of the
-thrown exception. Each case that got an outcome records it as `expected` with
-`"reference": ["jvm"]` and is then compared like any other case. The ten generated
+`--jvm-classpath` for the other classes the fixture needs. Before invocation,
+the driver checks the static modifier and the full
+[JVM method descriptor](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/MethodType.html#fromMethodDescriptorString(java.lang.String,java.lang.ClassLoader)).
+A different return type matters even if both methods would return null. A
+declaration mismatch blocks **all** cases for that signature, including reviewed
+cases. The bundle preserves their original expectations. For a matching declaration,
+the driver calls the method by reflection once per input and reports the return
+value or the class of the thrown exception. Each case that got an outcome
+records it as `expected` with `"reference": ["jvm"]`. It is then compared like
+any other case. The ten generated
 inputs in this example overlap the reviewed domain of 65,536 distinct `char` values.
 Without `--cases` all ten JVM comparisons can match while the method remains
 blocked by unvisited dependencies in the overload dispatcher.
@@ -729,7 +750,8 @@ method and never an expected value.
 | `jvm-compile-failed` | The sources do not compile. Add a source path or class path. |
 | `jvm-classpath-*`, `jvm-sourcepath-*` | A search path was missing, invalid, indirect or changed during capture. |
 | `jvm-timeout` | The JVM did not answer within ten seconds. Later inputs still run. |
-| `jvm-failed` | The JVM stopped, or the method was not found. |
+| `jvm-signature-mismatch` | No matching static declaration with those parameter and return types. |
+| `jvm-failed` | The JVM stopped before returning the expected rows. |
 | `reference-type` or `reference-type:<class>` | The Java result has no typed form. |
 
 The bundle replays without Java and without j2py, because replay reads the recorded

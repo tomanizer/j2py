@@ -621,6 +621,111 @@ def test_verify_static_config_never_imports_python(tmp_path: Path) -> None:
     assert result.exit_code == 2 and "TOML or YAML" in result.output
 
 
+@pytest.mark.parametrize("execute", [False, True])
+def test_verify_blocks_shadowed_jdk_types_before_review_or_execution(
+    tmp_path: Path, monkeypatch, execute: bool
+) -> None:
+    java = tmp_path / "Cost.java"
+    java.write_text("""package demo;
+        import external.List;
+        import static external.Ids.Long;
+        class Byte {}
+        public class Cost {
+            public static class String {}
+            public static String lookup(int code) { return null; }
+            public static int amount(String account) { return 0; }
+            public static <Integer> Integer missing() { return null; }
+            public static <Map> int size(Map[] rows) { return 0; }
+            public static List<String> all() { return null; }
+            public static Long[] ids() { return null; }
+            public static Byte key() { return null; }
+        }
+    """)
+    cases = tmp_path / "cases"
+    cases.mkdir()
+    (cases / "Cost.lookup.json").write_text(
+        json.dumps(
+            {
+                "signature": "demo.Cost#lookup(I)Ljava/lang/String;",
+                "java_sha256": hashlib.sha256(java.read_bytes()).hexdigest(),
+                "cases": [
+                    {
+                        "origin": ["synthetic", "wrong declaration"],
+                        "inputs": [["int", "1"]],
+                        "expected": ["return", "null", None],
+                    }
+                ],
+            }
+        )
+    )
+    monkeypatch.setattr(methods, "verify_method", lambda **kw: pytest.fail("unexpected execution"))
+    summary, report, export = tmp_path / "summary.json", tmp_path / "report.html", tmp_path / "out"
+    extra = ["--execute", "--export-tests", export, "--cases-dir", cases] if execute else []
+    result = _run(java, "--json", summary, "--report", report, *extra)
+    assert result.exit_code == 0, result.output
+    rows = json.loads(summary.read_bytes())["methods"]
+    assert [row["reason"] for row in rows] == [
+        f"shadowed-type:{t}" for t in ["String", "String", "Integer", "Map", "List", "Long", "Byte"]
+    ]
+    assert all(
+        row["state"] == "blocked" and row["signature"] is row["bundle"] is None for row in rows
+    )
+    assert "shadowed-type:String" in report.read_text()
+    assert not execute or list(export.iterdir()) == [export / "verification.json"]
+
+
+@pytest.mark.parametrize("directory", [True, False])
+def test_verify_local_package_type_shadows_only_implicit_imports(
+    tmp_path: Path, directory: bool
+) -> None:
+    java = tmp_path / "View.java"
+    java.write_text("""package demo;
+        public class View {
+            static String get(int x) { return null; }
+            static java.lang.String message() { return null; }
+        }
+    """)
+    helper = tmp_path / "Types.java"
+    helper.write_text("package demo; class String {} public class Types {}")
+    summary = tmp_path / "summary.json"
+    source = [tmp_path] if directory else [java, "--dependency", helper]
+    result = _run(*source, "--json", summary)
+    assert result.exit_code == 0, result.output
+    get, message = json.loads(summary.read_bytes())["methods"]
+    assert get["reason"] == "shadowed-type:String" and get["signature"] is None
+    assert message["signature"] == "demo.View#message()Ljava/lang/String;"
+    helper.write_text("package other; public class Types {} class String {}")
+    result = _run(*source, "--json", summary)
+    assert result.exit_code == 0, result.output
+    assert json.loads(summary.read_bytes())["methods"][0]["signature"] == (
+        "demo.View#get(I)Ljava/lang/String;"
+    )
+
+
+def test_verify_keeps_explicit_java_types_distinct(tmp_path: Path) -> None:
+    java = tmp_path / "Ids.java"
+    java.write_text("""package demo;
+        import java.util.*;
+        import java.lang.Integer;
+        public class Ids {
+            static class String {}
+            static java.lang.String[] names(java.lang.String x[]) { return x; }
+            static java.util.List<Integer> list(List<Integer> xs) { return xs; }
+            static Integer first(java.lang.CharSequence text) { return 0; }
+            static <Integer> java.lang.Integer second() { return 1; }
+        }
+    """)
+    summary = tmp_path / "summary.json"
+    result = _run(java, "--json", summary)
+    assert result.exit_code == 0, result.output
+    assert [r["signature"] for r in json.loads(summary.read_bytes())["methods"]] == [
+        "demo.Ids#names([Ljava/lang/String;)[Ljava/lang/String;",
+        "demo.Ids#list(Ljava/util/List;)Ljava/util/List;",
+        "demo.Ids#first(Ljava/lang/CharSequence;)Ljava/lang/Integer;",
+        "demo.Ids#second()Ljava/lang/Integer;",
+    ]
+
+
 def test_verify_discovers_array_and_interface_signatures(tmp_path: Path) -> None:
     java = tmp_path / "Picker.java"
     java.write_text("""package demo;

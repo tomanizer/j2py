@@ -1831,6 +1831,134 @@ def _reference(monkeypatch, capsys, tmp_path: Path, method: str, *extra: str, so
     return code, bundle, rows, json.loads((bundle / "cases.json").read_bytes())
 
 
+@pytest.mark.parametrize(
+    ("scope", "reason"),
+    [
+        ("import app.String; class Ref", "shadowed-type:String"),
+        ("import app.*; class Ref", "unresolved-type:String"),
+        ("class Ref<String>", "shadowed-type:String"),
+        ("class Base { static class String {} } class Ref extends Base", "unresolved-type:String"),
+        ("interface Id { class String {} } class Ref implements Id", "unresolved-type:String"),
+        ("class Ref", "shadowed-type:String"),
+    ],
+)
+def test_explicit_selector_cannot_bypass_shadowing(
+    tmp_path: Path, monkeypatch, capsys, scope: str, reason: str
+) -> None:
+    java = tmp_path / "Ref.java"
+    params = "<String>" if scope == "class Ref" else ""
+    java.write_text(f"{scope} {{ static {params} int count(String x[]) {{ return 0; }} }}")
+    bundle = tmp_path / "out"
+    args = _verify_args("Ref", "count(String[])", bundle, cases=False)
+    args[args.index("Ref.java")] = str(java)
+    monkeypatch.setattr(sys, "argv", [*args, "--boundaries"])
+    assert harvester.main() == 2
+    assert json.loads(capsys.readouterr().out) == [
+        {"method": "count(String[])", "state": "blocked", "reason": reason}
+    ]
+    assert not bundle.exists()
+
+
+@_needs_jdk
+def test_jvm_signature_mismatch_blocks_even_reviewed_null(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    source = tmp_path / "src"
+    (source / "demo").mkdir(parents=True)
+    (source / "demo" / "String.java").write_text("package demo; public class String {}")
+    java = tmp_path / "Ref.java"
+    java.write_text("""package demo;
+        public class Ref {
+            public static String lookup(int x) { return null; }
+        }
+    """)
+    cases = tmp_path / "reviewed.json"
+    cases.write_text(
+        json.dumps(
+            {
+                "signature": "demo.Ref#lookup(I)Ljava/lang/String;",
+                "java_sha256": hashlib.sha256(java.read_bytes()).hexdigest(),
+                "cases": [
+                    {
+                        "origin": ["synthetic", "wrong signature"],
+                        "inputs": [["int", "0"]],
+                        "expected": ["return", "null", None],
+                    }
+                ],
+            }
+        )
+    )
+    code, bundle, rows, _ = _generate(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        "Ref",
+        "lookup(int)",
+        str(java),
+        "--cases",
+        str(cases),
+        "--jvm-reference",
+        "--jvm-sourcepath",
+        str(source),
+    )
+    assert code == 2 and len(rows) == 8
+    assert {(r["state"], r["reason"]) for r in rows} == {("blocked", "jvm-signature-mismatch")}
+    assert rows[0]["expected"] == ["return", "null", None]
+    assert all(r["expected"] == ["unknown"] for r in rows[1:])
+    assert all("observed_id" not in r for r in rows)
+    replay = _run_replay(bundle)
+    assert replay.returncode == 1 and "jvm-signature-mismatch" in replay.stdout
+
+
+@_needs_jdk
+def test_jvm_requires_the_exact_static_declaration(tmp_path: Path) -> None:
+    java = tmp_path / "Ref.java"
+    java.write_text("""package demo;
+        public class Ref {
+            public int instance() { return 1; }
+            public static String[] names() { return null; }
+            public static boolean check(int a, char[] b, CharSequence c, Integer[] d,
+                                        java.util.Map<?, ?> e) { return true; }
+        }
+    """)
+    for descriptor in (
+        "instance()I",
+        "names()[Ljava/lang/CharSequence;",
+        "names(I)[Ljava/lang/String;",
+    ):
+        with pytest.raises(method_reference.Unavailable, match="jvm-signature-mismatch"):
+            method_reference.capture("demo.Ref#" + descriptor, [java], [[]])
+    signature = "demo.Ref#check(I[CLjava/lang/CharSequence;[Ljava/lang/Integer;Ljava/util/Map;)Z"
+    inputs = [
+        ["int", "1"],
+        ["char[]", ["0000"]],
+        ["String", "d83d"],
+        ["Integer[]", [None]],
+        ["map", []],
+    ]
+    _, outcomes = method_reference.capture(signature, [java], [inputs])
+    assert outcomes == [["return", "boolean", "true"]]
+
+
+@_needs_jdk
+def test_explicit_jdk_string_array_round_trips(monkeypatch, capsys, tmp_path: Path) -> None:
+    code, bundle, rows, record = _reference(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        "names(java.lang.String[])",
+        source="""package demo;
+            public class Ref {
+                static class String {}
+                public static java.lang.String[] names(java.lang.String[] x) { return x; }
+            }
+        """,
+    )
+    assert record["signature"] == "demo.Ref#names([Ljava/lang/String;)[Ljava/lang/String;"
+    assert code == 0 and len(rows) > 1 and all(r["state"] == "match" for r in rows)
+    assert _run_replay(bundle).returncode == 0
+
+
 @_needs_jdk
 def test_supplementary_string_uses_its_own_overload_in_standalone_replay(
     monkeypatch, capsys, tmp_path: Path
@@ -1960,9 +2088,10 @@ def test_reference_wire_format_round_trips_typed_values() -> None:
     assert wire(["list", [["long", "1"], ["null", None]]]) == ["L2", "J1", "N"]
     assert wire(["set", [["char", "0061"]]]) == ["E1", "C0061"]
     assert wire(["map", [[["String", "0061"], ["boolean", "true"]]]]) == ["M1", "S0061", "Ztrue"]
-    assert method_reference._java_types(
+    # The driver receives the original descriptor. Replay decodes its typed values.
+    assert method_replay.parse_signature(
         "a.B#m(I[CLjava/lang/CharSequence;[Ljava/lang/Integer;Ljava/util/Map;)Z"
-    ) == ["int", "[C", "java.lang.CharSequence", "[Ljava.lang.Integer;", "java.util.Map"]
+    ) == ("B", ["int", "char[]", "String", "Integer[]", "Map"], "boolean")
 
     assert outcome("R I7", "long") == ["return", "long", "7"]
     assert outcome("R I7", "Integer") == ["return", "int", "7"]
@@ -2009,6 +2138,34 @@ def _check(
     capsys.readouterr()
     code = harvester.main()
     return code, json.loads(capsys.readouterr().out)
+
+
+def test_signature_identity_is_rechecked_for_raw_and_saved_cases(tmp_path: Path) -> None:
+    java = tmp_path / "Ref.java"
+    java.write_text("package demo; public class Ref { static String get() { return null; } }")
+    other = tmp_path / "Types.java"
+    other.write_text("package demo; public class Types {} class String {}")
+    bundle = tmp_path / "out"
+    signature = "demo.Ref#get()Ljava/lang/String;"
+    case = {"origin": ["synthetic", "null"], "inputs": [], "expected": ["return", "null", None]}
+    methods = harvester.methods
+    with pytest.raises(ValueError, match="signature"):
+        methods.verify_method(
+            signature=signature,
+            fixture_path=java,
+            dependencies=[other],
+            cfg=harvester._CFG,
+            destination=bundle,
+            cases=[case],
+        )
+    assert not bundle.exists()
+    methods.verify_method(
+        signature=signature, fixture_path=java, cfg=harvester._CFG, destination=bundle, cases=[case]
+    )
+    status = methods.check_evidence(
+        bundle, target_class="Ref", fixture_path=java, dependencies=[other], cfg=harvester._CFG
+    )
+    assert status["state"] == "stale" and "signature-changed" in status["reasons"]
 
 
 def test_evidence_is_stale_when_java_or_python_changes(monkeypatch, capsys, tmp_path: Path) -> None:
