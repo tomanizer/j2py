@@ -1,9 +1,11 @@
 # 0.11.0 test evidence
 
 Measured on 24 December 2026 with the implementation at `546bc8c` and
-0.11.0 metadata. The unit of evidence is a signature and a distinct typed
-input. Repeated runs, overlapping cases and generated probes do not expand
-the count of real methods.
+0.11.0 metadata. The gate counts include the
+[packaging regression](CANDIDATE_EVIDENCE.md#source-archive-contents).
+The unit of evidence is a signature and a distinct typed input.
+Repeated runs, overlapping cases and generated probes do not expand the
+count of real methods.
 
 ## Four complete input domains
 
@@ -208,7 +210,7 @@ fixtures. They add no signatures to the public floor.
 
 | Check | Result and interpretation |
 |---|---|
-| `make check` and `make ci-local-pr` | 3,829 passed and seven skipped on Python 3.11. Six exclusions cover `NumberUtils` suffix and octal cases. The optional Spring import runs separately with the extra. |
+| `make check` and `make ci-local-pr` | 3,830 passed and seven skipped on Python 3.11. Six exclusions cover `NumberUtils` suffix and octal cases. The optional Spring import runs separately with the extra. |
 | `make test-equivalence` | 1,739 passed and six skipped. These tests also run in the standard suite. |
 | `make equivalence-report` | 120/152 curated public signatures exercised. Excluding two synthetic signatures gives 118/11,057 across the pinned sources, 109/3,301 Commons Lang and 9/7,756 Guava. The Guava floor uses 614 files, excluding `Platform.java`. |
 | `make test-behavior` | 86 Java/Python programs and five harness tests passed. |

@@ -24,7 +24,9 @@ the maintained Python when it diverges from the generated snapshot.
 Prioritise those review steps in the
 [migration workflow](https://github.com/tomanizer/j2py/issues/853).
 
-The candidate uses the implementation at `546bc8c` with 0.11.0 metadata.
+The candidate uses the implementation at `546bc8c`, the metadata from
+[PR #939](https://github.com/tomanizer/j2py/pull/939) and the source
+selection correction for [#940](https://github.com/tomanizer/j2py/issues/940).
 The [checklist](../../RELEASING.md) separates the catalogue review from
 `make release-check`. The [advisory](DOCUMENTATION_AUDIT.md#provider-review)
 remains open. The candidate keeps the existing defaults.
@@ -49,6 +51,22 @@ six pytest tests took 245 seconds to replay 2,124 individually supplied
 process. A compact reviewed domain shares a worker across its values.
 Use [domains](../../EQUIVALENCE_TESTING.md#reviewed-domains) for exhaustive
 character checks.
+
+### Source archive contents
+
+At `a9528c0` the shared uv cache added 5,256 files to a build from the main
+checkout. The previous guard accepted them. A separate reproduction added
+12 files in a disposable checkout with sample caches and nested projects.
+The new guard rejected both archives.
+
+Built the corrected tree twice with `uv build --out-dir <output>`, first
+from a clean copy and again after adding local files. To reproduce, put a Python file
+in `.uv-cache/archive-v0/example/tests/`, one in `docs/.uv-cache/` and an
+unrelated package in `scratch/clone/j2py/`. Compare the archive member lists
+and SHA-256 digests. Both source archives contained the same 657 files,
+including the Jackson notices and reviewed cases, and matched byte for byte.
+The wheel was unchanged. All 140 package files in both formats matched
+the checkout.
 
 ### Clean core install smoke
 
