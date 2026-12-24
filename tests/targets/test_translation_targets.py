@@ -59,6 +59,45 @@ class TranslationTarget:
 # )
 FUTURE_TARGETS: tuple[TranslationTarget, ...] = (
     TranslationTarget(
+        fixture="NullableOverloadProbe.java",
+        tracking="issue-912-character",
+        raises=TypeError,
+        reason="The typed Character call must reach the Java null check",
+        expected_fragments=("def rejects_character(",),
+        calls=(("rejects_character", ("a",), False), ("rejects_character", (None,), True)),
+    ),
+    TranslationTarget(
+        fixture="NullableOverloadProbe.java",
+        tracking="issue-912-string",
+        raises=TypeError,
+        reason="The typed String call must reach the Java null check",
+        expected_fragments=("def rejects_string(",),
+        calls=(("rejects_string", ("",), False), ("rejects_string", (None,), True)),
+    ),
+    TranslationTarget(
+        fixture="BoxedFlagProbe.java",
+        tracking="issue-914-unboxing",
+        raises=AttributeError,
+        reason="Unbox java.lang.Boolean before negation and preserve null",
+        expected_fragments=("def negate(",),
+        calls=(("negate", (None,), None), ("negate", (False,), True), ("negate", (True,), False)),
+    ),
+    TranslationTarget(
+        fixture="BoxedFlagProbe.java",
+        tracking="issue-914-constants",
+        raises=NameError,
+        reason="Resolve Boolean.FALSE and Boolean.TRUE in the boxed array",
+        expected_fragments=("def flags(",),
+        calls=(("flags", (), [False, True]),),
+    ),
+    TranslationTarget(
+        fixture="JavadocEscapesProbe.java",
+        tracking="issue-918",
+        raises=AssertionError,
+        reason="Keep regex escapes literal when emitting a Python docstring",
+        expected_fragments=(r"The whitespace pattern [\\t\\n] uses two escapes.",),
+    ),
+    TranslationTarget(
         fixture="VersionQualifierProbe.java",
         tracking="issue-921",
         raises=AssertionError,

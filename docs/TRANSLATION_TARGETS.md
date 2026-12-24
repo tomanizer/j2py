@@ -143,17 +143,28 @@ Current future target backlog:
 
 | Fixture | Tracking | Missing rule-layer support |
 |---|---|---|
+| `NullableOverloadProbe.java` | [#912](https://github.com/tomanizer/j2py/issues/912) | Preserve the null check reached through each typed `Character` and `String` call. |
+| `BoxedFlagProbe.java` | [#914](https://github.com/tomanizer/j2py/issues/914) | Unbox booleans and resolve the boxed `FALSE` and `TRUE` constants. |
+| `JavadocEscapesProbe.java` | [#918](https://github.com/tomanizer/j2py/issues/918) | Keep backslashes literal in generated docstrings. |
 | `VersionQualifierProbe.java` | [#921](https://github.com/tomanizer/j2py/issues/921) | Return a boolean from a short-circuited non-empty check. |
 | `VersionQualifierProbe.java` | [#922](https://github.com/tomanizer/j2py/issues/922) | Return the exact UTF-16 difference from `String.compareTo`. |
 | `VersionQualifierProbe.java` | [#923](https://github.com/tomanizer/j2py/issues/923) | Resolve `Objects.hashCode` for null and String values. |
 | `VersionQualifierProbe.java` | [#924](https://github.com/tomanizer/j2py/issues/924) | Compare Java classes on supported String receivers. |
 
-The [Jackson Core case study](CASE_STUDY_JACKSON_CORE_VERSION.md) shows how
-to reproduce the differences. These strict `TranslationTarget` entries also
-supply `calls` because a generated method can have the right signature and
-return the wrong value. Each call names a static Python method, its arguments
-and the independently known Java result. Only use this option with a reviewed,
-self-contained test fixture whose public class matches the file stem. The
+The first three fixtures reduce findings from the Commons Lang verification
+runs (#926). Java throws `NullPointerException` in both overloads. The two
+typed callers catch it and return true. The verifier blocks null at the
+generated dispatcher, including when a caller would catch the Java exception.
+Negation matches on null and diverges on both boolean values. The boxed array
+is blocked. The Javadoc target checks that `\t` and `\n` survive as literal text.
+The [Jackson Core case study](CASE_STUDY_JACKSON_CORE_VERSION.md) reproduces
+the remaining four findings.
+
+A strict `TranslationTarget` can also supply `calls` because a generated method
+can have the right signature and return the wrong value. Each call names a
+static Python method, its arguments and the independently known Java result.
+Only use this option with a reviewed, self-contained test fixture whose public
+class matches the file stem. The
 test uses the shared equivalence loader and checks result type and value.
 The `raises` field limits each of these expected failures to its observed
 exception type. Targets without calls stay static.
