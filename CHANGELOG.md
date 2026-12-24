@@ -8,6 +8,8 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 ## Unreleased
 
 ### Added
+- Five strict translation targets retain the Commons Lang null overload,
+  boxed Boolean and Javadoc escape gaps found during verification (#926).
 - The Jackson Core `Version` case study runs nine upstream ordering tests
   against unpatched rule-layer output. Four reduced examples reproduce
   value and type gaps with JVM capture and standalone replay (#659).
