@@ -46,6 +46,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `tools/harvest/` to `j2py/equivalence/` (#889).
 
 ### Fixed
+- Array element reads and supported UTF-16 string operations now raise the
+  mapped `NullPointerException` for a null receiver. Array reads evaluate
+  the index before checking for null, then check bounds. Regenerate the
+  runtime alongside translated modules (#933, ADR 0030).
 - `--check-evidence` now rejects observations from a different implementation,
   missing run keys and edits to a saved result or domain summary. Re-export older
   bundles to check freshness with this version. Their standalone tests still run

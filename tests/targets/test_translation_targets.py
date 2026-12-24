@@ -277,6 +277,16 @@ def audit_probe():
     return load_translated_module(result.python_source, "_AuditProbe").Probe
 
 
+@pytest.mark.parametrize(
+    "method,args",
+    [("length", (None,)), ("lookup", (None, -1)), ("lookup", (None, 0))],
+)
+def test_audit_null_receivers(audit_probe, method, args) -> None:
+    # Java throws NullPointerException before the index can fail a bounds check.
+    with pytest.raises(AttributeError):
+        getattr(audit_probe, method)(*args)
+
+
 def test_audit_probe_control(audit_probe) -> None:
     assert audit_probe.half(6) == 3
     assert audit_probe.lookup([10, 20], 0) == 10

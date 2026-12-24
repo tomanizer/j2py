@@ -514,6 +514,107 @@ def test_array_bounds_and_single_evaluation() -> None:
     assert values == [11, 21]
 
 
+def test_array_read_order_and_null_catches() -> None:
+    import pytest
+
+    from tests.equivalence.harness import load_translated_module
+
+    src, _ = translate_source("""
+    public class Reads {
+        static int[] source(int[] values, int[] calls) {
+            calls[0] = calls[0] * 10 + 1;
+            return values;
+        }
+        static int index(int i, int[] calls) {
+            calls[0] = calls[0] * 10 + 2;
+            return i;
+        }
+        public static int read(int[] values, int i, int[] calls) {
+            try {
+                return source(values, calls)[index(i, calls)];
+            } catch (ArrayIndexOutOfBoundsException ex) {
+                return -1;
+            } catch (NullPointerException ex) {
+                return -2;
+            }
+        }
+        public static int position(int[] values, int i) {
+            try {
+                return values[i++];
+            } catch (NullPointerException ex) {
+                return i;
+            }
+        }
+        public static int before(int[] values, int[] cursor) {
+            return values[cursor[0]++];
+        }
+        public static int increment(int[] values, int i) {
+            return choose(values, i)[++i];
+        }
+        static int[] choose(int[] values, int i) {
+            return i == 0 ? values : null;
+        }
+        public static int divide(int[] values, int x) {
+            return values[1 / x];
+        }
+        public static int size(String value) {
+            try {
+                return value.length();
+            } catch (java.lang.NullPointerException ex) {
+                return -2;
+            }
+        }
+    }
+    """)
+    reads = load_translated_module(src, "_Reads").Reads
+    for values, i, expected in ((None, -1, -2), (None, 0, -2), ([], -1, -1), ([7], 0, 7)):
+        calls = [0]
+        assert reads.read(values, i, calls) == expected
+        assert calls == [12]
+    assert reads.position(None, 4) == 5
+    assert reads.increment([7, 8], 0) == 8
+    cursor = [0]
+    assert reads.before([9], cursor) == 9
+    assert cursor == [1]
+    with pytest.raises(AttributeError):
+        reads.before(None, cursor)
+    assert cursor == [2]
+    with pytest.raises(ZeroDivisionError):
+        reads.divide(None, 0)
+    assert reads.size(None) == -2
+
+
+def test_implicit_null_uses_the_jdk_mapping_and_flags_unknown_exceptions() -> None:
+    from tests.equivalence.harness import load_translated_module
+
+    source = """
+    import vendor.NullPointerException;
+    class Reads {
+        static int value(int[] a) {
+            try { return a[0]; }
+            catch (java.lang.NullPointerException ex) { return -1; }
+        }
+    }
+    """
+    cfg = CFG.model_copy(deep=True)
+    cfg.exception_map.update(
+        {"NullPointerException": "RuntimeError", "vendor.NullPointerException": "KeyError"}
+    )
+    result = translate_source_with_diagnostics(source, cfg=cfg)
+    assert "null_error=RuntimeError" in result.source
+    assert "except RuntimeError" in result.source
+    reads = load_translated_module(result.source, "_MappedReads").Reads
+    assert reads.value(None) == -1
+    assert reads.value([8]) == 8
+
+    cfg.exception_map["NullPointerException"] = "custom.Error"
+    result = translate_source_with_diagnostics(
+        "class Reads { static int size(String s) { return s.length(); } }", cfg=cfg
+    )
+    assert "custom.Error" not in result.source
+    assert any("implicit NullPointerException" in w.reason for w in result.diagnostics.warnings)
+
+
 def test_null_string_concatenation() -> None:
     from tests.equivalence.harness import load_translated_module
 
@@ -586,6 +687,14 @@ def test_string_index_operations_use_utf16_boundaries() -> None:
     assert "return len(strings)" in result.source
     assert any("UTF-16 length" in w.reason for w in result.diagnostics.warnings)
     units = load_translated_module(result.source, "_Units").Units
+    for method, args in (
+        (units.unit, (-1,)),
+        (units.point, (0,)),
+        (units.part, (1, 0)),
+        (units.tail, (0,)),
+    ):
+        with pytest.raises(AttributeError):
+            method(None, *args)
     assert units.unit("a😀b", 1) == "\ud83d"
     assert units.point("a😀b", 1) == 0x1F600
     assert units.point("a😀b", 2) == 0xDE00

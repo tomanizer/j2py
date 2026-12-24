@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.diagnostics import TranslationContext
-from j2py.translate.expr.access import _checked_index
+from j2py.translate.expr.access import _checked_index, _checked_read
 from j2py.translate.expr.facade import translate_expression
 from j2py.translate.java_types import is_integral_java_type, java_expression_type
 from j2py.translate.node_utils import unwrap_parens
@@ -119,8 +119,9 @@ def _desugar_postfix_update_array_access(
     *,
     use_ord_index: bool = False,
 ) -> str | None:
-    """Materialize ``array[index++]`` as a value read followed by the update."""
+    """Save the old index, apply the increment, then check and read the array."""
     temp_id = _next_temp_id(ctx)
+    before_index = len(ctx.hoisted_pre_stmts)
     target_pre_stmts, target, update_stmt = _postfix_update_parts(index_node, ctx, temp_id=temp_id)
     if target is None:
         return None
@@ -129,11 +130,12 @@ def _desugar_postfix_update_array_access(
     index_temp = f"_j2py_index_{temp_id}"
     value_temp = f"_j2py_value_{temp_id}"
     read_index = f"ord({index_temp})" if use_ord_index else index_temp
-    ctx.hoisted_pre_stmts.append(f"{array_temp} = {array_expr}")
+    ctx.hoisted_pre_stmts.insert(before_index, f"{array_temp} = {array_expr}")
     ctx.hoisted_pre_stmts.extend(target_pre_stmts)
     ctx.hoisted_pre_stmts.append(f"{index_temp} = {target}")
     ctx.hoisted_pre_stmts.append(update_stmt)
-    ctx.hoisted_pre_stmts.append(f"{value_temp} = {array_temp}[{_checked_index(read_index, ctx)}]")
+    read = _checked_read(index_node, "_j2py_array_get", [array_temp, read_index], ctx)
+    ctx.hoisted_pre_stmts.append(f"{value_temp} = {read}")
     return value_temp
 
 
@@ -163,7 +165,7 @@ def _postfix_update_parts(
             receiver_temp = f"_j2py_target_{temp_id}"
             target = f"{receiver_temp}.{field}"
             return [f"{receiver_temp} = {receiver}"], target, f"{target} {op_symbol}= 1"
-    target = translate_expression(target_node, ctx)
+    target = _stable_target(target_node, ctx)
     return [], target, f"{target} {op_symbol}= 1"
 
 

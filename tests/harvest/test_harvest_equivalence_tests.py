@@ -2773,6 +2773,39 @@ def test_effective_exception_mapping_and_actual_result_ids(
     assert stale["state"] == "stale" and "policy-changed" in stale["reasons"]
 
 
+@pytest.mark.parametrize(
+    "method,signature,inputs",
+    [
+        ("length", "(Ljava/lang/String;)I", [["null", None]]),
+        ("lookup", "([II)I", [["null", None], ["int", "-1"]]),
+    ],
+)
+def test_null_read_uses_mapped_exception_in_standalone_replay(
+    tmp_path: Path, method: str, signature: str, inputs: list[list[str | None]]
+) -> None:
+    cfg = harvester._CFG.model_copy(deep=True)
+    cfg.exception_map.update(
+        {"NullPointerException": "LookupError", "java.lang.NullPointerException": "RuntimeError"}
+    )
+    bundle = tmp_path / method
+    rows, _ = harvester.methods.verify_method(
+        signature=f"Probe#{method}{signature}",
+        fixture_path=harvester._EQUIVALENCE_FIXTURES.parent / "java/Probe.java",
+        cfg=cfg,
+        cases=[
+            {
+                "origin": ["synthetic", "JVM null receiver"],
+                "inputs": inputs,
+                "expected": ["throw", "java.lang.NullPointerException"],
+            }
+        ],
+        destination=bundle,
+    )
+    assert rows[0]["state"] == "match", rows
+    assert rows[0]["python_outcome"] == ["throw", "builtins.RuntimeError"]
+    assert _run_replay(bundle).returncode == 0
+
+
 def test_bad_map_result_is_a_replayable_divergence(monkeypatch, tmp_path: Path) -> None:
     cases = [{"inputs": [_COUNTS], "expected": ["return", *_COUNTS]}]
     java, reviewed = _bag(tmp_path, "same", "(Ljava/util/Map;)Ljava/util/Map;", cases)

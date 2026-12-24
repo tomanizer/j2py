@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import builtins
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_types import translate_type_annotation
@@ -103,6 +104,21 @@ def _is_qualified_this_access(node: JavaNode) -> bool:
     )
 
 
+def _checked_read(node: JavaNode, helper: str, args: list[str], ctx: TranslationContext) -> str:
+    """Use the JDK null mapping for implicit dereferences, even with a shadowing import."""
+    ctx.diagnostics.imports.need_line(f"from j2py_runtime import {helper}")
+    _, mapped = ctx.name_resolver.exception_binding("java.lang.NullPointerException", ctx.cfg)
+    if mapped and mapped != "AttributeError":
+        error = getattr(builtins, mapped, None)
+        if isinstance(error, type) and issubclass(error, Exception):
+            args = [*args, f"null_error={mapped}"]
+        else:
+            ctx.diagnostics.warn(
+                node, reason="implicit NullPointerException needs a built-in exception"
+            )
+    return f"{helper}({', '.join(args)})"
+
+
 def _checked_index(index: str, ctx: TranslationContext) -> str:
     if index.isdecimal():
         return index
@@ -116,6 +132,7 @@ def _translate_array_access(node: JavaNode, ctx: TranslationContext) -> str:
         ctx.diagnostics.record(node, supported=False, reason="malformed array access")
         return f"__j2py_todo__({node.text!r})"
     array_expr = translate_expression(children[0], ctx)
+    before_index = len(ctx.hoisted_pre_stmts)
     index_inner = unwrap_parens(children[1])
     index_type = java_expression_type(index_inner, ctx)
     if index_inner.type in {"assignment_expression", "update_expression"}:
@@ -144,7 +161,14 @@ def _translate_array_access(node: JavaNode, ctx: TranslationContext) -> str:
         and not index_expr.startswith("ord(")
     ):
         index_expr = f"ord({index_expr})"
-    return f"{array_expr}[{_checked_index(index_expr, ctx)}]"
+    if len(ctx.hoisted_pre_stmts) > before_index:
+        from j2py.translate.expr.assignments import _next_temp_id
+
+        # An index such as ++i must not change the array selected by source(i).
+        array_temp = f"_j2py_arr_{_next_temp_id(ctx)}"
+        ctx.hoisted_pre_stmts.insert(before_index, f"{array_temp} = {array_expr}")
+        array_expr = array_temp
+    return _checked_read(node, "_j2py_array_get", [array_expr, index_expr], ctx)
 
 
 def _translate_array_initializer(node: JavaNode, ctx: TranslationContext) -> str:

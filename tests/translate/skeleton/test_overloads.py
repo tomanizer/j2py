@@ -679,7 +679,7 @@ def test_forwarded_varargs_parameter_preserves_null_and_empty_array() -> None:
     )
 
     assert coverage == 1.0
-    assert "from j2py_runtime import _j2py_null_varargs" in python_source
+    assert "from j2py_runtime import _j2py_array_get, _j2py_null_varargs" in python_source
     assert "delimiters[0] is _j2py_null_varargs" in python_source
     assert_valid_python(python_source)
     namespace = assert_module_executes(python_source)

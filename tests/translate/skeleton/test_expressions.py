@@ -1284,7 +1284,7 @@ def test_varargs_parameter_normalizes_to_mutable_list() -> None:
     )
 
     assert coverage == 1.0
-    assert "from j2py_runtime import _j2py_null_varargs" in python_source
+    assert "from j2py_runtime import _j2py_array_get, _j2py_null_varargs" in python_source
     assert "values[0] is _j2py_null_varargs" in python_source
     assert "values[0] is None" not in python_source
     assert "values = list(values[0])" in python_source
@@ -1608,7 +1608,7 @@ def test_common_spring_expression_shapes_translate() -> None:
     assert coverage == 1.0
     assert "def type_(self) -> type[Any]:" in python_source
     assert "return Expressions" in python_source
-    assert 'return values[0] if len(values) > 0 else "default"' in python_source
+    assert 'return _j2py_array_get(values, 0) if len(values) > 0 else "default"' in python_source
     assert "is not None" not in python_source
     assert 'return values and "x" in values' in python_source
     assert "return values[0]" in python_source
@@ -1777,7 +1777,7 @@ def test_char_array_access_with_char_index_uses_ord_index() -> None:
     )
 
     assert coverage == 1.0
-    assert "return Chars.HEX[_j2py_index(ord(ch) & 3)]" in python_source
+    assert "return _j2py_array_get(Chars.HEX, ord(ch) & 3)" in python_source
     assert_valid_python(python_source)
 
 
@@ -3635,7 +3635,9 @@ def test_integral_division_uses_array_access_element_type_certainty() -> None:
     )
 
     assert result.coverage == 1.0
-    assert "return _j2py_idiv(values[0], values[1])" in result.source
+    assert (
+        "return _j2py_idiv(_j2py_array_get(values, 0), _j2py_array_get(values, 1))" in result.source
+    )
     assert "division requires numeric type certainty" not in [
         item.reason for item in result.diagnostics.unhandled
     ]
@@ -3936,7 +3938,7 @@ def test_binary_expression_ignores_line_comments_before_operator() -> None:
     assert "unsupported binary operator" not in result.source
     assert "Third byte trailing-byte test" not in result.source
     assert "return left and right" in result.source
-    assert "or bytes_[_j2py_index(index)] >" in result.source
+    assert "or _j2py_array_get(bytes_, index) >" in result.source
     assert_valid_python(result.source)
 
     namespace: dict[str, object] = {}
@@ -4581,11 +4583,12 @@ def test_postfix_update_array_access_preserves_original_index() -> None:
     assert not result.diagnostics.warnings
     assert src.count("_j2py_arr_1 = self.values") == 3
     assert src.count("_j2py_index_1 = self.index") == 3
-    assert src.count("_j2py_value_1 = _j2py_arr_1[_j2py_index(_j2py_index_1)]") == 3
+    assert src.count("_j2py_value_1 = _j2py_array_get(_j2py_arr_1, _j2py_index_1)") == 3
     assert src.count("self.index += 1") == 3
     assert "return _j2py_value_1" in src
     assert "value = _j2py_value_1" in src
-    assert "return lookup[_j2py_index(_j2py_value_1)]" in src
+    assert "_j2py_arr_2 = lookup" in src
+    assert "return _j2py_array_get(_j2py_arr_2, _j2py_value_1)" in src
     assert "self.values[self.index += 1]" not in src
     assert_valid_python(src)
 
@@ -4690,7 +4693,7 @@ def test_postfix_update_array_access_evaluates_field_target_receiver_once() -> N
     assert "_j2py_arr_1 = self.values" in src
     assert "_j2py_target_1 = self.get_cursor()" in src
     assert "_j2py_index_1 = _j2py_target_1.index" in src
-    assert "_j2py_value_1 = _j2py_arr_1[_j2py_index(_j2py_index_1)]" in src
+    assert "_j2py_value_1 = _j2py_array_get(_j2py_arr_1, _j2py_index_1)" in src
     assert "_j2py_target_1.index += 1" in src
     assert src.count("self.get_cursor()") == 1
     assert_valid_python(src)
