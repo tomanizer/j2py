@@ -8,3 +8,5 @@ public class QualifiedException {
         return cents;
     }
 }
+
+class NegativePrice extends IllegalArgumentException {}

@@ -330,8 +330,8 @@ def _superclass_binding(
     ``translate_class_name`` fallback keeps a class name when no binding source resolves.
     """
     simple = raw_name.rsplit(".", 1)[-1]
-    if raw_name in {"RuntimeException", "java.lang.RuntimeException"}:
-        configured = cfg.exception_map.get(simple) if cfg is not None else None
+    identity, configured = (resolver or NameResolver.empty()).exception_binding(raw_name, cfg)
+    if identity in {"RuntimeException", "java.lang.RuntimeException"}:
         # The default RuntimeException -> Exception map is for catch/throw lowering.
         # Superclass binding uses the runtime shim so Throwable.getMessage survives.
         if configured is not None and configured != "Exception":
@@ -339,12 +339,8 @@ def _superclass_binding(
         if diagnostics is not None:
             diagnostics.imports.need_line("from j2py_runtime import RuntimeException")
         return "RuntimeException"
-    if (
-        cfg is not None
-        and simple in cfg.exception_map
-        and (raw_name == simple or raw_name.startswith("java."))
-    ):
-        return cfg.exception_map[simple]
+    if configured is not None:
+        return configured
     if resolver is None or scope is None:
         return translate_class_name(simple)
     py_name = translate_class_name(simple)

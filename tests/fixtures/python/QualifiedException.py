@@ -8,3 +8,7 @@ class QualifiedException:
         if cents < 0:
             raise ValueError("negative price")
         return cents
+
+
+class NegativePrice(ValueError):
+    pass

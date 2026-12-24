@@ -1373,3 +1373,36 @@ def test_catch_preserves_qualified_and_simple_alternatives_with_project_mapping(
     assert "except (OSError, LookupError) as ex:" in source
     assert "except (ValueError, RuntimeError) as ex:" in source
     assert_valid_python(source)
+
+
+@pytest.mark.parametrize(
+    "imports,base,identity",
+    [
+        ("", "IllegalArgumentException", "java.lang.IllegalArgumentException"),
+        ("", "java.lang.IllegalArgumentException", "java.lang.IllegalArgumentException"),
+        ("", "RuntimeException", "java.lang.RuntimeException"),
+        (
+            "import vendor.IllegalArgumentException;",
+            "IllegalArgumentException",
+            "vendor.IllegalArgumentException",
+        ),
+    ],
+)
+def test_qualified_exception_override_catches_derived_type(imports, base, identity) -> None:
+    parsed = parse_source(f"""
+        package demo;
+        {imports}
+        class NegativePrice extends {base} {{}}
+        class Price {{
+            static int check() {{
+                try {{ throw new NegativePrice(); }}
+                catch ({base} ex) {{ return 7; }}
+            }}
+        }}
+    """)
+    cfg = CFG.model_copy(deep=True)
+    cfg.exception_map[identity] = "RuntimeError"
+    source = translate_skeleton_with_diagnostics(parsed, extract_symbols(parsed), cfg).source
+    assert _load_translated_class(source, "Price").check() == 7
+    assert "class NegativePrice(RuntimeError):" in source
+    assert "except RuntimeError as ex:" in source

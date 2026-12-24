@@ -237,8 +237,9 @@ def total(self) -> Money:
 
 ### Map exceptions for verification
 
-Use `exception_map` for Java `throw` and `catch` and for comparing a reference
-exception with the Python exception. Use the full Java name for a project class.
+Use `exception_map` for exception superclasses, `throw`, `catch` and comparison
+with a Java reference exception. The default `RuntimeException` superclass keeps
+the runtime helper for `getMessage()`. Use the full Java name for a project class.
 The built-in mappings also accept the short JDK name. An explicit qualified
 mapping takes precedence over its short alias.
 
