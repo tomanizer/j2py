@@ -524,6 +524,58 @@ def test_verify_never_substitutes_a_same_package_class_for_a_qualified_owner(
 
 
 @_needs_jdk
+def test_verify_blocks_platform_stub_even_when_caught(tmp_path: Path) -> None:
+    java = tmp_path / "Probe.java"
+    java.write_text("""import javax.management.ObjectName;
+        public class Probe {
+            public static int refuse() throws Exception {
+                ObjectName.getInstance("demo:type=Test");
+                throw new UnsupportedOperationException("application");
+            }
+            public static int read() throws Exception {
+                try {
+                    ObjectName.getInstance("demo:type=Test");
+                } catch (RuntimeException ex) { return 2; }
+                return 2;
+            }
+            public static int sample(int n) throws Exception {
+                if (n == 999) ObjectName.getInstance("demo:type=Test");
+                return n;
+            }
+            public static int full(boolean b) throws Exception {
+                if (b && !b) ObjectName.getInstance("demo:type=Test");
+                return 1;
+            }
+            public static int app() {
+                throw new UnsupportedOperationException(
+                    "j2py platform stub: javax.management.ObjectName.getInstance");
+            }
+        }""")
+    export, report = tmp_path / "out", tmp_path / "review.html"
+    result = _run(
+        java, "--execute", "--jvm-reference", "--export-tests", export, "--report", report
+    )
+    assert result.exit_code == 0, result.output
+    summary = json.loads((export / "verification.json").read_bytes())
+    refuse, read, sample, full, app = summary["methods"]
+    reason = "platform-stub:javax.management.ObjectName.getInstance"
+    assert reason in report.read_text() and reason in result.output
+    expected = ["throw", "java.lang.UnsupportedOperationException"]
+    for row, outcome in ((refuse, expected), (read, ["return", "int", "2"])):
+        assert row["state"] == "blocked" and row["reason"] == reason
+        (attempt,) = json.loads((export / row["bundle"] / "attempts.json").read_bytes())
+        assert attempt["expected"] == outcome and attempt["reason"] == reason
+        assert "python_outcome" not in attempt and "observed_id" not in attempt
+    assert sample["state"] == "blocked" and sample["reason"] == reason
+    assert sample["inputs"] == {"match": 7}
+    assert full["state"] == "verified" and full["inputs"] == {"match": 2}
+    assert app["state"] == "verified" and app["inputs"] == {"match": 1}
+    (real,) = json.loads((export / app["bundle"] / "attempts.json").read_bytes())
+    assert real["expected"] == expected
+    assert real["python_outcome"] == ["throw", "builtins.NotImplementedError"]
+
+
+@_needs_jdk
 def test_verify_blocks_manual_dispatch_but_compares_the_forwarded_exception(
     tmp_path: Path,
 ) -> None:

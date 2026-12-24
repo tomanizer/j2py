@@ -41,6 +41,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `tools/harvest/` to `j2py/equivalence/` (#889).
 
 ### Fixed
+- Method verification blocks uses of runtime placeholders such as
+  `ObjectName.getInstance`, even when a `catch` or `finally` returns the
+  expected value. Standalone replay identifies the missing member (#916).
 - The verifier reports generated overload refusals as blocked. A manual
   placeholder can no longer match a Java exception. Genuine exceptions from
   translated bodies remain comparable, including forwarded calls (#910).
