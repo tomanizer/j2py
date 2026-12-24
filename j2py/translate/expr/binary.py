@@ -10,7 +10,7 @@ from j2py.translate.expr.assignments import (
     _conditional_value,
     _desugar_embedded_assign,
 )
-from j2py.translate.expr.facade import translate_expression
+from j2py.translate.expr.facade import _ordered_expressions, _save_before, translate_expression
 from j2py.translate.expr.types import _expression_py_type
 from j2py.translate.java_types import (
     java_expression_type,
@@ -65,6 +65,7 @@ def _translate_binary_expression(node: JavaNode, ctx: TranslationContext) -> str
                 return _conditional_value(ctx, left, right, "False", before_right, after_right)
             if operator_text == "||":
                 return _conditional_value(ctx, left, "True", right, before_right, before_right)
+            left = _save_before(left, ctx, before_right)
         expression = f"{left} {binary_operator} {right}"
         if operator_text in {"+", "-", "*"}:
             width = java_integral_width(node, ctx)
@@ -204,7 +205,6 @@ def _translate_unsigned_right_shift(
     left_node: JavaNode,
     right_node: JavaNode,
     ctx: TranslationContext,
-    left: str | None = None,
 ) -> str:
     width = java_integral_width(left_node, ctx)
     if width is None:
@@ -214,9 +214,7 @@ def _translate_unsigned_right_shift(
             reason="unsigned right shift assumed 32-bit int width; verify operand type",
         )
     mask = "0xFFFFFFFFFFFFFFFF" if width == 64 else "0xFFFFFFFF"
-    if left is None:
-        left = translate_expression(left_node, ctx)
-    right = translate_expression(right_node, ctx)
+    left, right = _ordered_expressions((left_node, right_node), ctx)
     return f"({left} & {mask}) >> {_masked_shift_distance(right, width)}"
 
 
@@ -298,7 +296,10 @@ def _translate_division(
     left_type = _expression_py_type(left_node, ctx)
     right_type = _expression_py_type(right_node, ctx)
     left = _translate_binary_operand(left_node, operator, ctx, is_right=False)
+    before_right = len(ctx.hoisted_pre_stmts)
     right = _translate_binary_operand(right_node, operator, ctx, is_right=True)
+    if len(ctx.hoisted_pre_stmts) > before_right:
+        left = _save_before(left, ctx, before_right)
     if _is_char_operand(left_node, ctx):
         left_type, left = "int", f"ord({left})"
     if _is_char_operand(right_node, ctx):
@@ -373,7 +374,10 @@ def _translate_char_arithmetic(
         return f"ord({expr})" if is_char else expr
 
     left = render(left_node, left_is_char)
+    before_right = len(ctx.hoisted_pre_stmts)
     right = render(right_node, right_is_char)
+    if len(ctx.hoisted_pre_stmts) > before_right:
+        left = _save_before(left, ctx, before_right)
     if is_numeric_op:
         ctx.diagnostics.warn(
             node,
@@ -439,6 +443,8 @@ def _translate_string_concat(node: JavaNode, ctx: TranslationContext) -> str | N
             prefix = prefix.children[0]
         terms = [prefix, *terms[start:]]
 
+    operands = (term for term in terms if term.type not in {"string_literal", "null_literal"})
+    values = iter(_ordered_expressions(operands, ctx))
     fragments: list[str] = []
     additions: list[str] = []
     use_addition = False
@@ -453,7 +459,7 @@ def _translate_string_concat(node: JavaNode, ctx: TranslationContext) -> str | N
             fragments.append("null")
             additions.append("'null'")
             continue
-        expression = translate_expression(term, ctx)
+        expression = next(values)
         if java_expression_type(term, ctx) in {
             "int",
             "short",

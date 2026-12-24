@@ -24,6 +24,13 @@ For a known array, lower `values.length` to `_j2py_array_length(values)`.
 The same null check precedes the element count. Array length stays
 independent of UTF-16 code units.
 
+When a read requires statements, evaluate preceding operands and method
+arguments before those statements, including the instance receiver.
+For example, in `first() + load()[++i]`, a failure in `first()` prevents
+the call to `load()`. Capture earlier values once. Constructor handlers
+reuse the translated arguments so an increment cannot be emitted twice.
+Bind a computed string slice offset at its first use in the slice.
+
 Keep operand statements inside the selected branch of `&&`, `||` and
 `?:`. For example, `enabled && load()[++i] > 0` must skip both the call
 and the increment when disabled. Use an explicit branch and a temporary
@@ -49,6 +56,7 @@ evaluation rules.
 ## References
 
 - [Issue #933](https://github.com/tomanizer/j2py/issues/933)
+- [Java Language Specification §15.7, evaluation order](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.7)
 - [Java Language Specification §15.10.4, array access](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.10.4)
 - [Java Language Specification §§15.23–15.25, conditional operators](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.23)
 - [Java Language Specification §15.12.4, method invocation](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.12.4)

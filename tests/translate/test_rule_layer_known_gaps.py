@@ -612,6 +612,89 @@ def test_conditional_array_reads_keep_receiver_and_index_in_selected_branch() ->
         reads.count(None)
 
 
+def test_ordered_array_reads_preserve_preceding_operands_and_arguments() -> None:
+    import pytest
+
+    from tests.equivalence.harness import load_translated_module
+
+    src, _ = translate_source("""
+    public class OrderedReads {
+        static int fail() { throw new IllegalStateException("first"); }
+        static int[] load() { throw new IllegalArgumentException("second"); }
+        static String text() { throw new IllegalStateException("receiver"); }
+        static int combine(int a, int b, int c) { return a * 100 + b * 10 + c; }
+        public static int add() {
+            int i = 0;
+            return fail() + load()[++i];
+        }
+        public static int call() {
+            int i = 0;
+            return combine(i, fail(), load()[++i]);
+        }
+        public static char receiver() {
+            int i = 0;
+            return text().charAt(load()[++i]);
+        }
+        public static int args(int[] values) {
+            int i = 0;
+            return combine(i, values[++i], values[i++]);
+        }
+        public static int sumAt(int[] values) {
+            int i = 0;
+            return i + values[++i];
+        }
+        public static String label(int[] values) {
+            int i = 0;
+            return "i=" + i + " value=" + values[++i];
+        }
+        static int next(int[] calls) {
+            int position = calls[0];
+            calls[0] = position + 1;
+            return position;
+        }
+        public static String window(char[] chars, int[] offsets, int[] calls) {
+            return new String(chars, offsets[next(calls)], 1);
+        }
+        public static String fresh(String[] values) {
+            int i = 0;
+            String value = new String(values[++i]);
+            return value + i;
+        }
+        public static int ratio(int[] data) {
+            int i = 1;
+            return i / data[++i];
+        }
+        public static int shift(int[] data) {
+            int i = 8;
+            return i >>> data[i++];
+        }
+        public static int charSum(char[] data) {
+            int i = 0;
+            return i + data[++i];
+        }
+        public static int[] items(int[] values) {
+            int i = 0;
+            return new int[]{i, values[i++], i, values[++i]};
+        }
+    }
+    """)
+    reads = load_translated_module(src, "_OrderedReads").OrderedReads
+    for method in (reads.add, reads.call, reads.receiver):
+        with pytest.raises(RuntimeError):
+            method()
+    assert reads.args([4, 5, 6]) == 55
+    assert reads.sum_at([4, 5, 6]) == 5
+    assert reads.label([4, 5, 6]) == "i=0 value=5"
+    assert reads.items([4, 5, 6]) == [0, 4, 1, 6]
+    assert reads.fresh(["a", "b", "c"]) == "b1"
+    calls = [0]
+    assert reads.window(list("abc"), [0, 1], calls) == "a"
+    assert calls == [1]
+    assert reads.ratio([0, 0, 1]) == 1
+    assert reads.shift([0] * 9) == 8
+    assert reads.char_sum(["A", "B"]) == 66
+
+
 def test_array_reads_in_for_and_do_while_conditions() -> None:
     from tests.equivalence.harness import load_translated_module
 

@@ -9,7 +9,7 @@ from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_types import translate_type_annotation
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import PatternBinding, TranslationContext
-from j2py.translate.expr.facade import translate_expression
+from j2py.translate.expr.facade import _ordered_expressions, _save_before, translate_expression
 from j2py.translate.java_types import (
     java_expression_type,
     java_integral_width,
@@ -166,19 +166,14 @@ def _translate_array_access(node: JavaNode, ctx: TranslationContext) -> str:
     ):
         index_expr = f"ord({index_expr})"
     if len(ctx.hoisted_pre_stmts) > before_index:
-        from j2py.translate.expr.assignments import _next_temp_id
-
         # An index such as ++i must not change the array selected by source(i).
-        array_temp = f"_j2py_arr_{_next_temp_id(ctx)}"
-        ctx.hoisted_pre_stmts.insert(before_index, f"{array_temp} = {array_expr}")
-        array_expr = array_temp
+        array_expr = _save_before(array_expr, ctx, before_index, name="arr")
     return _checked_read(node, "_j2py_array_get", [array_expr, index_expr], ctx)
 
 
 def _translate_array_initializer(node: JavaNode, ctx: TranslationContext) -> str:
-    values = [
-        translate_expression(child, ctx) for child in node.named_children if not is_comment(child)
-    ]
+    items = (child for child in node.named_children if not is_comment(child))
+    values = _ordered_expressions(items, ctx)
     return f"[{', '.join(values)}]"
 
 
@@ -220,9 +215,7 @@ def _translate_array_creation(node: JavaNode, ctx: TranslationContext) -> str:
             if has_unsized_dimension
             else java_default_value(type_node.text if type_node is not None else "Object")
         )
-        sizes = [
-            translate_expression(dimension.named_children[0], ctx) for dimension in sized_dimensions
-        ]
+        sizes = _ordered_expressions((dim.named_children[0] for dim in sized_dimensions), ctx)
         return _sized_array_allocation(default, sizes)
     ctx.diagnostics.record(
         node,
