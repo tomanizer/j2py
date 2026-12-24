@@ -7,6 +7,11 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ## Unreleased
 
+### Fixed
+- Building the 0.11.0 candidate from a checkout with a shared uv cache now
+  excludes cached sources and unrelated nested projects. The distribution
+  check rejects unexpected roots and nested `.uv-cache` directories (#940).
+
 ## 0.11.0 - candidate
 
 ### Added

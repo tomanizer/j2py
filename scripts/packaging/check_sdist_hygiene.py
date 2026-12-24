@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sys
 import tarfile
+import tomllib
 from pathlib import Path
 
 FORBIDDEN_ENTRY_RE = re.compile(
@@ -15,6 +16,7 @@ FORBIDDEN_ENTRY_RE = re.compile(
     r"\.claire(?:/|$)|"
     r"\.cursor(?:/|$)|"
     r"\.venv(?:/|$)|"
+    r"(?:.*/)?\.uv-cache(?:/|$)|"
     r"\.corpus(?:/|$)|"
     r"corpus-reports(?:/|$)|"
     r"dist(?:/|$)|"
@@ -42,8 +44,22 @@ FORBIDDEN_ENTRY_RE = re.compile(
 
 
 def forbidden_entries(path: Path) -> list[str]:
+    root = Path(__file__).resolve().parents[2]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    selected = project["tool"]["hatch"]["build"]["targets"]["sdist"]["only-include"]
+    # Hatch adds project metadata alongside the selected files and directories.
+    files = {".gitignore", "pyproject.toml", "PKG-INFO", *selected}
+    directories = tuple(f"{item}/" for item in selected if (root / item).is_dir())
+
+    forbidden = []
     with tarfile.open(path, "r:gz") as archive:
-        return [name for name in archive.getnames() if FORBIDDEN_ENTRY_RE.search(name)]
+        for name in archive.getnames():
+            relative = name.partition("/")[2]
+            if FORBIDDEN_ENTRY_RE.search(name) or (
+                relative not in files and not relative.startswith(directories)
+            ):
+                forbidden.append(name)
+    return forbidden
 
 
 def main(argv: list[str]) -> int:

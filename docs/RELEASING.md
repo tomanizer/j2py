@@ -80,9 +80,17 @@ harvest workflows.
 - import and CLI smoke test
 - fresh `dist/` cleanup before building release artifacts
 - wheel and sdist build
-- sdist hygiene guard that rejects local agent state, caches, corpus clones, reports,
-  VS Code build output, VSIX files, and `node_modules`
+- sdist hygiene guard that checks the selected project paths and rejects local
+  agent state, caches, corpus clones, reports, VS Code build output, VSIX files
+  and `node_modules`
 - `twine check dist/*.whl dist/*.tar.gz`
+
+Keep the source distribution's [explicit selection](https://hatch.pypa.io/latest/config/build/#explicit-selection)
+in `tool.hatch.build.targets.sdist.only-include`. Paths start at the project
+root. A bare pattern such as `tests` can also match copies in a local cache.
+To check an existing archive without rebuilding or clearing `dist/`, run
+`uv run python scripts/packaging/check_sdist_hygiene.py path/to/archive.tar.gz`
+from the checkout used to build it. Leave the shared uv cache in place.
 
 The publish workflow runs `make release-test` on Python 3.11 and 3.12 with the `test` and
 `spring` extras, then builds and validates distributions once on Python 3.11. Local

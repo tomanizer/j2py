@@ -59,6 +59,9 @@ remain open translation gaps.
   [under ADR 0029](../../decisions/0029-method-verification-isolation.md).
   The JVM runs with your permissions. Inspect exported code before running it.
 
+Building from a checkout with a shared uv cache now excludes cached copies
+of project files. See the [archive comparison](CANDIDATE_EVIDENCE.md#source-archive-contents).
+
 ## Scope and evidence
 
 Start with small, deterministic helpers. Instance methods and arbitrary object

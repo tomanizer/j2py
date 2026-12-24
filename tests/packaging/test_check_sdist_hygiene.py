@@ -60,12 +60,36 @@ def test_forbidden_entries_detects_local_and_generated_state(
     assert hygiene_module.forbidden_entries(archive_path) == entries[1:]
 
 
+def test_forbidden_entries_rejects_cached_and_unrelated_project_copies(
+    tmp_path: Path, hygiene_module, capsys: pytest.CaptureFixture[str]
+) -> None:
+    archive_path = tmp_path / "j2py_converter-1.0.0.tar.gz"
+    entries = [
+        "j2py_converter-1.0.0/.uv-cache/archive-v0/example/tests/cached.py",
+        "j2py_converter-1.0.0/docs/.uv-cache/sdists-v9/path/src/j2py/runtime.py",
+        "j2py_converter-1.0.0/scratch/clone/j2py/__init__.py",
+        "j2py_converter-1.0.0/copies/README.md",
+        "j2py_converter-1.0.0/packages/unrelated/docs/notes.md",
+    ]
+    _write_archive(archive_path, entries)
+
+    assert hygiene_module.forbidden_entries(archive_path) == entries
+    assert hygiene_module.main(["check_sdist_hygiene.py", str(archive_path)]) == 1
+    report = capsys.readouterr().err
+    assert all(entry in report for entry in entries)
+
+
 def test_forbidden_entries_allows_clean_archive(tmp_path: Path, hygiene_module) -> None:
     archive_path = tmp_path / "j2py_converter-1.0.0.tar.gz"
     _write_archive(
         archive_path,
         [
+            "j2py_converter-1.0.0/.gitignore",
+            "j2py_converter-1.0.0/PKG-INFO",
+            "j2py_converter-1.0.0/pyproject.toml",
+            "j2py_converter-1.0.0/LICENSE",
             "j2py_converter-1.0.0/README.md",
+            "j2py_converter-1.0.0/docs/releases/1.0.0/RELEASE_NOTES.md",
             "j2py_converter-1.0.0/j2py/__init__.py",
             "j2py_converter-1.0.0/tests/test_cli.py",
             "j2py_converter-1.0.0/packages/j2py-vscode/src/extension.ts",
