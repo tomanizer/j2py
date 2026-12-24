@@ -74,6 +74,7 @@ class TypeBinding:
     python_name: str
     import_line: str | None = None
     source: TypeBindingSource = "explicit_import"
+    java_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -506,6 +507,7 @@ def imported_type_bindings(
             ) or None
             bindings[raw_name] = TypeBinding(
                 raw_name=raw_name,
+                java_name=imported_name,
                 python_name=policy.python_name,
                 import_line=import_line,
                 source=policy.source,
@@ -518,12 +520,14 @@ def imported_type_bindings(
             owner_py_name = translate_class_name(owner_name)
             bindings[raw_name] = TypeBinding(
                 raw_name=raw_name,
+                java_name=imported_name,
                 python_name=f"{owner_py_name}.{py_name}",
                 import_line=f"from {owner_package}.{owner_py_name} import {owner_py_name}",
             )
             continue
         bindings[raw_name] = TypeBinding(
             raw_name=raw_name,
+            java_name=imported_name,
             python_name=py_name,
             import_line=f"from {package}.{py_name} import {py_name}" if package else None,
         )

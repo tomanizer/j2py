@@ -41,6 +41,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `tools/harvest/` to `j2py/equivalence/` (#889).
 
 ### Fixed
+- Verification uses the configured exception map, respects qualified Java names and
+  retains actual Python outcomes with separate identifiers. Invalid collection
+  results produce counterexamples. Static verification refuses executable configs
+  and the harvester can check the original TOML or YAML policy (#899).
 - JVM reference capture resolves relative paths from the caller and fingerprints
   search inputs in order. `--check-evidence` detects changed helpers, driver,
   replay code and comparison policy without running Java or project code (#898).

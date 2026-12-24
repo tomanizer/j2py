@@ -328,16 +328,19 @@ def test_build_file_name_bindings_captures_current_skeleton_inputs() -> None:
         "requireNonNull": "java.util.Objects.requireNonNull",
     }
     assert bindings.imported_types["ExternalThing"] == TypeBinding(
+        java_name="com.example.ExternalThing",
         raw_name="ExternalThing",
         python_name="Thing",
         source="import_map",
     )
     assert bindings.imported_types["Dropped"] == TypeBinding(
+        java_name="com.example.Dropped",
         raw_name="Dropped",
         python_name="Dropped",
         source="drop_import",
     )
     assert bindings.imported_types["Plain"] == TypeBinding(
+        java_name="com.example.Plain",
         raw_name="Plain",
         python_name="Plain",
         import_line="from com.example.Plain import Plain",

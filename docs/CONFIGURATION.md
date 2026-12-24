@@ -235,6 +235,25 @@ def total(self) -> Money:
     ...
 ```
 
+### Map exceptions for verification
+
+Use `exception_map` for Java `throw` and `catch` and for comparing a reference
+exception with the Python exception. Use the full Java name for a project class.
+The built-in mappings also accept the short JDK name. An explicit qualified
+mapping takes precedence over its short alias.
+
+```toml
+[exception_map]
+IllegalArgumentException = "RuntimeError"
+"com.acme.BadPrice" = "ValueError"
+```
+
+Here `java.lang.IllegalArgumentException` maps to `RuntimeError`.
+`com.acme.IllegalArgumentException` has no mapping. A verification case that
+expects the latter stays blocked until you supply one. Verification can compare
+built-in Python exception classes and their subclasses. A mapping never imports
+a module into the replay worker.
+
 ### Drop noise annotations and imports
 
 Use `drop_annotations` and `drop_imports` for Java artifacts that have no Python meaning

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from j2py.config.default import EXCEPTION_MAP
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.facade import translate_expression
@@ -148,7 +149,18 @@ def _catch_type(parameter: JavaNode, ctx: TranslationContext) -> str:
 
 
 def _resolve_exception_type(java_type: str, ctx: TranslationContext) -> str:
-    mapped = ctx.cfg.exception_map.get(java_type)
+    bindings = ctx.name_resolver.bindings
+    imported = bindings.imported_types.get(java_type)
+    identity = java_type
+    if imported and imported.java_name:
+        identity = imported.java_name
+    elif java_type in bindings.compilation_unit_types or java_type in bindings.file_type_paths:
+        # A declared project class can shadow an implicit java.lang exception.
+        identity = f"{bindings.package_name}.{java_type}"
+    mapped = ctx.cfg.effective_exception_map().get(identity)
+    if mapped is None and java_type not in EXCEPTION_MAP:
+        # Keep explicit short project mappings for unqualified throw/catch syntax.
+        mapped = ctx.cfg.exception_map.get(java_type)
     if mapped is not None:
         return mapped
     raw_name = java_type.rsplit(".", 1)[-1]
@@ -162,7 +174,11 @@ def _catch_java_types(parameter: JavaNode) -> list[str]:
     catch_type = first_child_by_type(parameter, "catch_type")
     if catch_type is None:
         return []
-    types = [child.text for child in catch_type.named_children if child.type == "type_identifier"]
+    types = [
+        child.text
+        for child in catch_type.named_children
+        if child.type in ("type_identifier", "scoped_type_identifier")
+    ]
     return types or [catch_type.text]
 
 

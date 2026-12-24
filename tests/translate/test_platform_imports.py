@@ -107,6 +107,7 @@ def test_platform_import_bindings_do_not_request_java_module_imports() -> None:
     bindings = imported_type_bindings(parsed, CFG)
 
     assert bindings["Comparator"] == TypeBinding(
+        java_name="java.util.Comparator",
         raw_name="Comparator",
         python_name="Comparator",
         import_line="from j2py_runtime import Comparator",
@@ -118,6 +119,7 @@ def test_platform_import_bindings_do_not_request_java_module_imports() -> None:
     )
     assert bindings["NativeDetector"].source == "external_placeholder"
     assert bindings["ProjectType"] == TypeBinding(
+        java_name="com.example.ProjectType",
         raw_name="ProjectType",
         python_name="ProjectType",
         import_line="from com.example.ProjectType import ProjectType",

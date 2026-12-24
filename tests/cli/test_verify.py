@@ -601,3 +601,11 @@ def test_verify_same_class_name_in_distinct_packages(tmp_path: Path) -> None:
     assert [r["method"] for r in rows] == ["domain.Calc.size(int)", "tools.Calc.size(int)"]
     for row in rows:
         assert (export / row["bundle"] / "replay.py").is_file()
+
+
+def test_verify_static_config_never_imports_python(tmp_path: Path) -> None:
+    java = _java(tmp_path)
+    config = tmp_path / "config.py"
+    config.write_text("raise AssertionError('must not be imported')\n")
+    result = _run(java, "--config", config)
+    assert result.exit_code == 2 and "TOML or YAML" in result.output

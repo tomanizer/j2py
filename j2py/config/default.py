@@ -72,29 +72,31 @@ COLLECTION_MAP: dict[str, str] = {
 # Exception type mappings
 # ---------------------------------------------------------------------------
 
-EXCEPTION_MAP: dict[str, str] = {
-    "Exception": "Exception",
-    "RuntimeException": "Exception",
-    "IllegalArgumentException": "ValueError",
-    "IllegalStateException": "RuntimeError",
-    "NullPointerException": "AttributeError",
-    "IndexOutOfBoundsException": "IndexError",
-    "ArrayIndexOutOfBoundsException": "IndexError",
-    "StringIndexOutOfBoundsException": "IndexError",
-    "ClassCastException": "TypeError",
-    "ArithmeticException": "ArithmeticError",
-    "UnsupportedOperationException": "NotImplementedError",
-    "IOException": "OSError",
-    "SQLException": "OSError",
-    "FileNotFoundException": "FileNotFoundError",
-    "InterruptedException": "InterruptedError",
-    "NumberFormatException": "ValueError",
-    "StackOverflowError": "RecursionError",
-    "OutOfMemoryError": "MemoryError",
-    "AssertionError": "AssertionError",
-    "CloneNotSupportedException": "NotImplementedError",
-    "NoSuchElementException": "StopIteration",
+JDK_EXCEPTION_MAP: dict[str, str] = {
+    "java.lang.Exception": "Exception",
+    "java.lang.RuntimeException": "Exception",
+    "java.lang.IllegalArgumentException": "ValueError",
+    "java.lang.IllegalStateException": "RuntimeError",
+    "java.lang.NullPointerException": "AttributeError",
+    "java.lang.IndexOutOfBoundsException": "IndexError",
+    "java.lang.ArrayIndexOutOfBoundsException": "IndexError",
+    "java.lang.StringIndexOutOfBoundsException": "IndexError",
+    "java.lang.ClassCastException": "TypeError",
+    "java.lang.ArithmeticException": "ArithmeticError",
+    "java.lang.UnsupportedOperationException": "NotImplementedError",
+    "java.io.IOException": "OSError",
+    "java.sql.SQLException": "OSError",
+    "java.io.FileNotFoundException": "FileNotFoundError",
+    "java.lang.InterruptedException": "InterruptedError",
+    "java.lang.NumberFormatException": "ValueError",
+    "java.lang.StackOverflowError": "RecursionError",
+    "java.lang.OutOfMemoryError": "MemoryError",
+    "java.lang.AssertionError": "AssertionError",
+    "java.lang.CloneNotSupportedException": "NotImplementedError",
+    "java.util.NoSuchElementException": "StopIteration",
 }
+# The user configuration continues to accept short JDK names.
+EXCEPTION_MAP = {java.rpartition(".")[2]: python for java, python in JDK_EXCEPTION_MAP.items()}
 
 # ---------------------------------------------------------------------------
 # Literal token replacements
