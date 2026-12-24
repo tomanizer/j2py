@@ -557,9 +557,26 @@ coverage, incremental state and human review decisions, and changes none of them
 Only `--dependency` sources are resolved. An incomplete dependency closure can block
 the method even when individual inputs match. Instance methods are not listed.
 
-For `CharUtils`, inspect each `toChar` overload separately. For example, the Java
-`toChar(String)` should return the first UTF-16 unit of `"\ud83d\ude00"`. A Python
-result containing the whole code point would be a concrete divergence.
+For `CharUtils`, inspect each `toChar` overload separately. Java expects the first
+UTF-16 unit `d83d` for `toChar("\ud83d\ude00")`. Python sees one code point.
+The vendored `_j2py_is_char` guard rejects that pair as a `char` and accepts a
+lone surrogate (#903, [ADR 0028](decisions/0028-java-boundary-operations.md)).
+A one-unit `String` and a Java `char` can still look identical at runtime.
+Check the selected overload against an independent example.
+
+The small fixture isolates this distinction without any project dependencies.
+
+```bash
+j2py verify tests/fixtures/java/Utf16Overload.java --execute --jvm-reference \
+  --export-tests /tmp/j2py-utf16
+pytest --import-mode=importlib /tmp/j2py-utf16/Utf16Overload.*/replay.py
+```
+
+Its string overload matches nine JVM boundaries including the pair. The primitive
+overload matches ten. On the full `CharUtils` source, the same string can reach
+`Validate.notEmpty` or `StringUtils.isEmpty`. Without the corresponding
+`--dependency` the input stays blocked. Correct dispatch alone cannot establish
+a match.
 
 ### Verify one method
 

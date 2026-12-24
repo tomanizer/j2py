@@ -766,13 +766,7 @@ def _manual_dispatch_overload(
     fallback_params = "*args: object" if is_static else "self, *args: object"
     if branch_targets:
         char_dispatch = _manual_char_string_erasure_dispatcher(
-            members,
-            branch_targets,
-            context.cfg,
-            name=context.name,
-            is_static=is_static,
-            return_type=fallback_return,
-            containing_class_name=context.containing_class_name,
+            members, branch_targets, context, is_static=is_static, return_type=fallback_return
         )
         if char_dispatch is not None:
             for member in members:
@@ -953,17 +947,15 @@ def _manual_dispatch_reason(name: str, classification: OverloadClassification) -
 def _manual_char_string_erasure_dispatcher(
     members: list[JavaNode],
     targets: list[JavaOverloadCallTarget],
-    cfg: TranslationConfig,
+    context: _OverloadContext,
     *,
-    name: str,
     is_static: bool,
     return_type: str,
-    containing_class_name: str,
 ) -> list[str] | None:
     """Route char/Character/String erasure collisions through emitted helpers."""
     if len(members) != len(targets):
         return None
-    params_by_member = [parameter_infos(member, cfg) for member in members]
+    params_by_member = [parameter_infos(member, context.cfg) for member in members]
     if any(any(param.is_spread for param in params) for params in params_by_member):
         return None
     if not _is_char_string_erasure_group(params_by_member):
@@ -971,10 +963,20 @@ def _manual_char_string_erasure_dispatcher(
     if not _character_wrappers_are_reviewable(members, params_by_member):
         return None
 
+    if any(
+        param.java_type.rsplit(".", 1)[-1] in {"char", "Character"}
+        for params in params_by_member
+        for param in params
+    ):
+        context.diagnostics.imports.need_line("from j2py_runtime import _j2py_is_char")
+
+    name = context.name
     entries = list(zip(members, targets, params_by_member, strict=True))
     lines: list[str] = []
     if is_static:
-        lines.append("    @staticmethod  # type: ignore[misc]")
+        lines.append(
+            "    @staticmethod  # type: ignore[misc]  # positional dispatcher for named stubs"
+        )
         signature = f"def {name}(*args: object) -> {return_type}:"
     else:
         signature = f"def {name}(self, *args: object) -> {return_type}:"
@@ -992,7 +994,7 @@ def _manual_char_string_erasure_dispatcher(
                     target,
                     params,
                     is_static=is_static,
-                    owner=containing_class_name,
+                    owner=context.containing_class_name,
                 )
                 lines.append(f"{indent}if {condition}:")
                 lines.append(f"{indent}    return {helper_call}")
@@ -1009,7 +1011,7 @@ def _manual_char_string_erasure_dispatcher(
                 target,
                 params,
                 is_static=is_static,
-                owner=containing_class_name,
+                owner=context.containing_class_name,
             )
             lines.append(f"{indent}if {condition}:")
             lines.append(f"{indent}    return {helper_call}")
@@ -1071,19 +1073,21 @@ def _char_erasure_condition(
     nullable: bool,
     require_none: bool,
 ) -> str | None:
+    if require_none and nullable and len(params) == 1:
+        # The caller has already selected the single nullable reference.
+        return "len(args) == 1 and args[0] is None"
     parts = [f"len(args) == {len(params)}"]
     none_checks: list[str] = []
     for index, param in enumerate(params):
         simple = param.java_type.rsplit(".", 1)[-1]
         arg = f"args[{index}]"
-        if simple == "char":
-            parts.append(f"isinstance({arg}, str) and len({arg}) == 1")
-        elif simple == "Character":
-            if nullable:
-                parts.append(f"({arg} is None or (isinstance({arg}, str) and len({arg}) == 1))")
+        if simple in {"char", "Character"}:
+            check = f"_j2py_is_char({arg})"
+            if simple == "Character" and nullable:
+                parts.append(f"({arg} is None or {check})")
                 none_checks.append(f"{arg} is None")
             else:
-                parts.append(f"isinstance({arg}, str) and len({arg}) == 1")
+                parts.append(check)
         elif simple == "String":
             if nullable:
                 parts.append(f"({arg} is None or isinstance({arg}, str))")

@@ -173,11 +173,7 @@ def _strip_java_type_annotations(java_type: str) -> str:
     return re.sub(r"@\w+(?:\([^)]*\))?\s*", "", java_type).strip()
 
 
-_CHAR_GUARD = DispatchGuard(
-    "char",
-    50,
-    "isinstance({arg}, str) and len({arg}) == 1",
-)
+_CHAR_GUARD = DispatchGuard("char", 50, "_j2py_is_char({arg})")
 
 _JAVA_SIMPLE_GUARDS: dict[str, DispatchGuard] = {
     "Character": _CHAR_GUARD,
@@ -198,10 +194,7 @@ _JAVA_ARRAY_ELEMENT_GUARDS: dict[str, DispatchGuard] = {
     "char": DispatchGuard(
         "list:char",
         41,
-        (
-            "isinstance({arg}, list) and "
-            "all(isinstance(value, str) and len(value) == 1 for value in {arg})"
-        ),
+        "isinstance({arg}, list) and all(_j2py_is_char(value) for value in {arg})",
     ),
     "String": DispatchGuard(
         "list:str",

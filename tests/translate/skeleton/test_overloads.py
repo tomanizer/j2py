@@ -69,7 +69,8 @@ def test_value_dispatch_routes_null_to_reference_overload() -> None:
     )
 
     assert coverage == 1.0
-    assert "if len(args) == 1 and (args[0] is None or isinstance(args[0], str))" in python_source
+    assert "if len(args) == 1 and args[0] is None:" in python_source
+    assert "if len(args) == 1 and isinstance(args[0], str):" in python_source
     namespace: dict[str, object] = {}
     exec(compile(python_source, "<translated>", "exec"), namespace)
     assert namespace["NullableDispatch"]().pick(None) is None  # type: ignore[index,operator]
@@ -629,8 +630,7 @@ def test_forwarded_null_varargs_default_preserves_explicit_empty_array() -> None
     assert "_j2py_delimiters_omitted = len(delimiters) == 0" in python_source
     assert "if _j2py_delimiters_omitted:" in python_source
     assert_valid_python(python_source)
-    namespace: dict[str, object] = {}
-    exec(compile(python_source, "<words>", "exec"), namespace)
+    namespace = assert_module_executes(python_source)
     words = namespace["Words"]
     assert words.run_default() == "default"  # type: ignore[attr-defined]
     assert words.run_empty() == "empty"  # type: ignore[attr-defined]
@@ -682,8 +682,7 @@ def test_forwarded_varargs_parameter_preserves_null_and_empty_array() -> None:
     assert "from j2py_runtime import _j2py_null_varargs" in python_source
     assert "delimiters[0] is _j2py_null_varargs" in python_source
     assert_valid_python(python_source)
-    namespace: dict[str, object] = {}
-    exec(compile(python_source, "<words>", "exec"), namespace)
+    namespace = assert_module_executes(python_source)
     words = namespace["Words"]
     assert words.run_default() == "default"  # type: ignore[attr-defined]
     assert words.run_empty() == "empty"  # type: ignore[attr-defined]
@@ -727,8 +726,7 @@ def test_parenthesized_forwarded_varargs_parameter_spreads_elements() -> None:
     assert coverage == 1.0
     assert "Words.join(value, delimiters)" in python_source
     assert_valid_python(python_source)
-    namespace: dict[str, object] = {}
-    exec(compile(python_source, "<words>", "exec"), namespace)
+    namespace = assert_module_executes(python_source)
     words = namespace["Words"]
     assert words.run_default() == "empty"  # type: ignore[attr-defined]
     assert words.run_empty() == "empty"  # type: ignore[attr-defined]
@@ -1057,15 +1055,71 @@ def test_append_char_string_overload_uses_value_dispatcher() -> None:
     assert result.source.count("    @overload") == 2
     assert "def append(self, builder: StringBuilder, value: str) -> Self:" in result.source
     assert "def append(self, *args: object) -> Self:" in result.source
-    assert (
-        "if len(args) == 2 and isinstance(args[1], str) and len(args[1]) == 1:"
-    ) in result.source
+    assert "if len(args) == 2 and _j2py_is_char(args[1]):" in result.source
     assert "if len(args) == 2 and isinstance(args[1], str):" in result.source
     assert "builder.add_char(value)" in result.source
     assert "builder.add_string(value)" in result.source
     assert "overloaded method append requires manual dispatch" not in result.source
     assert "NotImplementedError" not in result.source
     assert_valid_python(result.source)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("\x00", "char"),
+        ("A", "char"),
+        ("\ud800", "char"),
+        ("\udfff", "char"),
+        ("\uffff", "char"),
+        ("\U00010000", "string"),
+        ("\U0010ffff", "string"),
+        ("\ud83d\ude00", "string"),
+        ("two", "string"),
+        ("", "string"),
+    ],
+)
+def test_char_guards_require_one_utf16_unit(value: str, expected: str) -> None:
+    source, coverage = translate_source("""
+        public class Units {
+            public static String kind(char value) { return "char"; }
+            public static String kind(String value) { return "string"; }
+            public static String boxed(Character value) { return "char"; }
+            public static String boxed(String value) { return "string"; }
+            public static String array(char[] values) { return "char"; }
+            public static String array(String[] values) { return "string"; }
+            public static String spread(char... values) { return "char"; }
+            public static String spread(String... values) { return "string"; }
+        }
+    """)
+    assert coverage == 1.0
+    namespace = assert_module_executes(source)
+    units = namespace["Units"]
+    assert units.kind(value) == expected
+    assert units.boxed(value) == expected
+    assert units.array(["a", value]) == expected
+    assert units.spread("a", value) == expected
+    assert units.spread(["a", value]) == expected
+
+
+def test_char_erasure_helpers_preserve_null_and_reject_supplementary_chars() -> None:
+    source, coverage = translate_source("""
+        public class Units {
+            public static char first(char value) { return value; }
+            public static char first(Character value) {
+                return value == null ? 'n' : value.charValue();
+            }
+            public static char first(String value) { return 's'; }
+        }
+    """)
+    assert coverage == 1.0
+    assert "_j2py_overload_first_" in source
+    namespace = assert_module_executes(source)
+    first = namespace["Units"].first
+    assert first(None) == "n"
+    assert first("A") == "A"
+    assert first("\ud800") == "\ud800"
+    assert first("\U0001f600") == "s"
 
 
 def test_array_and_string_overloads_use_distinct_value_guards() -> None:
@@ -1089,13 +1143,12 @@ def test_array_and_string_overloads_use_distinct_value_guards() -> None:
     assert "def kind(value: list[str]) -> str: ..." in result.source
     assert (
         "if len(args) == 1 and isinstance(args[0], list) and all("
-        "isinstance(value, str) and len(value) == 1 for value in args[0]):"
+        "_j2py_is_char(value) for value in args[0]):"
     ) in result.source
     assert "if len(args) == 1 and isinstance(args[0], str):" in result.source
-    assert "len(args) == 1 and isinstance(args[0], str) and len(args[0]) == 1" not in result.source
+    assert "len(args) == 1 and _j2py_is_char(args[0])" not in result.source
     assert_valid_python(result.source)
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<array-dispatch>", "exec"), namespace)
+    namespace = assert_module_executes(result.source)
     array_dispatch = namespace["ArrayDispatch"]
     assert array_dispatch.kind(["a"]) == "chars"  # type: ignore[attr-defined]
     assert array_dispatch.kind("a") == "string"  # type: ignore[attr-defined]
@@ -1126,8 +1179,7 @@ def test_nullable_char_array_overload_dispatch_accepts_none() -> None:
     assert "args[1] is None" in python_source
     assert "chr(code_point).isspace()" in python_source
     assert_valid_python(python_source)
-    namespace: dict[str, object] = {}
-    exec(compile(python_source, "<delimiters>", "exec"), namespace)
+    namespace = assert_module_executes(python_source)
     delimiters = namespace["Delimiters"]
     assert delimiters.is_delimiter(" ", None) is True  # type: ignore[attr-defined]
     assert delimiters.is_delimiter(".", None) is False  # type: ignore[attr-defined]
@@ -1153,15 +1205,14 @@ def test_char_and_byte_array_overloads_use_element_shape_guards() -> None:
     assert result.coverage == 1.0
     assert not result.diagnostics.unhandled
     assert "overloaded method kind requires manual dispatch" not in result.source
-    char_array_guard = "all(isinstance(value, str) and len(value) == 1 for value in args[0])"
+    char_array_guard = "all(_j2py_is_char(value) for value in args[0])"
     assert char_array_guard in result.source
     assert (
         "all(isinstance(value, int) and not isinstance(value, bool) for value in args[0])"
         in result.source
     )
     assert_valid_python(result.source)
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<array-dispatch>", "exec"), namespace)
+    namespace = assert_module_executes(result.source)
     array_dispatch = namespace["ArrayDispatch"]
     assert array_dispatch.kind(["a"]) == "chars"  # type: ignore[attr-defined]
     assert array_dispatch.kind([1]) == "bytes"  # type: ignore[attr-defined]
@@ -1195,8 +1246,8 @@ def test_void_array_overload_branch_returns_after_delegation() -> None:
     assert "isinstance(args[3], bool) and isinstance(args[4], list)" in result.source
     assert "isinstance(args[3], list)" in result.source
     assert "isinstance(args[4], list)" in result.source
-    alphabet_guard = "all(isinstance(value, str) and len(value) == 1 for value in args[3])"
-    out_guard = "all(isinstance(value, str) and len(value) == 1 for value in args[4])"
+    alphabet_guard = "all(_j2py_is_char(value) for value in args[3])"
+    out_guard = "all(_j2py_is_char(value) for value in args[4])"
     assert alphabet_guard in result.source
     assert out_guard in result.source
     expected_call = (
@@ -1205,10 +1256,9 @@ def test_void_array_overload_branch_returns_after_delegation() -> None:
         "            return None"
     )
     assert expected_call in result.source
-    assert "isinstance(args[4], str) and len(args[4]) == 1" not in result.source
+    assert "_j2py_is_char(args[4])" not in result.source
     assert_valid_python(result.source)
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<array-dispatch>", "exec"), namespace)
+    namespace = assert_module_executes(result.source)
     array_dispatch = namespace["ArrayDispatch"]
     out = ["?"]
     assert array_dispatch.encode([1], 0, 1, True, out, 0) is None  # type: ignore[attr-defined]
@@ -1708,7 +1758,7 @@ def test_comparison_collapse_tolerates_comments_braceless_if_and_parens() -> Non
             (
                 "def to_int_value(ch: str) -> int:",
                 "def to_int_value(ch: str, default_value: int) -> int:",
-                "isinstance(args[0], str) and len(args[0]) == 1",
+                "_j2py_is_char(args[0])",
             ),
         ),
         (
@@ -2023,8 +2073,7 @@ def test_char_utils_three_way_overloads_keep_review_stubs_with_value_dispatch() 
     assert "@overloaded" not in result.source
     assert "requires manual dispatch" not in result.source
     assert_valid_python(result.source)
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<char>", "exec"), namespace)
+    namespace = assert_module_executes(result.source)
     char_utils = namespace["CharUtils"]
     assert char_utils.to_int_value("a") == "a"  # type: ignore[attr-defined]
     assert char_utils.to_int_value("b", 9) == 9  # type: ignore[attr-defined]
@@ -2050,8 +2099,7 @@ def test_nullable_character_wrapper_overloads_collapse_to_value_dispatch() -> No
     assert "requires manual dispatch" not in result.source
     assert "NotImplementedError" not in result.source
     assert_valid_python(result.source)
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<char>", "exec"), namespace)
+    namespace = assert_module_executes(result.source)
     char_utils = namespace["CharUtils"]
     assert char_utils.to_string("A") == "A"  # type: ignore[attr-defined]
     assert char_utils.to_string(None) is None  # type: ignore[attr-defined]

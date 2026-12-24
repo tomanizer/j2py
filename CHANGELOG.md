@@ -41,6 +41,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `tools/harvest/` to `j2py/equivalence/` (#889).
 
 ### Fixed
+- Overload guards for `char`, `Character`, `char[]` elements and character
+  varargs now require exactly one UTF-16 unit. A supplementary code point
+  selects the string branch. Isolated surrogates remain valid (#903).
 - `j2py verify` counts distinct typed inputs across reviewed and generated cases
   and keeps every attempt. Method selection respects array declarators and static
   interface methods. Files with parse errors, including missing tokens, or invalid

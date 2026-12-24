@@ -224,7 +224,9 @@ def _value_dispatch_header(
         python_name_override=python_name_override,
     )
     if is_static:
-        lines.append("    @staticmethod  # type: ignore[misc]")
+        lines.append(
+            "    @staticmethod  # type: ignore[misc]  # positional dispatcher for named stubs"
+        )
     dispatch_return = _value_dispatch_return_type(
         members,
         cfg,
@@ -378,6 +380,8 @@ def _value_dispatch_guard_branches(
 ) -> list[str]:
     lines: list[str] = []
     for _, (member, params, guards) in ordered:
+        if any(guard.key in {"char", "list:char"} for guard in guards):
+            branch_context.diagnostics.imports.need_line("from j2py_runtime import _j2py_is_char")
         condition = value_dispatch_condition(guards, params)
         lines.append(f"        if {condition}:")
         lines.extend(value_dispatch_assignments(params, member=member, indent="            "))
@@ -399,11 +403,13 @@ def _value_dispatch_null_condition(
 
     Java overload resolution can route ``null`` to reference-typed overloads, while
     Python's normal value guards intentionally keep ``String`` as ``str`` and
-    ``Character`` as a one-character ``str``. This branch preserves that null path
+    ``Character`` as one UTF-16 unit. This branch preserves that null path
     without weakening the ordinary non-null guards.
     """
     if any(param.is_spread for param in params):
         return None
+    if len(params) == 1 and _is_nullable_reference_param(params[0]):
+        return "len(args) == 1 and args[0] is None"
     parts = [f"len(args) == {len(params)}"]
     none_checks: list[str] = []
     for index, (param, guard) in enumerate(zip(params, guards, strict=True)):

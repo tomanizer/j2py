@@ -30,7 +30,7 @@ import inspect
 import threading
 import weakref
 from collections.abc import Callable, Iterable, Iterator, MutableSet
-from typing import Any, ClassVar, Generic, NoReturn, Protocol, TypeVar, cast
+from typing import Any, ClassVar, Generic, NoReturn, Protocol, TypeGuard, TypeVar, cast
 
 _T_contra = TypeVar("_T_contra", contravariant=True)
 _T = TypeVar("_T")
@@ -52,6 +52,7 @@ __all__ = [
     "_j2py_arraycopy",
     "_j2py_decode_int",
     "_j2py_signed",
+    "_j2py_is_char",
     "_j2py_utf16_length",
     "_j2py_utf16_char",
     "_j2py_utf16_point",
@@ -366,6 +367,11 @@ def _utf16_bytes(value: str) -> bytes:
     if value is None:
         raise TypeError("null string")
     return str(value).encode("utf-16-le", errors="surrogatepass")
+
+
+def _j2py_is_char(value: object) -> TypeGuard[str]:
+    """A Java char is one UTF-16 unit, including a possible unpaired surrogate."""
+    return isinstance(value, str) and len(value) == 1 and ord(value) <= 0xFFFF
 
 
 def _j2py_utf16_length(value: str) -> int:
