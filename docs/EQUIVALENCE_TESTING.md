@@ -440,7 +440,19 @@ Each case retains `signature_id`, `input_id`, `expected_id` and `case_id`.
 The actual Python outcome has its own `observed_id`, computed from
 `python_outcome`. A failed comparison can still have an observation. There is
 no observed ID for a refused call or timeout. The static freshness check verifies
-the retained point IDs against their typed data.
+the retained point IDs against their typed data. It recomputes the implementation
+ID from the source and dependency digests and checks the run key on every saved
+point, domain and counterexample (#929).
+
+Each exported row also has an `attempt_digest`. This covers details that cannot
+be reconstructed from a compressed domain, such as counts and the observed
+outcome digest. For `J(x) = json.dumps(x, sort_keys=True)`, use
+`H("record", J(cases.json))` on the parsed record, then
+`H("attempt", [record ID, decimal row index, J(row without attempt_digest)])`.
+The index is a decimal string starting at zero. Object key order and indentation
+can change. The random `attempt_id` leaves the stable case and run keys
+unchanged. These checks detect mixed or damaged records. Anyone who edits
+the records can regenerate the digests. Only run trusted bundles.
 
 Store immutable attempts with a unique attempt ID, run key, component digests,
 case reference, observed outcome or blocking reason, and runner provenance.
@@ -794,10 +806,13 @@ uv run python tools/harvest/harvest_equivalence_tests.py \
 | `jvm-driver-changed` | The Java driver or capture code |
 | `jvm-classpath-*`, `jvm-sourcepath-*` | Missing, invalid, indirect, reordered or changed search inputs |
 | `reference-unavailable`, `reference-missing` | No usable reference for the supplied JVM inputs |
-| `attempts-changed` | Missing attempt rows or cases inconsistent with those rows |
+| `attempts-changed` | Missing, malformed or inconsistent attempts, including a row from a different implementation or an edited domain summary |
 
 Exit 0 means current and 1 means stale. Treat every case of a stale bundle as
 `untested` and export a new bundle. The check never edits the old one.
+A bundle made before attempt digests were recorded needs a fresh export.
+Its original `replay.py` can still run independently on the saved sources.
+Replay alone cannot detect a change to Java outside that bundle.
 
 #### Dependencies
 

@@ -46,6 +46,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `tools/harvest/` to `j2py/equivalence/` (#889).
 
 ### Fixed
+- `--check-evidence` now rejects observations from a different implementation,
+  missing run keys and edits to a saved result or domain summary. Re-export older
+  bundles to check freshness with this version. Their standalone tests still run
+  against the retained code (#929).
 - Method verification blocks uses of runtime placeholders such as
   `ObjectName.getInstance`, even when a `catch` or `finally` returns the
   expected value. Standalone replay identifies the missing member (#916).
