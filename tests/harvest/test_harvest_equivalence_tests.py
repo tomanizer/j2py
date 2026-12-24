@@ -1233,6 +1233,16 @@ def _verify(monkeypatch, tmp_path: Path, target: str, selector: str, cases: Path
     return code, bundle, json.loads((bundle / "attempts.json").read_bytes())
 
 
+def test_only_distinct_matched_primitive_inputs_can_exhaust_a_domain() -> None:
+    off, on = [["boolean", "false"]], [["boolean", "true"]]
+    matched = [{"state": "match"}] * 2
+    covered = method_replay._covered_domain
+    assert covered(["boolean"], [[off], [on]], matched)
+    assert not covered(["boolean"], [[off], [off]], matched)
+    assert not covered(["boolean"], [[off], [on]], [matched[0], {"state": "untested"}])
+    assert not covered(["Boolean"], [[off], [on]], matched)
+
+
 def test_overload_with_thrown_outcomes_matches_every_char(monkeypatch, tmp_path: Path) -> None:
     code, bundle, rows = _verify(
         monkeypatch, tmp_path, "CharUtils", "toIntValue(char)", _CASES / "CharUtils.toIntValue.json"
@@ -1240,6 +1250,8 @@ def test_overload_with_thrown_outcomes_matches_every_char(monkeypatch, tmp_path:
     assert code == 0 and {row["state"] for row in rows} == {"match"}
     assert [row["observed"][-1] for row in rows[:10]] == [str(n) for n in range(10)]
     assert sum(row["count"] for row in rows[10:]) == 65526
+    # The other overloads need StringUtils and Validate. Every char ran without them.
+    assert all("unresolved" not in row for row in rows)
     assert rows[10]["expected"] == ["throw", "java.lang.IllegalArgumentException"]
     assert _run_replay(bundle).returncode == 0
 
@@ -1412,6 +1424,20 @@ def test_arrays_collections_and_boxed_values_match(
     code, bundle, rows = _verify(monkeypatch, tmp_path, "Bag", method, cases, str(java))
     assert code == 0 and rows[0]["state"] == "match" and rows[0]["observed"] == expected
     assert _run_replay(bundle).returncode == 0
+
+
+def test_blocked_points_cannot_hide_a_divergence_later_in_a_domain(
+    monkeypatch, tmp_path: Path
+) -> None:
+    cases = [{"domain": [["int", "-8", "1"]], "expected": ["return", "int", "0"]}]
+    java, reviewed = _bag(tmp_path, "pick", "(I)I", cases)
+    code, _, rows = _verify(monkeypatch, tmp_path, "Bag", "pick", reviewed, str(java))
+    assert code == 1 and rows[0]["states"] == {"blocked": 9, "divergent": 1}
+    examples = rows[0]["counterexamples"]
+    assert len(examples) == method_replay.COUNTEREXAMPLES
+    assert examples[0]["inputs"] == [["int", "1"]]
+    assert examples[0]["observed"] == ["return", "int", "1"]
+    assert examples[1]["reason"] == "dependency:demo.Other"
 
 
 def test_exception_policy_and_lazy_dependencies(monkeypatch, tmp_path: Path) -> None:
@@ -1621,7 +1647,8 @@ def test_generated_boundaries_are_untested_and_labelled(
     assert outcomes["d800"] == ["throw", "builtins.ValueError"]
     record = json.loads((bundle / "cases.json").read_bytes())
     assert record["generated"]["sampled"] == "false"
-    assert _run_replay(bundle).returncode == 0
+    replay = _run_replay(bundle)
+    assert replay.returncode == 0 and "1 skipped" in replay.stdout
 
     # Generated cases must be exactly what the recorded generator derives.
     record["cases"][0]["inputs"] = [["char", "0031"]]

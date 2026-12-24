@@ -9,14 +9,20 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 from j2py.config.loader import TranslationConfig
 from j2py.equivalence import method_replay
-from j2py.parse.java_ast import JavaNode, ParsedFile
+from j2py.parse.java_ast import JavaNode, ParsedFile, parse_file
+from j2py.translate.name_resolution import is_static_import, java_import_name
 from j2py.translate.node_utils import first_child_by_type
-from j2py.translate.rules.naming import translate_method_name
+from j2py.translate.rules.naming import (
+    translate_class_name,
+    translate_field_name,
+    translate_method_name,
+)
 
 STATES = ("verified", "divergent", "blocked", "untested")
 SUMMARY_SCHEMA = "j2py.verification.v1"
@@ -57,7 +63,7 @@ def _is_static_method_declaration(method: JavaNode) -> bool:
 
 
 def _target_class_node(root: JavaNode, *, target_class: str) -> JavaNode | None:
-    for class_node in root.find_all("class_declaration", "interface_declaration"):
+    for class_node in root.children_by_type("class_declaration", "interface_declaration"):
         name_node = class_node.child_by_field("name") or first_child_by_type(
             class_node, "identifier", "type_identifier"
         )
@@ -166,6 +172,49 @@ def reviewed_cases(path: Path, *, signature: str, java_digest: str) -> list[dict
     return cases
 
 
+def _qualified_references(
+    parsed: ParsedFile, owners: set[str], cfg: TranslationConfig
+) -> dict[str, list[str]]:
+    """Keep original Java owners for each emitted method or field in the slice."""
+    imports: dict[str, str] = {}
+    for node in parsed.root.children_by_type("import_declaration"):
+        if first_child_by_type(node, "asterisk"):
+            continue
+        name = java_import_name(node)
+        prefix, _, simple = name.rpartition(".")
+        imports[simple] = prefix if is_static_import(node) else name
+
+    references: dict[str, set[str]] = {}
+    for cls in parsed.root.children_by_type("class_declaration", "interface_declaration"):
+        body, owner = cls.child_by_field("body"), cls.child_by_field("name")
+        if body is None or owner is None:
+            continue
+        for member in body.named_children:
+            method = member.type == "method_declaration"
+            parts = [member] if method else member.children_by_type("variable_declarator")
+            for part in parts:
+                name_node = part.child_by_field("name")
+                if name_node is None:
+                    continue
+                name = (
+                    translate_method_name(name_node.text, snake_case=cfg.snake_case_methods)
+                    if method
+                    else translate_field_name(name_node.text, snake_case=cfg.snake_case_fields)
+                )
+                key = f"{translate_class_name(owner.text)}.{name}"
+                for use in part.find_all("method_invocation", "field_access"):
+                    receiver = use.child_by_field("object")
+                    if receiver is not None:
+                        raw = "".join(receiver.text.split())
+                        java = imports.get(raw, raw)
+                    else:
+                        called = use.child_by_field("name")
+                        java = imports.get(called.text, "") if called else ""
+                    if "." in java and java.rpartition(".")[2] in owners:
+                        references.setdefault(key, set()).add(java)
+    return {key: sorted(names) for key, names in references.items()}
+
+
 def verify_method(
     *,
     signature: str,
@@ -197,7 +246,9 @@ def verify_method(
 
     _, params, returns = method_replay.parse_signature(signature)
     target_class = signature.partition("#")[0].rpartition(".")[2]
-    python_name = translate_method_name(signature.partition("#")[2].partition("(")[0])
+    python_name = translate_method_name(
+        signature.partition("#")[2].partition("(")[0], snake_case=cfg.snake_case_methods
+    )
     java_digest = hashlib.sha256(fixture_path.read_bytes()).hexdigest()
     cases = list(cases or [])
     if reviewed is not None:
@@ -209,6 +260,22 @@ def verify_method(
     if not cases:
         raise ValueError(f"no literal, reviewed or generated case for {signature}")
     dependencies = dependencies or []
+    manifest = []
+    owners = {target_class}
+    for path in dependencies:
+        if path.stem in owners:
+            raise ValueError(f"duplicate dependency {path.stem}")
+        owners.add(path.stem)
+    references = (
+        _qualified_references(parse_file(fixture_path), owners, cfg) if dependencies else {}
+    )
+    for path in dependencies:
+        parsed = parse_file(path)
+        if parsed.has_errors:
+            raise ValueError(f"dependency:{path.stem}:java-parse-error")
+        references.update(_qualified_references(parsed, owners, cfg))
+        qualified = _target_class_fqn(parsed, target_class=path.stem)
+        manifest.append([qualified, hashlib.sha256(path.read_bytes()).hexdigest()])
     reference: dict[str, Any] | None = None
     unknown = [case for case in cases if case["expected"] == method_replay.UNKNOWN]
     if jvm is not None and unknown:
@@ -233,17 +300,12 @@ def verify_method(
     for case in cases:
         next(method_replay.expand(case, params, returns))
     files = {"translated.py": translated(fixture_path)}
-    manifest = []
     for path in dependencies:
-        name = f"dependencies/{path.stem}.py"
-        if name in files or path.stem == target_class:
-            raise ValueError(f"duplicate dependency {path.stem}")
-        files[name] = translated(path)
-        manifest.append([path.stem, hashlib.sha256(path.read_bytes()).hexdigest()])
+        files[f"dependencies/{path.stem}.py"] = translated(path)
     record: dict[str, Any] = {
         "schema": method_replay.SCHEMA,
         "signature": signature,
-        "python": [target_class, python_name],
+        "python": [translate_class_name(target_class), python_name],
         "java_sha256": java_digest,
         "dependencies": manifest,
         "exceptions": sorted([java, python] for java, python in EXCEPTION_MAP.items()),
@@ -252,6 +314,8 @@ def verify_method(
         ),
         "cases": cases,
     }
+    if references:
+        record["java_references"] = references
     if summary:
         record["generated"] = summary
     if reference:
@@ -280,9 +344,12 @@ def method_state(attempts: list[dict[str, Any]]) -> tuple[str, dict[str, int]]:
     for attempt in attempts:
         for state, count in attempt.get("states", {attempt["state"]: 1}).items():
             counts[state] = counts.get(state, 0) + count
-    for state, label in (("divergent", "divergent"), ("blocked", "blocked"), ("match", "verified")):
-        if counts.get(state):
-            return label, counts
+    if counts.get("divergent"):
+        return "divergent", counts
+    if counts.get("blocked") or any(a.get("unresolved") for a in attempts):
+        return "blocked", counts
+    if counts.get("match"):
+        return "verified", counts
     return "untested", counts
 
 
@@ -300,7 +367,9 @@ def check_evidence(
     from j2py.translate.runtime import runtime_module_source
 
     record = json.loads((bundle / "cases.json").read_bytes())
-    if record.get("schema") != method_replay.SCHEMA or record["python"][0] != target_class:
+    if record.get("schema") != method_replay.SCHEMA or record["python"][0] != translate_class_name(
+        target_class
+    ):
         raise ValueError(f"{bundle} is not a verification bundle for {target_class}")
 
     def digest(data: bytes) -> str:
@@ -316,7 +385,10 @@ def check_evidence(
     if translated(fixture_path) != (bundle / "translated.py").read_bytes():
         reasons.append("python-changed")
     current = {path.stem: path for path in dependencies or []}
-    recorded = dict(record.get("dependencies", []))
+    recorded = {
+        qualified.rpartition(".")[2]: checksum
+        for qualified, checksum in record.get("dependencies", [])
+    }
     for name, java_digest in recorded.items():
         if name not in current:
             reasons.append(f"dependency-missing:{name}")
@@ -416,19 +488,23 @@ def verify_files(
     ``untested``. With it, each method runs on boundary inputs and any reviewed cases,
     and gets a pytest bundle under ``export``.
     """
-    from j2py.parse.java_ast import parse_file
-
+    owners = Counter(path.stem for path in java_files)
     rows: list[dict[str, Any]] = []
     translations: dict[Path, str] = {}
     for path in java_files:
         parsed = parse_file(path)
         target_class = path.stem
         selectors = static_methods(parsed, target_class=target_class)
+        owner = (
+            _target_class_fqn(parsed, target_class=target_class)
+            if selectors and owners[target_class] > 1
+            else target_class
+        )
         names = [selector.partition("(")[0] for selector in selectors]
         for selector, name in zip(selectors, names, strict=True):
             row: dict[str, Any] = {
                 "file": str(path),
-                "method": f"{target_class}.{selector}",
+                "method": f"{owner}.{selector}",
                 "signature": None,
                 "state": "blocked",
                 "reason": None,
@@ -449,7 +525,7 @@ def verify_files(
             if export is None:
                 row.update(state="untested", reason="not-executed")
                 continue
-            label = f"{target_class}.{name}"
+            label = f"{owner}.{name}"
             reviewed = cases_dir / f"{label}.json" if cases_dir else None
             if reviewed is not None and not (
                 reviewed.is_file()
@@ -480,7 +556,8 @@ def verify_files(
                 for result in attempt.get("counterexamples", [attempt])
                 if result["state"] == "blocked"
             ]
-            untested = state == "untested"
+            if not blocked and attempts:
+                blocked = attempts[0].get("unresolved", [])
             row.update(
                 state=state,
                 reason=blocked[0] if state == "blocked" and blocked else None,
@@ -489,7 +566,7 @@ def verify_files(
                 sampled=record.get("generated", {}).get("sampled") == "true",
                 divergences=_divergences(attempts),
             )
-            if untested:
+            if state == "untested":
                 row["reason"] = "no-reference"
     totals = {state: sum(row["state"] == state for row in rows) for state in STATES}
     return {

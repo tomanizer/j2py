@@ -61,7 +61,7 @@ _BITS = {"byte": 8, "short": 16, "int": 32, "long": 64}
 _VALUE_TYPES = frozenset({*_PRIMITIVES.values()})
 _ELEMENTS = _VALUE_TYPES | {"String"}
 _NULL = ["null", None]
-ISOLATION = "slice-audit-rlimit-watchdog-v2"
+ISOLATION = "slice-audit-rlimit-watchdog-v3"
 MEMORY = 1 << 30
 MAX_MEMBERS = 256
 # Names a sliced method may use without a resolved dependency.
@@ -163,9 +163,9 @@ scope["__name__"] = "translated"
 scope["_j2py_blocked"] = refuse
 class Missing:
     def __init__(self, reason):
-        self.__dict__["reason"] = reason
-    def __getattr__(self, name):
-        refuse(self.__dict__["reason"])
+        self.reason = reason
+    def __getattribute__(self, name):
+        refuse(object.__getattribute__(self, "reason"))
 scope["_j2py_missing"] = Missing
 code = compile(job["source"], "translated-method", "exec")
 sys.addaudithook(audit)
@@ -507,13 +507,36 @@ def _class_members(cls: ast.ClassDef, name: str) -> tuple[list[ast.FunctionDef],
     return methods, constants
 
 
+def _ambiguous(methods: list[ast.FunctionDef]) -> bool:
+    # An overloaded Java method becomes typing stubs followed by one dispatcher.
+    if len(methods) < 2:
+        return False
+    if any("overload" not in [ast.unparse(d) for d in m.decorator_list] for m in methods[:-1]):
+        return True
+    # The translator deliberately emits a refusal for erased numeric widths.
+    # This is a dispatcher limitation, never a Java application exception.
+    last = methods[-1]
+    return any(
+        isinstance(n, ast.Constant) and n.value == f"{last.name} overload dispatch is ambiguous"
+        for n in ast.walk(last)
+    )
+
+
 def slice_method(
-    source: str, owner: str, name: str, dependencies: dict[str, str] | None = None
+    source: str,
+    owner: str,
+    name: str,
+    dependencies: dict[str, str] | None = None,
+    *,
+    qualified_names: dict[str, str] | None = None,
+    java_references: dict[str, list[str]] | None = None,
+    unresolved: set[str] | None = None,
 ) -> tuple[str, list[str]]:
     """Return a module holding one static method and the members it reaches.
 
     Nothing else in the generated files will run. The second value lists the
-    runtime helpers the module needs. An unresolved name raises Blocked.
+    runtime helpers the module needs. Missing imports and helper stubs are
+    also reported to the caller, even when no input took the affected path.
     """
     sources = dependencies or {}
     modules: dict[str, _Module] = {"": _Module(source)}
@@ -527,20 +550,17 @@ def slice_method(
     )
     if not target:
         raise Blocked("method-not-found")
-    # An overloaded Java method becomes typing stubs followed by one dispatcher.
-    if constants or any(
-        "overload" not in [ast.unparse(d) for d in stub.decorator_list] for stub in target[:-1]
-    ):
+    if constants or _ambiguous(target):
         raise Blocked("ambiguous-overload")
     if [ast.unparse(d) for d in target[-1].decorator_list] != ["staticmethod"]:
         raise Blocked("not-static")
     pending = [("", owner, name)]
     while pending:
         home, cls_name, member = pending.pop()
+        if homes.setdefault(cls_name, home) != home or cls_name in missing:
+            raise Blocked(f"dependency:{cls_name}:duplicate")
         if (cls_name, member) in kept:
             continue
-        if homes.setdefault(cls_name, home) != home:
-            raise Blocked(f"dependency:{cls_name}:duplicate")
         if len(kept) >= MAX_MEMBERS:
             raise Blocked("dependency-limit")
         module = modules[home]
@@ -549,6 +569,8 @@ def slice_method(
         try:
             label = f"dependency:{cls_name}.{member}"
             if methods and not constants:
+                if _ambiguous(methods):
+                    raise Blocked(f"{label}:ambiguous-overload")
                 node: ast.stmt = methods[-1]
                 if [ast.unparse(d) for d in methods[-1].decorator_list] != ["staticmethod"]:
                     raise Blocked(label)
@@ -631,6 +653,14 @@ def slice_method(
                     if not attribute:
                         raise Blocked(f"dependency:{free}")
                     there = home if free in module.classes else free if free in sources else ""
+                    if free in foreign and qualified_names is not None:
+                        # A static import or a fully qualified call can lose its
+                        # package during translation. Check both sides of the binding.
+                        for java in (java_references or {}).get(f"{cls_name}.{member}", []):
+                            if java.rpartition(".")[2] == free and java != foreign[free]:
+                                raise Blocked(f"dependency:{java}:import-mismatch")
+                        if qualified_names.get(free) != foreign[free]:
+                            raise Blocked(f"dependency:{foreign[free]}")
                     if there not in modules:
                         modules[there] = _Module(sources[there])
                     if free not in modules[there].classes:
@@ -644,7 +674,11 @@ def slice_method(
                     if not attribute or free in homes:
                         raise Blocked(f"dependency:{foreign[free]}")
                     # Only a case that reaches the missing class is blocked.
-                    missing[free] = f"dependency:{foreign[free]}"
+                    reason = f"dependency:{foreign[free]}"
+                    if missing.setdefault(free, reason) != reason:
+                        raise Blocked(f"dependency:{free}:duplicate")
+                    if unresolved is not None:
+                        unresolved.add(reason)
                 elif free not in _BUILTINS:
                     raise Blocked(f"dependency:{free}")
             kept[cls_name, member] = (position, node)
@@ -652,17 +686,20 @@ def slice_method(
             if not methods or (cls_name, member) == (owner, name):
                 raise
             # The member is kept as a stub. Only a case that reaches it is blocked.
+            if unresolved is not None:
+                unresolved.add(str(exc))
             stub = f"@staticmethod\ndef {member}(*args, **kwargs):\n    _j2py_blocked({str(exc)!r})"
             kept[cls_name, member] = (cls.body.index(methods[-1]), ast.parse(stub).body[0])
     ordered: list[str] = []
 
     def place(cls_name: str, trail: tuple[str, ...]) -> None:
+        if cls_name in ordered:
+            return
         if cls_name in trail:
             raise Blocked(f"dependency:{cls_name}:cycle")
         for earlier in sorted(before.get(cls_name, ())):
             place(earlier, (*trail, cls_name))
-        if cls_name not in ordered:
-            ordered.append(cls_name)
+        ordered.append(cls_name)
 
     for cls_name in sorted(homes):
         place(cls_name, ())
@@ -767,12 +804,15 @@ def replay(root: Path) -> list[dict[str, Any]]:
     runtime = (root / "j2py_runtime.py").read_bytes()
     manifest = [["j2py_runtime.py", hashlib.sha256(runtime).hexdigest()]]
     sources: dict[str, str] = {}
-    for class_name, java_digest in record.get("dependencies", []):
-        if class_name in sources or not re.fullmatch(r"\w+", class_name):
+    qualified_names = {python_owner: signature.partition("#")[0]}
+    for qualified, java_digest in record.get("dependencies", []):
+        class_name = qualified.rpartition(".")[2]
+        if class_name in qualified_names or not _JAVA_CLASS.fullmatch(qualified):
             raise ValueError("invalid dependency manifest")
+        qualified_names[class_name] = qualified
         dependency = (root / "dependencies" / f"{class_name}.py").read_bytes()
         sources[class_name] = dependency.decode("utf-8")
-        manifest.append([f"{class_name}.java", java_digest])
+        manifest.append([f"{qualified}.java", java_digest])
         manifest.append([f"{class_name}.py", hashlib.sha256(dependency).hexdigest()])
     dependencies = fingerprint("dependencies", sorted(manifest))
     exceptions = sorted(record.get("exceptions", []))
@@ -812,8 +852,17 @@ def replay(root: Path) -> list[dict[str, Any]]:
         if bare != derived or record.get("generated") != summary:
             raise ValueError("generated cases do not match their generator")
     method, blocked = None, "syntax-error"
+    unresolved: set[str] = set()
     try:
-        method, helpers = slice_method(source.decode("utf-8"), python_owner, python_name, sources)
+        method, helpers = slice_method(
+            source.decode("utf-8"),
+            python_owner,
+            python_name,
+            sources,
+            qualified_names=qualified_names,
+            java_references=record.get("java_references"),
+            unresolved=unresolved,
+        )
     except Blocked as exc:
         blocked = str(exc)
     except UnicodeDecodeError:
@@ -929,19 +978,52 @@ def replay(root: Path) -> list[dict[str, Any]]:
             # One row per reviewed domain. Each point keeps its own case ID and run key.
             states = [r["state"] for r in results]
             cases_id = fingerprint("cases", [r["case_id"] for r in results])
+            examples = (
+                r for state in ("divergent", "blocked") for r in results if r["state"] == state
+            )
             attempt.update(
                 count=len(results),
                 cases_id=cases_id,
                 run_key=fingerprint("run", [cases_id, implementation, policy]),
                 state=next(s for s in ("divergent", "blocked", "match") if s in states),
                 states={s: states.count(s) for s in sorted(set(states))},
-                counterexamples=[r for r in results if r["state"] != "match"][:COUNTEREXAMPLES],
+                counterexamples=list(itertools.islice(examples, COUNTEREXAMPLES)),
             )
         attempts.append(attempt)
+    # A dispatcher may also mention helpers used only by other overloads. We
+    # can rule them out when every possible primitive input actually ran.
+    if unresolved and not _covered_domain(params, points, attempts):
+        reasons = sorted(unresolved)
+        for attempt in attempts:
+            attempt["unresolved"] = reasons
     return attempts
+
+
+def _covered_domain(
+    params: list[str], points: list[list[list[list[Any]]]], attempts: list[dict[str, Any]]
+) -> bool:
+    """Prove full coverage only for finite primitive domains with observed matches."""
+    widths = {**_BITS, "boolean": 1, "char": 16}
+    if any(kind not in widths for kind in params):
+        return False
+    size = 1 << sum(widths[kind] for kind in params)
+    if sum(map(len, points)) < size:
+        return False
+    matched = {
+        tuple(value[1] for value in point)
+        for attempt, cases in zip(attempts, points, strict=True)
+        if attempt["state"] == "match"
+        for point in cases
+    }
+    return len(matched) == size
 
 
 def test_method_replay() -> None:
     attempts = replay(Path(__file__).parent)
     failures = [a for a in attempts if a["state"] not in ("match", "untested")]
     assert not failures, json.dumps(failures, indent=2)
+    if not any(a["state"] == "match" for a in attempts):
+        from unittest import SkipTest
+
+        raise SkipTest("untested: no independent reference outcome")
+    assert not attempts[0].get("unresolved"), f"blocked: {attempts[0]['unresolved']}"

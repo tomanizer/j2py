@@ -41,6 +41,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `tools/harvest/` to `j2py/equivalence/` (#889).
 
 ### Fixed
+- Verification checks the Java package of supplied helpers and follows the configured
+  Python naming policy. A missing helper on an unvisited branch can block a method
+  even when individual cases match. Same-named classes in different packages get
+  separate exports. Replay skips bundles with no independent comparison (#896).
 - Method verification now delivers large input domains in full even when the
   worker starts slowly. A timeout still preserves completed rows (#897).
 
