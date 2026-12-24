@@ -1,7 +1,7 @@
 # Getting Started
 
 This walkthrough uses the CLI path a migration reviewer is most likely to take:
-install, assess, configure, translate, and review.
+install, assess, configure, translate, verify, and review.
 
 ## Choose the right path
 
@@ -10,8 +10,8 @@ install, assess, configure, translate, and review.
 For simple Java, start with the core translator and review output:
 
 ```bash
-j2py translate Foo.java
-j2py compare Foo.java Foo.py
+j2py translate Foo.java --output Foo.py --no-llm --no-validate
+j2py compare Foo.java --output Foo.py --no-open
 ```
 
 ### Enterprise path
@@ -82,6 +82,50 @@ is `/tmp/j2py-smoke/translated_py/demo/HelloWorld.py`.
 
 Use `--no-validate` for the first smoke test unless you installed the `validate` extra.
 Use `--no-llm` until the deterministic output and diagnostics are clear.
+
+### Verify a static method
+
+Use j2py 0.11.0 or later. Check `j2py verify --help` first. From a matching
+checkout you can install with `python -m pip install .` in a fresh virtual
+environment. For this example, install pytest (`python -m pip install pytest`)
+and put both `javac` and `java` on your path. Start in a new directory.
+
+Read the source before running it. JVM capture runs Java with your permissions.
+For untrusted projects, use a dedicated VM or container without network access,
+secrets or writable host mounts. Treat a replay bundle as executable code.
+
+```bash
+cat > Gate.java <<'JAVA'
+public class Gate {
+    public static boolean canWrite(boolean enabled, boolean locked) {
+        return enabled && !locked;
+    }
+}
+JAVA
+
+j2py verify Gate.java
+j2py verify Gate.java --execute --jvm-reference \
+  --export-tests checks --report verification.html
+python -m pytest -q checks/Gate.canWrite/replay.py
+```
+
+The first command lists one untested method. The second compares all four
+boolean pairs with Java. Look for `4 match` and one verified method in the
+report. The single pytest test replays all four comparisons. Keep the whole
+`checks/Gate.canWrite/` directory together. It needs Python 3.11+ and pytest
+for replay, with no JVM, j2py or provider credentials.
+
+A successful command can still report blocked or untested methods. Check
+`checks/verification.json` for `file_errors`, method states and input counts.
+For a discrepancy, inspect the expected Java and observed Python values
+and run the indicated `replay.py`. A blocked replay can also fail. Inspect
+its reason before treating a failure as a difference.
+
+The bundle retains a snapshot of the deterministic translation. Editing a
+Python file elsewhere does not change what the test runs. After a Java,
+configuration or dependency change, use a new export directory and compare
+the reports. See [verification options](CLI.md#j2py-verify) for reviewed
+cases, dependencies and [freshness checks](EQUIVALENCE_TESTING.md#stale-evidence).
 
 ## 3. Assess the Java Source
 

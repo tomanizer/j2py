@@ -1,10 +1,13 @@
 # Behavior-equivalence corpus
 
-The behavior corpus is j2py's runtime-correctness gate. Every other check proves the
-translated Python is *well-formed* (parses, lints, type-checks, preserves class/method
-shape). The behavior corpus proves it is *correct*: each case is compiled and run as
-Java, translated **rule-layer-only (no LLM)**, run as Python, and the two are asserted to
-produce byte-identical `stdout`, `stderr`, and return code.
+Each case runs a small Java program and its rule-only Python translation.
+The harness compares decoded `stdout`, `stderr` and process return codes. The
+result applies to that execution. For individual method inputs and expected
+exceptions, see [method verification](EQUIVALENCE_TESTING.md#verify-a-file-or-directory).
+
+Count programs by their `Main.java` files. In the
+[0.11.0 snapshot](releases/0.11.0/TEST_EVIDENCE.md), 91 passing tests cover
+86 programs and five checks of the harness itself.
 
 ## Layout
 
@@ -32,7 +35,7 @@ which fails if the corpus silently shrinks below its floor.
 | Gate | Trigger | JDK |
 |------|---------|-----|
 | `.github/workflows/behavior.yml` | PRs/pushes touching `j2py/**` or the corpus | Temurin 17 |
-| `make release-check` (`publish.yml`) | release / manual dispatch | Temurin 17 |
+| `make release-test` (`publish.yml`) | release / manual dispatch | Temurin 17 |
 | `test_behavior_corpus_meets_minimum_size` | every `pytest` run | none |
 
 Each spawned process is capped (`PROCESS_TIMEOUT_SECONDS`) so a case that loops forever in

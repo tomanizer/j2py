@@ -57,8 +57,8 @@ Deterministic support today includes:
 - structured diagnostics, confidence scoring, validation, post-LLM structural
   verification, and optional Anthropic, Gemini, or OpenAI-compatible completion
 - side-by-side Java/Python review via `j2py compare`
-- opt-in behavioural verification of static methods via `j2py verify`, with a
-  standalone pytest bundle per method
+- opt-in behavioural verification of supported static methods via `j2py verify`
+  with standalone pytest replay
 - rule-only project assessment via `j2py doctor` with JSON/HTML reports and conservative
   config suggestions
 
@@ -86,9 +86,15 @@ doctor -> config -> translate -> sidecars -> wire -> validate/review
 For simple Java, start with the core translator and review output:
 
 ```bash
-j2py translate Foo.java
-j2py compare Foo.java Foo.py
+j2py translate Foo.java --output Foo.py --no-llm --no-validate
+j2py compare Foo.java --output Foo.py --no-open
 ```
+
+From 0.11.0, `j2py verify Foo.java` lists static methods without running them.
+For a trusted example, [compare all four inputs of a Java method and keep the
+pytest regression](docs/GETTING_STARTED.md#verify-a-static-method).
+Execution requires explicit consent. Verification tests a fresh rule-only translation.
+It does not check your edits to a generated Python file.
 
 For enterprise or framework-heavy migrations, use the advanced path:
 
@@ -121,7 +127,7 @@ configuration.
 
 ## Quick start
 
-Install the beta pre-release from PyPI:
+Run these commands to install the published beta from PyPI.
 
 ```bash
 pip install --pre j2py-converter
@@ -135,8 +141,9 @@ For a full user walkthrough, start with [docs/GETTING_STARTED.md](docs/GETTING_S
 For install variants and troubleshooting, see [docs/INSTALL.md](docs/INSTALL.md). For
 command details, see [docs/CLI.md](docs/CLI.md). For the full docs map by audience, use
 [docs/README.md](docs/README.md), which separates User Docs, Java enterprise framework
-guides, Developer Docs, and Repo Hygiene records. For the 0.10.0 release story and current
-known limits, see [docs/releases/0.10.0/RELEASE_NOTES.md](docs/releases/0.10.0/RELEASE_NOTES.md).
+guides, Developer Docs, and Repo Hygiene records. Check `j2py verify --help` for
+the [0.11.0 verification workflow](docs/releases/0.11.0/RELEASE_NOTES.md). If your
+installed version predates 0.11.0, use `uv run j2py` from a matching checkout.
 
 First installed-package smoke:
 
@@ -382,7 +389,7 @@ Material translation policy changes should get an ADR under `docs/decisions/`.
 `j2py-converter` is published as a beta package. Expect incomplete construct
 coverage, diagnostics for unsupported regions, known multi-file import limitations,
 and manual review on production-scale codebases. See
-[docs/releases/0.10.0/RELEASE_NOTES.md](docs/releases/0.10.0/RELEASE_NOTES.md) for the current release notes,
+[the 0.11.0 notes](docs/releases/0.11.0/RELEASE_NOTES.md) for verification and known limits,
 [docs/RELEASING.md](docs/RELEASING.md) for the release checklist, and
 [CHANGELOG.md](CHANGELOG.md) for version history.
 

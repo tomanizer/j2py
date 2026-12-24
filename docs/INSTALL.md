@@ -134,8 +134,11 @@ UV_CACHE_DIR=/private/tmp/j2py-uv-cache uv run --extra test python -c "import j2
 
 ## JDK Requirements
 
-The normal rule-layer tests and `j2py doctor` do not need a JDK. A local JDK is required
-for behavior-equivalence tests:
+Static `j2py verify`, `j2py doctor` and the ordinary rule-layer tests run
+without a JDK. So do reviewed case comparisons and standalone pytest replay.
+Install a local JDK with `java` and `javac` on your path for
+[trusted JVM reference capture](GETTING_STARTED.md#verify-a-static-method)
+or run the behaviour corpus from a checkout.
 
 ```bash
 make test-behavior

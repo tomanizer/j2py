@@ -1,6 +1,10 @@
 # Equivalence testing — design and phased plan
 
-Status: **Active — Phase 1 (complete)** (decision recorded in [ADR 0014](decisions/0014-equivalence-differential-testing.md)).
+To check your own Java, start with the [worked example](GETTING_STARTED.md#verify-a-static-method)
+or [verify a file or directory](#verify-a-file-or-directory). Reference capture
+and pytest export are opt-in. See [ADR 0014](decisions/0014-equivalence-differential-testing.md)
+for the oracle design and [ADR 0029](decisions/0029-method-verification-isolation.md)
+for execution limits.
 
 **What is running now.** `tests/equivalence/` is live and runs in `make check` (no JDK,
 no LLM). The current surface covers Commons-Lang fixtures (`BooleanUtils`, `CharUtils`,
@@ -13,7 +17,7 @@ that are now backed by deterministic dispatcher behavior are included in the pub
 surface. Skipped rows are explicit fixture-level exclusions. Use the commands
 below for current counts. The [December audit](decisions/AUDIT-2026-12-17.md)
 records the baseline. Contract tests without a surface marker do not count
-towards verified signatures.
+towards exercised signatures.
 
 ```bash
 make test-equivalence         # just the equivalence gate
@@ -22,15 +26,14 @@ make harvest-equivalence TEST_SOURCE=... TARGET_CLASS=... JAVA_FIXTURE=... WRITE
 make check                    # includes equivalence (along with all other tests)
 ```
 
-This document describes how j2py verifies that translated Python is **behaviourally
-equivalent** to the original Java, at scale, on real libraries — closing the gap left by
-the node-coverage scoreboards, which measure mechanical completion and syntactic validity
-but never execute the output.
+Sections 1–10 record the original design, experiments and fixture metrics.
+The [method verification workflow](#method-verification-workflow) describes
+the shipped commands and the limits of their evidence.
 
 ## 1. Problem and goals
 
-**Problem.** Node coverage and syntax success cannot see silent behavioural bugs. A real
-example: Guava `MinMaxPriorityQueue` translates `(oldCapacity + 1) * 2` to
+**Problem.** Node coverage and syntax success cannot see silent behavioural bugs.
+An earlier translation of Guava `MinMaxPriorityQueue` changed `(oldCapacity + 1) * 2` to
 `old_capacity + 1 * 2` (22 → 12) while scoring full coverage, valid syntax, zero
 warnings.
 
@@ -88,8 +91,10 @@ Two independence requirements follow:
         └────────────────────────────────────────────────────────────────────────────────-─┘
 ```
 
-The slow pass refreshes fixtures nightly/on-demand. The fast pass is ordinary pytest, no
-JVM, and gates PRs like the existing behaviour corpus.
+The diagram proposes an instrumented Java suite and automatic fixture refresh.
+Current PRs run ordinary literal-oracle pytest without a JVM. The separate
+[behaviour corpus](BEHAVIOR_CORPUS.md) needs a JDK. On-demand JVM capture
+operates on selected methods, without a nightly refresh.
 
 ## 4. Components
 
@@ -227,9 +232,8 @@ is the whole thesis: handled ≠ correct, and node coverage cannot see it.
 4. **Overloaded methods raise at runtime**, so any harvested test hitting one fails on the
    stub, not on logic. Exclude overloaded methods from the first surface or resolve dispatch.
 
-A manual reference implementation of this loop was produced in this session (translate
-`CharUtils` → stub `ArrayUtils` → run six ported literal-oracle assertions); it should be
-committed under `tests/fixtures/equivalence/` as the Phase 1 harvester seed.
+The first manual check translated `CharUtils`, stubbed `ArrayUtils` and ran six
+ported assertions. The maintained fixture now lives under `tests/fixtures/equivalence/`.
 
 ## 9. Metrics (the new scoreboard)
 
@@ -240,8 +244,9 @@ Per library, per run:
   pinned source checkout divided by all public Java method signatures in that library's
   configured source roots.
 - **Untestable bucket** — count and reasons (reflection / threads / time / random / I/O).
-- **Inputs per verified method** — confidence grows with volume.
-- **Divergences** — the gold; each opens a bug ticket. Trend to zero.
+- **Inputs per method** — count distinct typed inputs and retain the provenance
+  of overlapping cases. Repeated inputs add no breadth.
+- **Divergences** — keep reproducible cases and link the corresponding issue.
 
 The implemented report publishes both fixture denominators and the library-wide
 denominator:
@@ -327,7 +332,7 @@ By fixture:
 4. **Fixture refresh cadence** — nightly vs. on-translation-change; who owns the JDK
    oracle environment in CI.
 
-## Proposed user verification workflow
+## Method verification workflow
 
 Start with the [six audit inputs](decisions/AUDIT-2026-12-17.md) and extend the
 existing literal-oracle and behaviour harnesses. Preserve Java signature, input,
@@ -507,8 +512,10 @@ Only export inputs approved for retention. Digests alone cannot replay a case.
 
 ### Verify a file or directory
 
-`j2py verify` runs the checks below for every static method of a Java file or
-directory and summarises one state per method (#889). Execution is opt-in.
+`j2py verify` inventories the direct static methods of the top-level class or
+interface named by each file and summarises one state per method (#889).
+Execution is opt-in. Use the reviewed fixture below with the pinned Commons Lang
+checkout. JVM capture runs with your permissions.
 
 ```bash
 j2py verify tests/fixtures/equivalence/CharUtils.java \
@@ -528,14 +535,14 @@ file or unmatched signature in a selected case file gives exit code 2.
 Each method runs on [generated boundary inputs](#generated-boundary-inputs) and on a
 reviewed case file named `<Class>.<method>.json` in `--cases-dir`, if its signature
 matches. `--jvm-reference` supplies the expected outcome of the generated inputs.
-Each method gets its own bundle under `--export-tests`, named `<Class>.<method>` with
-a signature suffix for overloads. When a directory has multiple files with the same
+For each method that reaches execution, `--export-tests` writes a bundle
+named `<Class>.<method>` with a signature suffix for overloads. When a directory has multiple files with the same
 class name, the report, export and reviewed case names include the Java package.
 For example, use `pricing.Calc.fee.json` and `billing.Calc.fee.json`.
 
 | Method state | Meaning |
 |---|---|
-| verified | At least one input was compared, every comparison matched and no required dependency remains unresolved. |
+| verified | At least one match with no divergence, blocked input or unresolved dependency. Other inputs may be untested. |
 | divergent | At least one input differs. This outranks every other state. |
 | blocked | No difference was found, and at least one input or the whole method could not be checked. |
 | untested | Nothing was compared: not executed, or no expected outcome exists. |
@@ -692,7 +699,9 @@ and its state is `untested` with reason `no-reference`, unless a
 [JVM reference](#jvm-reference-outcomes) supplies one. The attempt keeps what
 Python did as `python_outcome`. It is never used as
 an expected value. Untested cases do not change the exit code. A standalone replay with only
-untested inputs is skipped by pytest. A partial match with an unresolved dependency
+untested inputs is skipped by pytest. The method report still records an
+unresolved dependency as blocked. For example, every sampled input can miss
+the branch that needs a helper. A partial match with an unresolved dependency
 fails replay and names the missing dependency. Two outcomes need no reference:
 
 - A value the Java return type cannot hold is `divergent` with `result-not-<type>`.
@@ -836,7 +845,9 @@ qualified Java name and Java and Python digests. The supplied package must agree
 with the translated import and explicit Java qualifications in each selected member,
 including static imports. An unrelated member may use a different qualified class.
 Two dependencies with the same simple name are ambiguous and rejected.
-Changing a dependency changes the implementation ID.
+Changing a dependency changes the implementation ID. The
+[Guava example](releases/0.11.0/TEST_EVIDENCE.md#what-changed-with-real-dependencies)
+shows how to rerun three blocked cases with the missing Java source.
 
 A name that does not resolve blocks the cases that need it and names what is
 missing. A marker in a branch blocks the inputs that reach it. Other cases keep their
@@ -889,9 +900,10 @@ all 65,536 `char` values.
 #### Isolation
 
 [ADR 0029](decisions/0029-method-verification-isolation.md) defines the threat model.
-Each case or domain runs in one separate Python process with isolated mode, site
-loading disabled, an empty inherited environment, a fresh temporary directory and a
-ten-second limit. The parent stages the slice, typed inputs and limits in a private
+Each reviewed case or domain gets a separate Python process with a ten-second
+limit. Generated inputs share processes with a two-second limit. Workers use
+isolated mode with site loading disabled, an empty inherited environment and a
+fresh temporary directory. The parent stages the slice, typed inputs and limits in a private
 temporary file and passes it as standard input. Memory checks can then run even
 while the child is still starting. Only the runtime module is copied into the
 working directory. The slice runs with restricted globals. An audit
@@ -912,8 +924,9 @@ The command prints JSON and writes `cases.json`, `attempts.json`, `translated.py
 `j2py_runtime.py`, `replay.py` and a `dependencies` directory. Preserve the whole
 directory. It contains source, inputs, test provenance and expected outputs. An existing destination is refused.
 Exit 0 means no case diverged or was blocked, 1 indicates divergence and 2 indicates
-blocked execution or invalid arguments. Read the states: generated inputs without a
-reference are `untested` and still exit 0. A timeout blocks the cases of that process with
+blocked execution or invalid arguments. For this developer command, a blocked
+input gives exit 2 even if another input diverged. Read the individual states.
+Generated inputs without a reference are `untested` and still exit 0. A timeout blocks the cases of that process with
 `timeout`. A result with no typed form, such as a float or an object, blocks with
 `result-type:<type>`. An oversized or deeply nested result blocks with `result-size`.
 

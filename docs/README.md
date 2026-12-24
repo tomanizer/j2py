@@ -13,9 +13,9 @@ Start here:
 | Document | What it helps with |
 |----------|--------------------|
 | [INSTALL.md](INSTALL.md) | Install j2py, optional extras, API keys, validation tools, JDK/corpus prerequisites, and common install issues. |
-| [GETTING_STARTED.md](GETTING_STARTED.md) | First usable workflow from install through assessment, config, translation, review, LLM use, and optional Spring wiring. |
+| [GETTING_STARTED.md](GETTING_STARTED.md) | First usable workflow from install through assessment, config, translation, verification, review, LLM use, and optional Spring wiring. |
 | [POSITIONING.md](POSITIONING.md) | What j2py is good for, what it is not, enterprise framework boundaries, and how the pipeline layers fit together. |
-| [CLI.md](CLI.md) | Command reference for `translate`, `analyze`, `compare`, `watch`, `dashboard`, `doctor`, `sarif`, and `j2py-wire`. |
+| [CLI.md](CLI.md) | Command reference for `translate`, `analyze`, `compare`, `verify`, `watch`, `dashboard`, `doctor`, `sarif`, and `j2py-wire`. |
 | [OUTPUT_REVIEW.md](OUTPUT_REVIEW.md) | How to review confidence, warnings, TODOs, validation, structural verification, reports, and benchmark deltas. |
 | [CONFIGURATION.md](CONFIGURATION.md) | Project policy for names, imports, types, annotations, LLM defaults, and trusted plugin registration. |
 | [FRAMEWORK_PLUGINS.md](FRAMEWORK_PLUGINS.md) | Trusted opt-in framework metadata extraction and source transforms. |
@@ -76,7 +76,7 @@ added as sibling notes here rather than mixed into the general User Docs table.
 |----------|-----------------|
 | [PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md) | Product goals, functional requirements, non-goals, and success criteria. |
 | [TRANSLATION_TARGETS.md](TRANSLATION_TARGETS.md) | Graduated vs future xfail construct workflow for deterministic rule-layer backlog. |
-| [EQUIVALENCE_TESTING.md](EQUIVALENCE_TESTING.md) | Differential testing design and current equivalence-verified public-surface floor. |
+| [EQUIVALENCE_TESTING.md](EQUIVALENCE_TESTING.md) | Static method verification, JVM reference capture, standalone pytest replay and fixture coverage. |
 | [BEHAVIOR_CORPUS.md](BEHAVIOR_CORPUS.md) | JDK-backed stdout/exit-code behavior suite. |
 | [CASE_STUDY_COMMONS_LANG_TUPLE.md](CASE_STUDY_COMMONS_LANG_TUPLE.md) | End-to-end multi-file case study for commons-lang `tuple`. |
 | [CASE_STUDY_COMMONS_LANG_NUMBER_UTILS.md](CASE_STUDY_COMMONS_LANG_NUMBER_UTILS.md) | NumberUtils equivalence case study: verified surface, stubs, and exclusions. |
@@ -88,6 +88,12 @@ added as sibling notes here rather than mixed into the general User Docs table.
 | [RELEASING.md](RELEASING.md) | Beta/pre-release checklist and publish verification workflow. |
 | [../CHANGELOG.md](../CHANGELOG.md) | Version history and user-visible changes. |
 | [releases/README.md](releases/README.md) | Release-record convention, canonical filenames, and per-version evidence layout. |
+| [releases/0.11.0/RELEASE_NOTES.md](releases/0.11.0/RELEASE_NOTES.md) | Behavioural verification in 0.11.0, with examples and limitations. |
+| [releases/0.11.0/CANDIDATE_EVIDENCE.md](releases/0.11.0/CANDIDATE_EVIDENCE.md) | Build, clean install, upgrade and release decision. |
+| [releases/0.11.0/TEST_EVIDENCE.md](releases/0.11.0/TEST_EVIDENCE.md) | Reproduce the Commons Lang checks and interpret the 0.11.0 measurements. |
+| [releases/0.11.0/DOCUMENTATION_AUDIT.md](releases/0.11.0/DOCUMENTATION_AUDIT.md) | CLI, documentation and model review for 0.11.0. |
+| [releases/0.11.0/PERFORMANCE_BASELINE.md](releases/0.11.0/PERFORMANCE_BASELINE.md) | Local translation, validation and reporting timings for 0.11.0. |
+| [releases/0.11.0/DIAGNOSTICS_TODO_AUDIT.md](releases/0.11.0/DIAGNOSTICS_TODO_AUDIT.md) | Verification outcomes and platform boundaries in 0.11.0. |
 | [releases/0.10.0/RELEASE_NOTES.md](releases/0.10.0/RELEASE_NOTES.md) | 0.10.0 release notes, user-facing scope, quality evidence, and known limits. |
 | [releases/0.10.0/CANDIDATE_EVIDENCE.md](releases/0.10.0/CANDIDATE_EVIDENCE.md) | 0.10.0 package build, clean install smoke, and pre-tag checklist evidence. |
 | [releases/0.10.0/DOCUMENTATION_AUDIT.md](releases/0.10.0/DOCUMENTATION_AUDIT.md) | 0.10.0 docs audit against live CLI help, config schema, fixtures, and generated output. |
