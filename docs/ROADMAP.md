@@ -11,7 +11,7 @@ and [ready work](https://github.com/tomanizer/j2py/issues?q=is%3Aissue+is%3Aopen
 | Milestone | User outcome | Evidence for moving on |
 |---|---|---|
 | 0.10.0 | Resume translation without losing work | Detect edits before writing, invalidate stale state, retain warnings, allow offline startup and cover the six boundary cases |
-| 0.11.0 | Compare a method with its Java original | Opt-in verification reports matching inputs, minimal differences and replayable pytest cases |
+| 0.11.0 | Compare a method with its Java original | Report matching inputs, small counterexamples and [replayable pytest cases](releases/0.11.0/TEST_EVIDENCE.md) |
 | 0.12.0 | Port a component while Java evolves | Dependency waves, conflict previews, human decisions and a shared CLI and HTML review record |
 | 1.0.0 | Repeat an independently demonstrated migration | Stable public contracts, documented limitations, reproducible case studies and measured onboarding |
 
@@ -48,7 +48,9 @@ changes active at most. Reproduce the issue, work in an isolated checkout, run
 the repository gates, link the PR, review CI and conversations, then clean up
 merged work. Refine later issues as the preceding work supplies evidence.
 
-Explore local replay of consented production samples, learning mappings from
-approved edits, automated counterexample discovery, organisation-specific rules,
-an editor workbench, financial and scientific pilots, and effort estimation.
+The 0.11.0 reports show up to five observed examples. Automatic input
+shrinking remains a future option. Explore local replay of consented production
+samples, learning mappings from approved edits, automated counterexample discovery,
+organisation-specific rules, an editor workbench, financial and scientific pilots,
+and effort estimation.
 Test each idea with a migration team before scheduling it.

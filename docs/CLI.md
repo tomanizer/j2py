@@ -121,13 +121,22 @@ j2py compare SomeClass.java --no-open --no-llm
 
 ## `j2py verify`
 
-Show which static methods of a Java file or directory are verified, divergent, blocked
-or untested. See [Equivalence testing](EQUIVALENCE_TESTING.md#verify-a-file-or-directory).
+Inspect static methods in a Java file or directory. Start with the inventory.
+Only run the second command on trusted code. It runs the original Java with
+your permissions and compares it with a fresh rule-only translation. It does
+not read your edited Python.
 
 ```bash
 j2py verify src/main/java/demo/Calc.java
-j2py verify src/main/java/demo --execute --export-tests build/j2py-tests --report verify.html
+j2py verify src/main/java/demo/Calc.java --execute --jvm-reference \
+  --export-tests build/j2py-tests --report verify.html
 ```
+
+Try the [four-input example](GETTING_STARTED.md#verify-a-static-method).
+To supply expectations without a JDK, use [reviewed cases](EQUIVALENCE_TESTING.md#reviewed-domains)
+with `--cases-dir` instead of `--jvm-reference`. With neither source, an
+ordinary generated result has no reference and stays untested. A result
+outside its declared Java type can still show a divergence.
 
 Without `--execute` nothing is translated or run. Each method with supported types
 is listed as untested, and the others as blocked with the reason. The command
@@ -142,7 +151,7 @@ Options:
 | Option | Meaning |
 |--------|---------|
 | `--execute` | Run each translated static method in isolated child processes. Needs `--export-tests`. |
-| `--export-tests` | New or empty directory. Gets one standalone pytest bundle per method and `verification.json`. |
+| `--export-tests` | New or empty directory for `verification.json` and standalone pytest bundles. Unsupported signatures have no bundle. |
 | `--jvm-reference` | Take expected outcomes from the original Java in a local JVM. |
 | `--jvm-sourcepath`, `--jvm-classpath` | Where the JVM finds the other classes the Java needs. |
 | `--dependency` | Java source of a class the methods use. Repeatable. |
@@ -167,9 +176,10 @@ reports inside a method bundle. It checks selected case files and destinations
 before executing a method.
 
 The command exits 1 when a method is divergent and 2 for invalid options, invalid
-reviewed cases or an output error. Blocked and untested methods exit 0. The states
-are behavioural evidence. They never change translation confidence or a review
-decision.
+reviewed cases or an output error. Exit 0 can include blocked methods, untested
+inputs and `file_errors`. Inspect those fields even when a method says `verified`.
+[Method states and counts](EQUIVALENCE_TESTING.md#verify-a-file-or-directory)
+are independent of translation confidence and review decisions.
 
 ## `j2py watch`
 
@@ -392,7 +402,12 @@ stops before writing files or state and exits with code 1. With `--json`,
 `conflicts` lists paths relative to the output root. A differing runtime helper
 also blocks replacement when needed. Skipped classes retain their existing files.
 
-Back up edits or translate into a fresh directory to compare results. To discard
+During an upgrade a generated `j2py_runtime.py` can differ even if nobody
+edited it. For example, 0.11.0 changes the array and string helpers from
+0.10.0. Translate into a **new** output directory and compare both trees.
+Carry over reviewed changes and test them with the new runtime.
+
+Back up edits before replacing any existing files. To discard
 all listed edits, rerun `translate --incremental` with `--overwrite-edits` and
 the original options, then restart watch. This check covers generated Python in
 incremental directory runs. Single-file commands, ordinary full translations,

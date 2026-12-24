@@ -128,7 +128,7 @@ Provide measurable quality signal without live LLM in normal CI:
   `tests/fixtures/coverage/coverage-floor.json` (`make test-cov`, required Python 3.11
   CI leg)
 - **Equivalence gate** — literal-oracle differential tests on harvested library code
-  (`tests/equivalence/`, current verified fixture surface **120/152 public signatures**;
+  (`tests/equivalence/`, current exercised fixture surface **120/152 public signatures**;
   paired library-wide denominator **118/11057 public signatures** across pinned Commons
   Lang and Guava source roots)
 - **Behavior corpus** — JDK stdout/exit-code parity on curated programs
@@ -144,6 +144,17 @@ annotation inventory, unresolved import boundaries, semantic warnings, TODOs, an
 unhandled diagnostics before bulk translation. `j2py sarif` converts those assessments to
 SARIF 2.1.0 for code-scanning or CI artifacts. See [docs/DOCTOR.md](DOCTOR.md) and
 [docs/SARIF.md](SARIF.md).
+
+### F12 — Method verification
+
+[Method verification](EQUIVALENCE_TESTING.md#verify-a-file-or-directory)
+inventories direct static methods without execution. With explicit consent, compare
+a fresh rule-only translation against reviewed cases or captured JVM outcomes.
+Report distinct typed inputs, unsupported methods, missing dependencies and
+counterexamples. Keep the source identity, comparison policy and expected
+outcomes with a standalone pytest replay. A skipped check supplies no new
+evidence. Behavioural results, raw coverage, review confidence and human
+decisions remain independent.
 
 ## Non-goals
 

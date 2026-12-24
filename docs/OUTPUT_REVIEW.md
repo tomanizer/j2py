@@ -42,6 +42,19 @@ nodes divided by handled plus unhandled nodes. Semantic warnings do not reduce t
 coverage; they are reported separately so scoreboards can measure breadth while reviewers
 still see risk.
 
+## Behavioural evidence
+
+Open the [verification report](CLI.md#j2py-verify) alongside the translation.
+Read `file_errors` first, then the signature, distinct input counts and reasons
+for each method. A verified method can have untested inputs. A blocked method
+can have matching inputs. Keep the result and your decision separately.
+
+For a counterexample, run the pytest command shown in the report. It tests
+the retained method and runtime. If you edit the application Python, run its
+own tests against those edits. After a Java change, compare old and new expected outcomes too.
+Both translations can match their own Java revision while the business rule
+has changed.
+
 ## TODO Markers
 
 j2py emits explicit markers when deterministic translation cannot preserve semantics:

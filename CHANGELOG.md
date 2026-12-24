@@ -7,21 +7,24 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ## Unreleased
 
+## 0.11.0 - candidate
+
 ### Added
 - Five strict translation targets retain the Commons Lang null overload,
   boxed Boolean and Javadoc escape gaps found during verification (#926).
 - The Jackson Core `Version` case study runs nine upstream ordering tests
   against unpatched rule-layer output. Four reduced examples reproduce
   value and type gaps with JVM capture and standalone replay (#659).
-- The developer JUnit harvester can opt into a bounded verification run for the
-  expandedCapacity fixture and export a standalone pytest regression (#869).
-- Opt-in verification selects any static method of int, long, boolean or char values,
+- Method evidence records typed inputs, expected and observed outcomes, provenance
+  and implementation fingerprints independently of review decisions (#868). The
+  developer JUnit harvester can export the expandedCapacity pilot as pytest (#869).
+- Opt-in verification selects static methods with supported signatures,
   accepts reviewed synthetic cases and input domains, and reports unsupported methods
   as blocked with a reason. `--verify-method` replaces `--verify-capacity` (#884).
 - Verification follows same-class helpers and constants and classes named with
-  `--dependency`, and names any dependency it cannot resolve. The child process
-  refuses file writes, network and process access and applies resource limits.
-  ADR 0029 states what this isolation does not guarantee (#885).
+  `--dependency`. Missing dependencies block verification. The Python worker
+  restricts writes, network and process access and applies resource limits. Use
+  external isolation for untrusted code. See ADR 0029 (#885).
 - Verification accepts strings in UTF-16 units, null, boxed types, arrays, lists, sets
   and maps, compares thrown exceptions through the exception map and selects one
   overload by its Java parameter types. A missing class blocks only the inputs that
@@ -37,9 +40,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   literal and reviewed cases untouched. `--check-evidence` reports a bundle as stale
   when the Java source, its translation, a dependency, the runtime or the j2py
   version changed (#888).
-- `j2py verify <path>` lists every static method as verified, divergent, blocked or
-  untested. With `--execute --export-tests <dir>` it runs them in isolated child
-  processes and writes one standalone pytest bundle per method. Each divergence shows
+- `j2py verify <path>` lists direct static methods of a class or interface named
+  after its file as verified, divergent, blocked or untested. Use `--execute` with
+  `--export-tests <dir>` for standalone pytest bundles for supported methods.
+  Supply reviewed cases or opt into trusted JVM capture. Each counterexample shows
   its input, the expected Java outcome, the observed Python outcome and the test that
   reproduces it. `--report` renders the same states as HTML. The states stay separate
   from confidence and review decisions. The verification engine moved from
@@ -83,7 +87,7 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 - Verification checks the Java package of supplied helpers and follows the configured
   Python naming policy. A missing helper on an unvisited branch can block a method
   even when individual cases match. Same-named classes in different packages get
-  separate exports. Replay skips bundles with no independent comparison (#896).
+  separate exports. Replay skips bundles with only untested inputs (#896).
 - Method verification now delivers large input domains in full even when the
   worker starts slowly. A timeout still preserves completed rows (#897).
 
