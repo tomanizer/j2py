@@ -1087,7 +1087,7 @@ public final class Gauge {
 """
 
 
-def test_cross_class_dependency_is_named_then_resolved(monkeypatch, tmp_path: Path) -> None:
+def test_cross_class_dependency_is_named_then_resolved(monkeypatch, capsys, tmp_path: Path) -> None:
     gauge, limits, cases = (tmp_path / n for n in ("Gauge.java", "Limits.java", "cases.json"))
     gauge.write_text(_GAUGE)
     limits.write_text(_LIMITS)
@@ -1120,12 +1120,17 @@ def test_cross_class_dependency_is_named_then_resolved(monkeypatch, tmp_path: Pa
     assert code == 2 and missing[0]["states"] == {"blocked": 491}
     assert {row["reason"] for row in missing[0]["counterexamples"]} == {"dependency:demo.Limits"}
     assert missing[1]["reason"] == "dependency:demo.Limits"
+    assert _check(monkeypatch, capsys, tmp_path / "missing", "Gauge", str(gauge))[0] == 0
 
     code, resolved = verify("resolved", "--dependency", str(limits))
     assert code == 0 and [row["state"] for row in resolved] == ["match", "match"]
     assert resolved[0]["implementation"] != missing[0]["implementation"]
     bundle = tmp_path / "resolved"
     assert _run_replay(bundle).returncode == 0
+    assert _check(monkeypatch, capsys, bundle, "Gauge", str(gauge), str(limits))[0] == 0
+
+    with pytest.raises(SystemExit, match="2"):
+        _check(monkeypatch, capsys, bundle, "Gauge", str(gauge), str(limits), str(limits))
 
     # The dependency is part of the implementation identity and of the comparison.
     dependency = bundle / "dependencies" / "Limits.py"
@@ -1135,6 +1140,11 @@ def test_cross_class_dependency_is_named_then_resolved(monkeypatch, tmp_path: Pa
     assert changed[1]["state"] == "divergent" and changed[1]["observed"][-1] == "26"
     assert changed[1]["implementation"] != resolved[1]["implementation"]
     assert changed[1]["case_id"] == resolved[1]["case_id"]
+    report = _check(monkeypatch, capsys, bundle, "Gauge", str(gauge), str(limits))[1]
+    assert report["reasons"] == ["dependency-changed:Limits"]
+    dependency.unlink()
+    report = _check(monkeypatch, capsys, bundle, "Gauge", str(gauge), str(limits))[1]
+    assert report["reasons"] == ["dependency-changed:Limits"]
 
     with pytest.raises(SystemExit, match="2"):
         verify("twice", "--dependency", str(limits), "--dependency", str(limits))
@@ -2476,6 +2486,91 @@ def test_reference_rejects_untracked_path_inputs(monkeypatch, tmp_path: Path) ->
             method_reference.capture("demo.Ref#price(I)I", [], [[["int", "2"]]], classpath=cp)
 
 
+def test_evidence_rejects_an_attempt_from_another_revision(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    java = tmp_path / "Gate.java"
+    case = {
+        "origin": ["synthetic", "disabled"],
+        "inputs": [["boolean", "false"], ["boolean", "false"]],
+        "expected": ["return", "boolean", "false"],
+    }
+
+    def export(name: str, expression: str, **kwargs):
+        java.write_text(
+            "class Gate { static boolean canWrite(boolean enabled, boolean locked) { "
+            f"return {expression}; }} }}"
+        )
+        attempts, _ = harvester.methods.verify_method(
+            signature="Gate#canWrite(ZZ)Z",
+            fixture_path=java,
+            cfg=harvester._CFG,
+            destination=tmp_path / name,
+            cases=[case],
+            generate=True,
+            **kwargs,
+        )
+        return attempts
+
+    old = export("before", "enabled && !locked")
+    new = export("after", "enabled && locked")
+    assert old[0]["state"] == new[0]["state"] == "match"
+    assert old[0]["case_id"] == new[0]["case_id"]
+    assert old[0]["policy"] == new[0]["policy"]
+    assert old[0]["implementation"] != new[0]["implementation"]
+    assert old[0]["run_key"] != new[0]["run_key"]
+    folder = (tmp_path / "after").rename(tmp_path / "relocated")
+    # A different translator build can produce different Python for the very same Java.
+    translated = (folder / "translated.py").read_text() + "# other build\n"
+    other = export(
+        "other",
+        "enabled && locked",
+        translations={(java, hashlib.sha256(java.read_bytes()).hexdigest()): translated},
+    )
+    assert (tmp_path / "other/cases.json").read_bytes() == (folder / "cases.json").read_bytes()
+    monkeypatch.setattr(method_reference, "_jdk", lambda: pytest.fail("unexpected JVM"))
+    monkeypatch.setattr(method_replay, "_execute", lambda *_: pytest.fail("unexpected execution"))
+    assert _check(monkeypatch, capsys, folder, "Gate", str(java))[0] == 0
+
+    path = folder / "attempts.json"
+    for previous in (old, other):
+        mixed = json.dumps([previous[0], *new[1:]])
+        path.write_text(mixed)
+        code, report = _check(monkeypatch, capsys, folder, "Gate", str(java))
+        assert (code, report["state"], report["reasons"]) == (1, "stale", ["attempts-changed"])
+        assert path.read_text() == mixed
+
+
+def test_evidence_rejects_changed_domain_results(monkeypatch, capsys, tmp_path: Path) -> None:
+    java = tmp_path / "Shift.java"
+    java.write_text("class Shift { static int offset(int x) { return x + 1; } }")
+    bundle = tmp_path / "bundle"
+    rows, _ = harvester.methods.verify_method(
+        signature="Shift#offset(I)I",
+        fixture_path=java,
+        cfg=harvester._CFG,
+        destination=bundle,
+        cases=[
+            {
+                "origin": ["synthetic", "constant expectation"],
+                "domain": [["int", "0", "3"]],
+                "expected": ["return", "int", "1"],
+            }
+        ],
+    )
+    assert rows[0]["states"] == {"match": 1, "divergent": 3}
+    assert _check(monkeypatch, capsys, bundle, "Shift", str(java))[0] == 0
+    for field in ("cases_id", "run_key", "observations_id", "states", "count", "counterexamples"):
+        changed = {**rows[0], field: "0" * 64}
+        (bundle / "attempts.json").write_text(json.dumps([changed]))
+        assert _check(monkeypatch, capsys, bundle, "Shift", str(java))[1]["reasons"] == [
+            "attempts-changed"
+        ], field
+    rows[0]["counterexamples"][0]["run_key"] = "0" * 64
+    (bundle / "attempts.json").write_text(json.dumps(rows))
+    assert _check(monkeypatch, capsys, bundle, "Shift", str(java))[0] == 1
+
+
 def test_evidence_requires_unchanged_replay_policy_and_case_records(
     monkeypatch, capsys, tmp_path: Path
 ) -> None:
@@ -2508,7 +2603,25 @@ def test_evidence_requires_unchanged_replay_policy_and_case_records(
     for component in ("signature_id", "input_id", "expected_id", "observed_id", "case_id"):
         attempts.write_text(json.dumps([{**rows[0], component: "0" * 64}, *rows[1:]]))
         assert reasons() == ["attempts-changed"]
-    attempts.write_text(json.dumps(rows))
+    attempts.write_text("[")
+    assert reasons() == ["attempts-changed"]
+    for field in (
+        "attempt_id",
+        "attempt_digest",
+        "implementation",
+        "run_key",
+        "state",
+        "limits",
+        "python_outcome",
+    ):
+        incomplete = dict(rows[0])
+        del incomplete[field]
+        attempts.write_text(json.dumps([incomplete, *rows[1:]]))
+        assert reasons() == ["attempts-changed"], field
+    attempts.write_text(json.dumps([{**rows[0], "state": "match"}, *rows[1:]]))
+    assert rows[0]["state"] == "untested" and reasons() == ["attempts-changed"]
+    attempts.write_text(json.dumps(rows, sort_keys=True))
+    assert _check(monkeypatch, capsys, bundle, "Ref", str(java))[0] == 0
     cases = bundle / "cases.json"
     record = json.loads(cases.read_bytes())
     record["cases"][0]["expected"] = ["return", "int", "1"]

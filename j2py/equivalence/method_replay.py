@@ -940,6 +940,38 @@ def policy_id(record: dict[str, Any]) -> str:
     )
 
 
+def attempt_digests(
+    record: dict[str, Any], attempts: list[dict[str, Any]]
+) -> Iterator[tuple[dict[str, Any], str]]:
+    """Bind complete observations, including compressed domains, to the exported cases."""
+    record_id = fingerprint("record", json.dumps(record, sort_keys=True))
+    for index, attempt in enumerate(attempts):
+        data = {k: v for k, v in attempt.items() if k != "attempt_digest"}
+        yield (
+            attempt,
+            fingerprint("attempt", [record_id, str(index), json.dumps(data, sort_keys=True)]),
+        )
+
+
+def implementation_id(
+    record: dict[str, Any], source: bytes, runtime: bytes, dependencies: dict[str, bytes]
+) -> str:
+    """Identify the exact implementation used for replay or checked for freshness."""
+    manifest = [["j2py_runtime.py", hashlib.sha256(runtime).hexdigest()]]
+    for qualified, java_digest in record.get("dependencies", []):
+        name = qualified.rpartition(".")[2]
+        manifest.append([f"{qualified}.java", java_digest])
+        manifest.append([f"{name}.py", hashlib.sha256(dependencies[name]).hexdigest()])
+    return fingerprint(
+        "implementation",
+        [
+            record["java_sha256"],
+            hashlib.sha256(source).hexdigest(),
+            fingerprint("dependencies", sorted(manifest)),
+        ],
+    )
+
+
 def replay(root: Path, *, input_states: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """Execute every case, optionally retaining the strongest state per typed input.
 
@@ -955,28 +987,16 @@ def replay(root: Path, *, input_states: dict[str, str] | None = None) -> list[di
     python_owner, python_name = record["python"]
     source = (root / "translated.py").read_bytes()
     runtime = (root / "j2py_runtime.py").read_bytes()
-    manifest = [["j2py_runtime.py", hashlib.sha256(runtime).hexdigest()]]
-    sources: dict[str, str] = {}
+    dependencies: dict[str, bytes] = {}
     qualified_names = {python_owner: signature.partition("#")[0]}
-    for qualified, java_digest in record.get("dependencies", []):
+    for qualified, _ in record.get("dependencies", []):
         class_name = qualified.rpartition(".")[2]
         if class_name in qualified_names or not _JAVA_CLASS.fullmatch(qualified):
             raise ValueError("invalid dependency manifest")
         qualified_names[class_name] = qualified
-        dependency = (root / "dependencies" / f"{class_name}.py").read_bytes()
-        sources[class_name] = dependency.decode("utf-8")
-        manifest.append([f"{qualified}.java", java_digest])
-        manifest.append([f"{class_name}.py", hashlib.sha256(dependency).hexdigest()])
-    dependencies = fingerprint("dependencies", sorted(manifest))
+        dependencies[class_name] = (root / "dependencies" / f"{class_name}.py").read_bytes()
     mapped = dict(record.get("exceptions", []))
-    implementation = fingerprint(
-        "implementation",
-        [
-            record["java_sha256"],
-            hashlib.sha256(source).hexdigest(),
-            dependencies,
-        ],
-    )
+    implementation = implementation_id(record, source, runtime, dependencies)
     policy = policy_id(record)
     signature_id = fingerprint("signature", signature)
     points = [list(expand(case, params, returns)) for case in record["cases"]]
@@ -998,7 +1018,7 @@ def replay(root: Path, *, input_states: dict[str, str] | None = None) -> list[di
             source.decode("utf-8"),
             python_owner,
             python_name,
-            sources,
+            {name: data.decode("utf-8") for name, data in dependencies.items()},
             qualified_names=qualified_names,
             java_references=record.get("java_references"),
             unresolved=unresolved,
@@ -1104,6 +1124,8 @@ def replay(root: Path, *, input_states: dict[str, str] | None = None) -> list[di
         reasons = sorted(unresolved)
         for attempt in attempts:
             attempt["unresolved"] = reasons
+    for attempt, digest in attempt_digests(record, attempts):
+        attempt["attempt_digest"] = digest
     return attempts
 
 

@@ -332,6 +332,16 @@ def _qualified_references(
     return {key: sorted(names) for key, names in references.items()}
 
 
+def _dependencies_by_name(paths: list[Path], target_class: str) -> dict[str, Path]:
+    """An export and its freshness check must agree on one file per helper."""
+    helpers: dict[str, Path] = {}
+    for path in paths:
+        if path.stem == target_class or path.stem in helpers:
+            raise ValueError(f"duplicate dependency {path.stem}")
+        helpers[path.stem] = path
+    return helpers
+
+
 def verify_method(
     *,
     signature: str,
@@ -387,11 +397,7 @@ def verify_method(
         raise ValueError(f"no literal, reviewed or generated case for {signature}")
     dependencies = dependencies or []
     manifest = []
-    owners = {target_class}
-    for path in dependencies:
-        if path.stem in owners:
-            raise ValueError(f"duplicate dependency {path.stem}")
-        owners.add(path.stem)
+    owners = {target_class, *_dependencies_by_name(dependencies, target_class)}
     references = _qualified_references(fixture, owners, cfg) if dependencies else {}
     known_types: set[str] = set()
     for path in dependencies:
@@ -504,6 +510,11 @@ def _matches_case(attempt: dict[str, Any], case: dict[str, Any], signature_id: s
             ids = method_replay.point_ids(signature_id, row["inputs"], expected_id)
             if any(row.get(k) != v for k, v in ids.items()):
                 return False
+        case_id = row.get("case_id") if "inputs" in row else row.get("cases_id")
+        if not case_id or row.get("run_key") != method_replay.fingerprint(
+            "run", [case_id, attempt.get("implementation"), attempt.get("policy")]
+        ):
+            return False
         outcome = row.get("python_outcome")
         if "observed" in row and row["observed"] != outcome:
             return False
@@ -538,6 +549,9 @@ def check_evidence(
         source = translate_file(path, cfg=cfg, use_llm=False, validate=False).python_source
         return source.encode("utf-8")
 
+    def matches(path: Path, data: bytes) -> bool:
+        return path.is_file() and path.read_bytes() == data
+
     reasons = []
     if sha256_file(fixture_path) != record["java_sha256"]:
         reasons.append("java-changed")
@@ -548,23 +562,27 @@ def check_evidence(
         package_types(parse_file(p) for p in dependencies or [] if p.is_file()),
     ):
         reasons.append("signature-changed")
-    if translated(fixture_path) != (bundle / "translated.py").read_bytes():
+    source = translated(fixture_path)
+    if not matches(bundle / "translated.py", source):
         reasons.append("python-changed")
-    current = {path.stem: path for path in dependencies or []}
+    current = _dependencies_by_name(dependencies or [], target_class)
     recorded = {
         qualified.rpartition(".")[2]: checksum
         for qualified, checksum in record.get("dependencies", [])
     }
+    helpers: dict[str, bytes] = {}
     for name, java_digest in recorded.items():
-        if name not in current:
+        if name not in current or not current[name].is_file():
             reasons.append(f"dependency-missing:{name}")
-        elif (
-            sha256_file(current[name]) != java_digest
-            or translated(current[name]) != (bundle / "dependencies" / f"{name}.py").read_bytes()
-        ):
-            reasons.append(f"dependency-changed:{name}")
+            continue
+        if sha256_file(current[name]) == java_digest:
+            helpers[name] = translated(current[name])
+            if matches(bundle / "dependencies" / f"{name}.py", helpers[name]):
+                continue
+        reasons.append(f"dependency-changed:{name}")
     reasons += [f"dependency-added:{name}" for name in sorted(set(current) - set(recorded))]
-    if runtime_module_source().encode("utf-8") != (bundle / "j2py_runtime.py").read_bytes():
+    runtime = runtime_module_source().encode("utf-8")
+    if not matches(bundle / "j2py_runtime.py", runtime):
         reasons.append("runtime-changed")
     translation = method_replay.fingerprint(
         "translation", [__version__, _config_fingerprint(cfg), "rule-only", "no-validation"]
@@ -572,8 +590,7 @@ def check_evidence(
     if translation != record["translation"]:
         reasons.append("translation-changed")
 
-    script = bundle / "replay.py"
-    if not script.is_file() or script.read_bytes() != Path(method_replay.__file__).read_bytes():
+    if not matches(bundle / "replay.py", Path(method_replay.__file__).read_bytes()):
         reasons.append("replay-changed")
     reference = record.get("reference")
     if reference is not None and not isinstance(reference, dict):
@@ -599,7 +616,10 @@ def check_evidence(
     # The captured policy includes the original Java tool versions. Never probe the
     # local JDK, import replay.py, or execute Python project code to check freshness.
     attempts_file = bundle / "attempts.json"
-    attempts = json.loads(attempts_file.read_bytes()) if attempts_file.is_file() else []
+    try:
+        attempts = json.loads(attempts_file.read_bytes()) if attempts_file.is_file() else []
+    except ValueError:
+        attempts = []
     signature_id = method_replay.fingerprint("signature", record["signature"])
     if (
         not isinstance(attempts, list)
@@ -619,6 +639,13 @@ def check_evidence(
         policy = method_replay.policy_id(record)
         if any(attempt.get("policy") != policy for attempt in attempts):
             reasons.append("policy-changed")
+    if not reasons:
+        implementation = method_replay.implementation_id(record, source, runtime, helpers)
+        if any(
+            row.get("implementation") != implementation or row.get("attempt_digest") != digest
+            for row, digest in method_replay.attempt_digests(record, attempts)
+        ):
+            reasons.append("attempts-changed")
     return {
         "signature": record["signature"],
         "cases": len(record["cases"]),
