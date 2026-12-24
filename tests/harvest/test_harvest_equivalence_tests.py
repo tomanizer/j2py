@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -1935,9 +1936,22 @@ def test_reference_wire_format_round_trips_typed_values() -> None:
     assert outcome("R", "int") == ["blocked", "reference-type"]
 
 
-def _check(monkeypatch, capsys, bundle: Path, target: str, fixture: str, *dependencies: str):
+def _check(
+    monkeypatch,
+    capsys,
+    bundle: Path,
+    target: str,
+    fixture: str,
+    *dependencies: str,
+    sourcepath: str | None = None,
+    classpath: str | None = None,
+):
     args = ["harvest_equivalence_tests.py", "--target-class", target, "--java-fixture", fixture]
     args += ["--check-evidence", str(bundle)]
+    if sourcepath is not None:
+        args += ["--jvm-sourcepath", sourcepath]
+    if classpath is not None:
+        args += ["--jvm-classpath", classpath]
     for dependency in dependencies:
         args += ["--dependency", dependency]
     monkeypatch.setattr(sys, "argv", args)
@@ -1980,3 +1994,163 @@ def test_evidence_is_stale_when_java_or_python_changes(monkeypatch, capsys, tmp_
 
     with pytest.raises(SystemExit):
         _check(monkeypatch, capsys, bundle, "CharUtils", "CharUtils.java")
+
+
+@_needs_jdk
+def test_reference_search_paths_are_relative_portable_and_content_sensitive(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    src = Path("lib src")
+    helper = src / "demo" / "Rates.java"
+    helper.parent.mkdir(parents=True)
+    helper.write_text("package demo; class Rates { static int add(int n) { return n + 1; } }")
+    java = "package demo; class Ref { static int price(int n) { return Rates.add(n); } }"
+    classes = Path("classes")
+    services = classes / "META-INF" / "services"
+    services.mkdir(parents=True)
+    # A bogus service registration fails compilation if javac tries to discover processors.
+    service = services / "javax.annotation.processing.Processor"
+    service.write_text("demo.MissingProcessor\n")
+    jar = Path("support.jar")
+    with zipfile.ZipFile(jar, "w") as archive:
+        archive.writestr("data.txt", "one")
+    cp = os.pathsep.join([str(classes), str(jar)])
+    for key in ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVAC_OPTIONS", "JDK_JAVA_OPTIONS"):
+        monkeypatch.setenv(key, "--invalid-option")
+    monkeypatch.setenv("PROJECT_SECRET", "do not forward")
+    assert "PROJECT_SECRET" not in method_reference._environment()
+    args = ("--jvm-sourcepath", str(src), "--jvm-classpath", cp)
+    _, bundle, rows, record = _reference(monkeypatch, capsys, tmp_path, "price", *args, source=java)
+    ref = record["reference"]
+    assert "unavailable" not in ref and ref["javac"] and str(tmp_path) not in json.dumps(ref)
+    assert all(len(digest) == 64 for _, digest in ref["classpath"] + ref["sourcepath"])
+    zero = next(r for r in rows if r["inputs"] == [["int", "0"]])
+    # Java can see Rates. The Python dependency was deliberately not supplied.
+    assert zero["expected"] == ["return", "int", "1"] and zero["state"] == "blocked"
+    original = helper.read_text()
+    helper.write_text(original.replace("+ 1", "+ 5"))
+    _, _, changed, other = _reference(monkeypatch, capsys, tmp_path, "price", *args, source=java)
+    assert next(r for r in changed if r["inputs"] == zero["inputs"])["expected"] == [
+        "return",
+        "int",
+        "5",
+    ]
+    assert ref["sourcepath"] != other["reference"]["sourcepath"]
+    assert rows[0]["policy"] != changed[0]["policy"]
+
+    monkeypatch.setattr(method_reference, "_jdk", lambda: pytest.fail("unexpected JVM"))
+    monkeypatch.setattr(method_replay, "_execute", lambda *_: pytest.fail("unexpected worker"))
+
+    def check(sourcepath=str(src), classpath=cp):
+        return _check(
+            monkeypatch,
+            capsys,
+            bundle,
+            "Ref",
+            "Ref.java",
+            sourcepath=sourcepath,
+            classpath=classpath,
+        )
+
+    assert check()[1]["reasons"] == ["jvm-sourcepath-changed"]
+    helper.write_text(original)
+    assert check()[0] == 0
+    assert check(None, None)[1]["reasons"] == ["jvm-classpath-missing", "jvm-sourcepath-missing"]
+    assert check(classpath=os.pathsep.join([str(jar), str(classes)]))[1]["reasons"] == [
+        "jvm-classpath-changed"
+    ]
+    service.write_text("demo.ChangedProcessor\n")
+    assert check()[1]["reasons"] == ["jvm-classpath-changed"]
+    service.write_text("demo.MissingProcessor\n")
+    moved = src.rename("relocated")
+    assert check()[1]["reasons"] == ["jvm-sourcepath-missing"]
+    assert check(str(moved.resolve()))[0] == 0
+    with zipfile.ZipFile(jar, "w") as archive:
+        archive.writestr("data.txt", "two")
+    assert check(str(moved))[1]["reasons"] == ["jvm-classpath-changed"]
+    monkeypatch.setattr(method_reference, "_SOURCE", "changed driver")
+    assert "jvm-driver-changed" in check(str(moved))[1]["reasons"]
+    assert json.loads((bundle / "attempts.json").read_bytes()) == rows
+
+
+def test_reference_rejects_untracked_path_inputs(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(method_reference, "_jdk", lambda: pytest.fail("unexpected JVM"))
+    jar = Path("indirect.jar")
+    with zipfile.ZipFile(jar, "w") as archive:
+        archive.writestr(
+            "META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nClass-Path: next.jar\r\n\r\n"
+        )
+    tree = Path("classes")
+    tree.mkdir()
+    (tree / "external").symlink_to(tmp_path, target_is_directory=True)
+    for cp, reason in [
+        ("absent", "jvm-classpath-missing"),
+        ("classes", "jvm-classpath-invalid"),
+        ("indirect.jar", "jvm-classpath-indirect"),
+        (os.pathsep + "lib", "jvm-classpath-invalid"),
+    ]:
+        with pytest.raises(method_reference.Unavailable, match=reason):
+            method_reference.capture("demo.Ref#price(I)I", [], [[["int", "2"]]], classpath=cp)
+
+
+def test_evidence_requires_unchanged_replay_policy_and_case_records(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    java = tmp_path / "Ref.java"
+    java.write_text(_REF)
+    _, bundle, rows, _ = _generate(monkeypatch, capsys, tmp_path, "Ref", "mix", str(java))
+    monkeypatch.setattr(method_reference, "_jdk", lambda: pytest.fail("unexpected JVM"))
+    monkeypatch.setattr(method_replay, "_execute", lambda *_: pytest.fail("unexpected worker"))
+
+    def reasons():
+        code, report = _check(monkeypatch, capsys, bundle, "Ref", str(java))
+        assert code == 1 and report["state"] == "stale"
+        return report["reasons"]
+
+    script = bundle / "replay.py"
+    original = script.read_bytes()
+    script.write_text("raise RuntimeError('never import the bundle')\n")
+    assert reasons() == ["replay-changed"]
+    script.unlink()
+    assert reasons() == ["replay-changed"]
+    script.write_bytes(original)
+    with monkeypatch.context() as changed:
+        changed.setattr(method_replay, "COMPARATOR", "different")
+        assert reasons() == ["policy-changed"]
+    attempts = bundle / "attempts.json"
+    attempts.write_text(json.dumps(rows[:-1]))
+    assert reasons() == ["attempts-changed"]
+    attempts.write_text(json.dumps([None] * len(rows)))
+    assert reasons() == ["attempts-changed"]
+    attempts.write_text(json.dumps(rows))
+    cases = bundle / "cases.json"
+    record = json.loads(cases.read_bytes())
+    record["cases"][0]["expected"] = ["return", "int", "1"]
+    cases.write_text(json.dumps(record))
+    assert reasons() == ["attempts-changed"]
+    attempts.unlink()
+    assert reasons() == ["attempts-changed"]
+
+
+def test_source_edit_during_reference_capture_prevents_export(tmp_path: Path, monkeypatch) -> None:
+    java = tmp_path / "Ref.java"
+    java.write_text(_REF)
+
+    def capture(signature, sources, inputs, **kwargs):
+        java.write_text(_REF + "\n")
+        return {"kind": "jvm"}, [["return", "int", "0"]] * len(inputs)
+
+    monkeypatch.setattr(method_reference, "capture", capture)
+    monkeypatch.setattr(method_replay, "_execute", lambda *_: pytest.fail("unexpected worker"))
+    with pytest.raises(ValueError, match="java-changed-during-verification:Ref.java"):
+        harvester.methods.verify_method(
+            signature="demo.Ref#mix(III)I",
+            fixture_path=java,
+            cfg=harvester._CFG,
+            destination=tmp_path / "bundle",
+            generate=True,
+            jvm={},
+        )
+    assert not (tmp_path / "bundle").exists()

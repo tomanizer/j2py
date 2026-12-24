@@ -6,7 +6,6 @@ The contract is in docs/EQUIVALENCE_TESTING.md (ADR 0014, ADR 0029).
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections import Counter
@@ -16,6 +15,7 @@ from typing import Any
 from j2py.config.loader import TranslationConfig
 from j2py.equivalence import method_replay
 from j2py.parse.java_ast import JavaNode, ParsedFile, parse_file
+from j2py.state import sha256_file
 from j2py.translate.name_resolution import is_static_import, java_import_name
 from j2py.translate.node_utils import first_child_by_type
 from j2py.translate.rules.naming import (
@@ -244,7 +244,7 @@ def verify_method(
     dependencies: list[Path] | None = None,
     generate: bool = False,
     jvm: dict[str, str | None] | None = None,
-    translations: dict[Path, str] | None = None,
+    translations: dict[tuple[Path, str], str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Compare one isolated method with independent expected outcomes and export a bundle.
 
@@ -258,16 +258,18 @@ def verify_method(
 
     def translated(path: Path) -> str:
         cache = translations if translations is not None else {}
-        if path not in cache:
-            cache[path] = translate_file(path, cfg=cfg, use_llm=False, validate=False).python_source
-        return cache[path]
+        key = (path, source_digests[path])
+        if key not in cache:
+            cache[key] = translate_file(path, cfg=cfg, use_llm=False, validate=False).python_source
+        return cache[key]
 
     _, params, returns = method_replay.parse_signature(signature)
     target_class = signature.partition("#")[0].rpartition(".")[2]
     python_name = translate_method_name(
         signature.partition("#")[2].partition("(")[0], snake_case=cfg.snake_case_methods
     )
-    java_digest = hashlib.sha256(fixture_path.read_bytes()).hexdigest()
+    java_digest = sha256_file(fixture_path)
+    source_digests = {fixture_path: java_digest}
     cases = list(cases or [])
     if reviewed is not None:
         cases += reviewed_cases(reviewed, signature=signature, java_digest=java_digest)
@@ -288,12 +290,13 @@ def verify_method(
         _qualified_references(parse_file(fixture_path), owners, cfg) if dependencies else {}
     )
     for path in dependencies:
+        source_digests[path] = sha256_file(path)
         parsed = parse_file(path)
         if parsed.has_errors:
             raise ValueError(f"dependency:{path.stem}:java-parse-error")
         references.update(_qualified_references(parsed, owners, cfg))
         qualified = _target_class_fqn(parsed, target_class=path.stem)
-        manifest.append([qualified, hashlib.sha256(path.read_bytes()).hexdigest()])
+        manifest.append([qualified, source_digests[path]])
     reference: dict[str, Any] | None = None
     unknown = [case for case in cases if case["expected"] == method_replay.UNKNOWN]
     if jvm is not None and unknown:
@@ -320,6 +323,9 @@ def verify_method(
     files = {"translated.py": translated(fixture_path)}
     for path in dependencies:
         files[f"dependencies/{path.stem}.py"] = translated(path)
+    for path, captured in source_digests.items():
+        if sha256_file(path) != captured:
+            raise ValueError(f"java-changed-during-verification:{path.name}")
     record: dict[str, Any] = {
         "schema": method_replay.SCHEMA,
         "signature": signature,
@@ -344,9 +350,9 @@ def verify_method(
         **files,
         "j2py_runtime.py": runtime_module_source(),
         "cases.json": json.dumps(record, indent=2),
-        "replay.py": Path(method_replay.__file__).read_text(encoding="utf-8"),
     }.items():
         (destination / name).write_bytes(text.encode("utf-8"))
+    (destination / "replay.py").write_bytes(Path(method_replay.__file__).read_bytes())
     attempts = method_replay.replay(destination)
     (destination / "attempts.json").write_text(json.dumps(attempts, indent=2), encoding="utf-8")
     return attempts, record
@@ -378,6 +384,8 @@ def check_evidence(
     fixture_path: Path,
     cfg: TranslationConfig,
     dependencies: list[Path] | None = None,
+    classpath: str | None = None,
+    sourcepath: str | None = None,
 ) -> dict[str, Any]:
     """Report whether a verification bundle still describes the current Java and Python."""
     from j2py import __version__
@@ -390,15 +398,12 @@ def check_evidence(
     ):
         raise ValueError(f"{bundle} is not a verification bundle for {target_class}")
 
-    def digest(data: bytes) -> str:
-        return hashlib.sha256(data).hexdigest()
-
     def translated(path: Path) -> bytes:
         source = translate_file(path, cfg=cfg, use_llm=False, validate=False).python_source
         return source.encode("utf-8")
 
     reasons = []
-    if digest(fixture_path.read_bytes()) != record["java_sha256"]:
+    if sha256_file(fixture_path) != record["java_sha256"]:
         reasons.append("java-changed")
     if translated(fixture_path) != (bundle / "translated.py").read_bytes():
         reasons.append("python-changed")
@@ -411,7 +416,7 @@ def check_evidence(
         if name not in current:
             reasons.append(f"dependency-missing:{name}")
         elif (
-            digest(current[name].read_bytes()) != java_digest
+            sha256_file(current[name]) != java_digest
             or translated(current[name]) != (bundle / "dependencies" / f"{name}.py").read_bytes()
         ):
             reasons.append(f"dependency-changed:{name}")
@@ -423,6 +428,54 @@ def check_evidence(
     )
     if translation != record["translation"]:
         reasons.append("translation-changed")
+
+    script = bundle / "replay.py"
+    if not script.is_file() or script.read_bytes() != Path(method_replay.__file__).read_bytes():
+        reasons.append("replay-changed")
+    reference = record.get("reference")
+    if reference is not None and not isinstance(reference, dict):
+        raise ValueError("invalid reference record")
+    if reference and reference.get("unavailable"):
+        reasons.append("reference-unavailable")
+    elif reference:
+        from j2py.equivalence import method_reference
+
+        if any(reference.get(k) != v for k, v in method_reference.driver_identity().items()):
+            reasons.append("jvm-driver-changed")
+        for kind, value in (("classpath", classpath), ("sourcepath", sourcepath)):
+            try:
+                _, identities = method_reference.search_path(kind, value)
+            except method_reference.Unavailable as exc:
+                reasons.append(str(exc))
+            else:
+                if identities != reference.get(kind):
+                    reasons.append(f"jvm-{kind}-changed" if identities else f"jvm-{kind}-missing")
+    elif classpath is not None or sourcepath is not None:
+        reasons.append("reference-missing")
+
+    # The captured policy includes the original Java tool versions. Never probe the
+    # local JDK, import replay.py, or execute Python project code to check freshness.
+    attempts_file = bundle / "attempts.json"
+    attempts = json.loads(attempts_file.read_bytes()) if attempts_file.is_file() else []
+    if (
+        not isinstance(attempts, list)
+        or not attempts
+        or len(attempts) != len(record["cases"])
+        or any(
+            not isinstance(attempt, dict)
+            or not isinstance(case, dict)
+            or any(
+                attempt.get(key) != case.get(key)
+                for key in ("origin", "inputs", "domain", "expected", "reference")
+            )
+            for attempt, case in zip(attempts, record["cases"], strict=True)
+        )
+    ):
+        reasons.append("attempts-changed")
+    elif translation == record["translation"]:
+        policy = method_replay.policy_id(record)
+        if any(attempt.get("policy") != policy for attempt in attempts):
+            reasons.append("policy-changed")
     return {
         "signature": record["signature"],
         "cases": len(record["cases"]),
@@ -509,7 +562,7 @@ def verify_files(
     """
     owners = Counter(path.stem for path in java_files)
     rows: list[dict[str, Any]] = []
-    translations: dict[Path, str] = {}
+    translations: dict[tuple[Path, str], str] = {}
     jobs: list[tuple[dict[str, Any], str, Path | None]] = []
     reviewed: dict[Path, str] = {}
     matched: set[Path] = set()
@@ -559,7 +612,7 @@ def verify_files(
                         raise ValueError(f"Expected a reviewed case file: {candidate}")
                     if candidate not in reviewed:
                         reviewed[candidate], _ = _read_reviewed(
-                            candidate, java_digest=hashlib.sha256(path.read_bytes()).hexdigest()
+                            candidate, java_digest=sha256_file(path)
                         )
                     if reviewed[candidate] == signature:
                         matched.add(candidate)

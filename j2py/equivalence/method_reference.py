@@ -14,10 +14,12 @@ import re
 import shutil
 import subprocess
 import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any
 
 from j2py.equivalence import method_replay
+from j2py.state import sha256_file
 
 DRIVER = "J2pyReference"
 TIMEOUT = 10
@@ -207,19 +209,42 @@ class Unavailable(Exception):
     """No reference can be captured. The message is the blocked reason."""
 
 
-def _jdk() -> tuple[str, str, str]:
-    """Return java, javac and the runtime version, or raise when no JDK works."""
+def _environment() -> dict[str, str]:
+    """Do not inject search paths, agents or compiler options from the caller."""
+    allowed = {
+        "PATH",
+        "PATHEXT",
+        "JAVA_HOME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TMP",
+        "TEMP",
+        "TMPDIR",
+        "SYSTEMROOT",
+        "WINDIR",
+        "SYSTEMDRIVE",
+    }
+    return {key: value for key, value in os.environ.items() if key.upper() in allowed}
+
+
+def _jdk() -> tuple[str, str, str, str]:
+    """Locate both tools and check each launcher, including macOS JDK stubs."""
     java, javac = shutil.which("java"), shutil.which("javac")
     if not java or not javac:
         raise Unavailable("jvm-unavailable")
-    try:
-        # macOS ships launchers that exist without a JDK, so ask each one to run.
-        subprocess.run([javac, "-version"], capture_output=True, timeout=60, check=True)
-        version = subprocess.run([java, "-version"], capture_output=True, timeout=60, check=True)
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise Unavailable("jvm-unavailable") from exc
-    lines = (version.stderr or version.stdout).decode("utf-8", "replace").splitlines()
-    return java, javac, lines[0].strip() if lines else "unknown"
+
+    def version(tool: str) -> str:
+        try:
+            run = subprocess.run(
+                [tool, "-version"], env=_environment(), capture_output=True, timeout=60, check=True
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise Unavailable("jvm-unavailable") from exc
+        lines = (run.stderr or run.stdout).decode("utf-8", "replace").splitlines()
+        return lines[0].strip() if lines else "unknown"
+
+    return os.path.abspath(java), os.path.abspath(javac), version(java), version(javac)
 
 
 def _java_types(signature: str) -> list[str]:
@@ -292,10 +317,62 @@ def _outcome(line: str, returns: str) -> list[Any]:
     return ["return", *value]
 
 
-def _digest(entry: str) -> list[str]:
-    path = Path(entry)
-    digest = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "directory"
-    return [path.name, digest]
+def _digest(path: Path, kind: str) -> list[str]:
+    """Bind a path entry to its contents, including resources and relative names."""
+    if path.is_file():
+        # A manifest or index can silently extend the search path beyond this archive.
+        with zipfile.ZipFile(path) as archive:
+            for member in archive.namelist():
+                if member.upper() == "META-INF/INDEX.LIST" or (
+                    member.upper() == "META-INF/MANIFEST.MF"
+                    and b"\nclass-path:"
+                    in b"\n" + archive.read(member).lower().replace(b"\r", b"\n")
+                ):
+                    raise Unavailable(f"jvm-{kind}-indirect")
+        return ["archive", sha256_file(path)]
+    if not path.is_dir():
+        raise Unavailable(f"jvm-{kind}-invalid")
+    files = []
+    pending = [path]
+    while pending:
+        for child in pending.pop().iterdir():
+            if child.is_symlink():
+                raise Unavailable(f"jvm-{kind}-invalid")
+            if child.is_dir():
+                pending.append(child)
+            elif child.is_file():
+                files.append([child.relative_to(path).as_posix(), sha256_file(child)])
+            else:
+                raise Unavailable(f"jvm-{kind}-invalid")
+    return ["directory", method_replay.fingerprint("directory", sorted(files))]
+
+
+def search_path(kind: str, value: str | None) -> tuple[list[str], list[list[str]]]:
+    """Resolve from the caller's directory. Only the ordered identities go into evidence."""
+    paths, identities = [], []
+    if value is not None:
+        for entry in value.split(os.pathsep):
+            if not entry or "*" in entry:
+                raise Unavailable(f"jvm-{kind}-invalid")
+            try:
+                path = Path(entry).resolve(strict=True)
+                if os.pathsep in str(path):
+                    raise Unavailable(f"jvm-{kind}-invalid")
+                paths.append(str(path))
+                identities.append(_digest(path, kind))
+            except FileNotFoundError as exc:
+                raise Unavailable(f"jvm-{kind}-missing") from exc
+            except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+                raise Unavailable(f"jvm-{kind}-invalid") from exc
+    return paths, identities
+
+
+def driver_identity() -> dict[str, str]:
+    """Pin both ends of the reference protocol."""
+    return {
+        "driver": hashlib.sha256(_SOURCE.encode("ascii")).hexdigest(),
+        "capture": sha256_file(Path(__file__)),
+    }
 
 
 def capture(
@@ -311,7 +388,9 @@ def capture(
     Each outcome is a return, a throw or ``["blocked", reason]``. Raises ``Unavailable``
     when there is no JDK or the sources do not compile.
     """
-    java, javac, version = _jdk()
+    classes_path, class_ids = search_path("classpath", classpath)
+    sources_path, source_ids = search_path("sourcepath", sourcepath)
+    java, javac, version, compiler = _jdk()
     owner, _, rest = signature.partition("#")
     _, _, returns = method_replay.parse_signature(signature)
     lines = [" ".join(token for value in point for token in _wire(value)) for point in inputs]
@@ -319,24 +398,36 @@ def capture(
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         driver = root / f"{DRIVER}.java"
-        driver.write_text(_SOURCE, encoding="ascii")
+        driver.write_bytes(_SOURCE.encode("ascii"))
         classes = root / "classes"
         classes.mkdir()
-        compile_command = [javac, "-d", str(classes), "-encoding", "UTF-8", "-nowarn"]
-        for flag, value in (("-cp", classpath), ("-sourcepath", sourcepath)):
-            if value:
-                compile_command += [flag, value]
+        # Prefer sources regardless of checkout timestamps. Never discover processors.
+        compile_command = [
+            javac,
+            "-d",
+            str(classes),
+            "-encoding",
+            "UTF-8",
+            "-nowarn",
+            "-proc:none",
+            "-Xprefer:source",
+            "-cp",
+            os.pathsep.join(classes_path) or str(classes),
+        ]
+        if sources_path:
+            compile_command += ["-sourcepath", os.pathsep.join(sources_path)]
         try:
             subprocess.run(
                 [*compile_command, str(driver), *(str(path.resolve()) for path in sources)],
                 cwd=root,
+                env=_environment(),
                 capture_output=True,
                 timeout=COMPILE_TIMEOUT,
                 check=True,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise Unavailable("jvm-compile-failed") from exc
-        path = os.pathsep.join([str(classes), *([classpath] if classpath else [])])
+        path = os.pathsep.join([str(classes), *classes_path])
         command = [java, f"-Xmx{HEAP}", "-cp", path, DRIVER, owner, rest.partition("(")[0]]
         command += _java_types(signature)
         while len(outcomes) < len(lines):
@@ -346,6 +437,7 @@ def capture(
                 done = subprocess.run(
                     command,
                     cwd=root,
+                    env=_environment(),
                     input="".join(line + "\n" for line in pending).encode("ascii"),
                     capture_output=True,
                     timeout=TIMEOUT,
@@ -362,11 +454,18 @@ def capture(
                 outcomes.append(["blocked", reason])
                 if not rows and reason == "jvm-failed":
                     outcomes += [["blocked", reason]] * (len(lines) - len(outcomes))
+    for kind, value, original in (
+        ("classpath", classpath, class_ids),
+        ("sourcepath", sourcepath, source_ids),
+    ):
+        if search_path(kind, value)[1] != original:
+            raise Unavailable(f"jvm-{kind}-changed")
     info: dict[str, object] = {
         "kind": "jvm",
         "java": version,
-        "driver": hashlib.sha256(_SOURCE.encode("ascii")).hexdigest(),
-        "classpath": [_digest(entry) for entry in (classpath or "").split(os.pathsep) if entry],
-        "sourcepath": [Path(e).name for e in (sourcepath or "").split(os.pathsep) if e],
+        "javac": compiler,
+        **driver_identity(),
+        "classpath": class_ids,
+        "sourcepath": source_ids,
     }
     return info, outcomes

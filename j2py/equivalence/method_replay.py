@@ -792,6 +792,26 @@ def _execute(
     return limits, rows
 
 
+def policy_id(record: dict[str, Any]) -> str:
+    """Identify the comparison policy without loading or executing a bundle."""
+    exceptions = sorted(record.get("exceptions", []))
+    reference = record.get("reference")
+    return fingerprint(
+        "policy",
+        [
+            hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            COMPARATOR,
+            fingerprint("exceptions", exceptions),
+            fingerprint("reference", sorted(map(list, reference.items())))
+            if reference
+            else "literal-only",
+            ISOLATION,
+            platform.python_implementation() + platform.python_version(),
+            record["translation"],
+        ],
+    )
+
+
 def replay(root: Path) -> list[dict[str, Any]]:
     """Recompute identities and execute every case. Never trust a saved verdict."""
     record = json.loads((root / "cases.json").read_bytes())
@@ -815,9 +835,7 @@ def replay(root: Path) -> list[dict[str, Any]]:
         manifest.append([f"{qualified}.java", java_digest])
         manifest.append([f"{class_name}.py", hashlib.sha256(dependency).hexdigest()])
     dependencies = fingerprint("dependencies", sorted(manifest))
-    exceptions = sorted(record.get("exceptions", []))
-    reference = record.get("reference")
-    mapped = dict(exceptions)
+    mapped = dict(record.get("exceptions", []))
     implementation = fingerprint(
         "implementation",
         [
@@ -826,20 +844,7 @@ def replay(root: Path) -> list[dict[str, Any]]:
             dependencies,
         ],
     )
-    policy = fingerprint(
-        "policy",
-        [
-            hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-            COMPARATOR,
-            fingerprint("exceptions", exceptions),
-            fingerprint("reference", sorted(map(list, reference.items())))
-            if reference
-            else "literal-only",
-            ISOLATION,
-            platform.python_implementation() + platform.python_version(),
-            record["translation"],
-        ],
-    )
+    policy = policy_id(record)
     signature_id = fingerprint("signature", signature)
     points = [list(expand(case, params, returns)) for case in record["cases"]]
     generated = [case for case in record["cases"] if case.get("origin", [""])[0] == "generated"]

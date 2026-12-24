@@ -146,6 +146,11 @@ Options:
 | `--json` | Write the summary as JSON. |
 | `--report` | Write the summary as HTML. |
 
+Only use `--jvm-reference` with Java you trust. It runs with your permissions.
+Resolve relative search paths from the directory where you invoke `j2py`. Keep
+reports and exported tests outside the reference input trees. See the
+[reference and freshness checks](EQUIVALENCE_TESTING.md#jvm-reference-outcomes).
+
 Choose distinct output paths. You can refresh an existing verification report or
 summary. The command refuses to replace other files, write through links or place
 reports inside a method bundle. It checks selected case files and destinations
