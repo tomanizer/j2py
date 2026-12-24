@@ -537,19 +537,28 @@ def _class_members(cls: ast.ClassDef, name: str) -> tuple[list[ast.FunctionDef],
     return methods, constants
 
 
-def _ambiguous(methods: list[ast.FunctionDef]) -> bool:
-    # An overloaded Java method becomes typing stubs followed by one dispatcher.
+def _dispatcher_fallback(methods: list[ast.FunctionDef], prefix: str) -> ast.stmt | None:
+    """Reject stub dispatchers. Guard a working dispatcher's final fallthrough per input."""
     if len(methods) < 2:
-        return False
+        return None
     if any("overload" not in [ast.unparse(d) for d in m.decorator_list] for m in methods[:-1]):
-        return True
-    # The translator deliberately emits a refusal for erased numeric widths.
-    # This is a dispatcher limitation, never a Java application exception.
+        raise Blocked(prefix + "ambiguous-overload")
+    # Only the terminal raise of an emitted *args dispatcher is a refusal.
+    # An application branch can raise exactly the same exception and message.
     last = methods[-1]
-    return any(
-        isinstance(n, ast.Constant) and n.value == f"{last.name} overload dispatch is ambiguous"
-        for n in ast.walk(last)
-    )
+    tail = last.body[-1]
+    if last.args.vararg is None or not isinstance(tail, ast.Raise):
+        return None
+    match tail.exc:
+        case ast.Call(func=ast.Name(id=kind), args=[ast.Constant(value=message)], keywords=[]):
+            if kind == "NotImplementedError" and message == "j2py overload dispatch required":
+                raise Blocked(prefix + "manual-overload")
+            if kind == "TypeError" and message == f"{last.name} overload dispatch is ambiguous":
+                raise Blocked(prefix + "ambiguous-overload")
+            if kind == "TypeError" and message == f"{last.name} overload dispatch failed":
+                reason = prefix + "overload-dispatch-failed"
+                return ast.parse(f"_j2py_blocked({reason!r})").body[0]
+    return None
 
 
 def slice_method(
@@ -580,10 +589,8 @@ def slice_method(
     )
     if not target:
         raise Blocked("method-not-found")
-    if constants or _ambiguous(target):
+    if constants:
         raise Blocked("ambiguous-overload")
-    if [ast.unparse(d) for d in target[-1].decorator_list] != ["staticmethod"]:
-        raise Blocked("not-static")
     pending = [("", owner, name)]
     while pending:
         home, cls_name, member = pending.pop()
@@ -596,14 +603,14 @@ def slice_method(
         module = modules[home]
         cls = module.classes[cls_name]
         methods, constants = _class_members(cls, member)
+        selected = (cls_name, member) == (owner, name)
         try:
             label = f"dependency:{cls_name}.{member}"
             if methods and not constants:
-                if _ambiguous(methods):
-                    raise Blocked(f"{label}:ambiguous-overload")
+                fallback = _dispatcher_fallback(methods, "" if selected else label + ":")
                 node: ast.stmt = methods[-1]
                 if [ast.unparse(d) for d in methods[-1].decorator_list] != ["staticmethod"]:
-                    raise Blocked(label)
+                    raise Blocked("not-static" if selected else label)
                 methods[-1].decorator_list = []
             elif len(constants) == 1 and not methods and getattr(constants[0], "value", None):
                 constant: Any = constants[0].value  # type: ignore[attr-defined]  # checked above
@@ -669,6 +676,10 @@ def slice_method(
             foreign = {**module.foreign, **local_foreign}
             if methods:
                 node = _DropImports().visit(node)
+                if fallback is not None:
+                    if "_j2py_blocked" in bound:
+                        raise Blocked("unsafe-name:_j2py_blocked")
+                    methods[-1].body[-1] = fallback
                 methods[-1].decorator_list = [ast.Name("staticmethod", ast.Load())]
             for reference in used:
                 free = reference.id
@@ -713,7 +724,7 @@ def slice_method(
                     raise Blocked(f"dependency:{free}")
             kept[cls_name, member] = (position, node)
         except Blocked as exc:
-            if not methods or (cls_name, member) == (owner, name):
+            if not methods or selected:
                 raise
             # The member is kept as a stub. Only a case that reaches it is blocked.
             if unresolved is not None:

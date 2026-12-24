@@ -829,6 +829,14 @@ own observations. When a branch remains unresolved, the attempts list its reason
 under `unresolved` and the method is blocked even if every sampled input avoided
 that branch. A divergence still takes precedence.
 
+A generated dispatcher can refuse to choose a Java overload (#910). A manual
+placeholder blocks the method. If a dispatcher handles some values, only inputs
+that reach its final refusal are blocked. For example, a Java exception on
+`toChar((Character) null)` cannot be compared with a Python dispatcher that
+never selected a body (#912). The bundle keeps the Java expectation without
+crediting the refusal as a Python outcome. A call that reaches a translated
+body can still match an application exception with the same message.
+
 A shared dispatcher can contain dependencies used only by other overloads. If every
 distinct input in a primitive signature's entire domain has independently matched,
 no input of that signature reached a missing marker. This is how `toIntValue(char)`
@@ -840,6 +848,9 @@ values or an input without a reference cannot establish that fact.
 | `dependency:<module>` | Supply the Java source that declares this package and class. |
 | `dependency:<module>:import-mismatch` | The Python import disagrees with an explicit Java owner. Check the translated import. |
 | `ambiguous-overload` | Several definitions compete or the Python dispatcher cannot distinguish the Java numeric widths. |
+| `manual-overload` | The generated dispatcher is a placeholder. Implement the missing dispatch before comparison. |
+| `overload-dispatch-failed` | No generated branch accepted this input. Check the overload and argument types. |
+| `dependency:<Class>.<member>:<reason>` | The named helper refused dispatch for the given reason. |
 | `dependency:<Class>.<member>` | The member is absent, inherited, an instance member or a nested class. |
 | `dependency:<Class>` or `dependency:<module>` before any run | The class is used as a value or instantiated. |
 | `dependency:<Class>.<member>:static-initializer` | A static initialiser may change the constant. |

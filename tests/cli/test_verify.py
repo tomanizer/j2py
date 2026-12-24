@@ -523,6 +523,77 @@ def test_verify_never_substitutes_a_same_package_class_for_a_qualified_owner(
     assert row["state"] == "blocked" and "pricing.Fees" in row["reason"]
 
 
+@_needs_jdk
+def test_verify_blocks_manual_dispatch_but_compares_the_forwarded_exception(
+    tmp_path: Path,
+) -> None:
+    java = tmp_path / "Adapters.java"
+    java.write_text("""public class Adapters {
+        public static int read(String s) {
+            throw new UnsupportedOperationException("j2py overload dispatch required");
+        }
+        public static int read(CharSequence s) { return 7; }
+        public static int forwarded(String s) { return read(s); }
+    }""")
+    export, report = tmp_path / "out", tmp_path / "review.html"
+    result = _run(
+        java, "--execute", "--jvm-reference", "--export-tests", export, "--report", report
+    )
+    assert result.exit_code == 0, result.output
+    summary = json.loads((export / "verification.json").read_bytes())
+    assert summary["totals"] == {"verified": 1, "divergent": 0, "blocked": 2, "untested": 0}
+    read, other, forwarded = summary["methods"]
+    expected = ["throw", "java.lang.UnsupportedOperationException"]
+    for row, reference in ((read, expected), (other, ["return", "int", "7"])):
+        assert row["reason"] == "manual-overload" and row["inputs"] == {"blocked": 9}
+        attempts = json.loads((export / row["bundle"] / "attempts.json").read_bytes())
+        assert all(a["expected"] == reference and "python_outcome" not in a for a in attempts)
+    assert "manual-overload" in result.output and "manual-overload" in report.read_text()
+    assert forwarded["inputs"] == {"match": 9}
+    passed = json.loads((export / forwarded["bundle"] / "attempts.json").read_bytes())
+    assert all(
+        a["expected"] == expected
+        and a["python_outcome"] == ["throw", "builtins.NotImplementedError"]
+        for a in passed
+    )
+
+
+@_needs_jdk
+def test_manual_overload_dependency_blocks_reached_and_sampled_cases(tmp_path: Path) -> None:
+    java, choice = tmp_path / "Check.java", tmp_path / "Choice.java"
+    choice.write_text("""package example;
+        public class Choice {
+            public static int read(String s) { throw new UnsupportedOperationException("read"); }
+            public static int read(CharSequence s) { return 7; }
+        }
+    """)
+    java.write_text("""package example;
+        public class Check {
+            public static int call(int n) { return n == 1 ? Choice.read("x") : n; }
+            public static int avoid(int n) { return n == 1000 ? Choice.read("x") : n; }
+            public static int full(boolean b) { return b && !b ? Choice.read("x") : 1; }
+        }
+    """)
+    export = tmp_path / "out"
+    result = _run(
+        java, "--execute", "--jvm-reference", "--dependency", choice, "--export-tests", export
+    )
+    assert result.exit_code == 0, result.output
+    call, avoid, full = json.loads((export / "verification.json").read_bytes())["methods"]
+    reason = "dependency:Choice.read:manual-overload"
+    assert call["reason"] == reason and call["inputs"] == {"blocked": 1, "match": 6}
+    assert (
+        avoid["state"] == "blocked"
+        and avoid["reason"] == reason
+        and avoid["inputs"] == {"match": 7}
+    )
+    assert full["state"] == "verified" and full["inputs"] == {"match": 2}
+    rows = json.loads((export / call["bundle"] / "attempts.json").read_bytes())
+    assert all(row["unresolved"] == [reason] for row in rows)
+    refused = next(row for row in rows if row["inputs"] == [["int", "1"]])
+    assert refused["reason"] == reason and "observed_id" not in refused
+
+
 def test_verify_ambiguous_numeric_dispatch_is_blocked(tmp_path: Path) -> None:
     java = tmp_path / "Revenue.java"
     java.write_text("""package demo;

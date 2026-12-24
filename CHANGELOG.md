@@ -41,6 +41,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `tools/harvest/` to `j2py/equivalence/` (#889).
 
 ### Fixed
+- The verifier reports generated overload refusals as blocked. A manual
+  placeholder can no longer match a Java exception. Genuine exceptions from
+  translated bodies remain comparable, including forwarded calls (#910).
 - Verification blocks shadowed or uncertain Java type names. JVM capture checks
   the complete static declaration, including its return type. A mismatched
   declaration can no longer earn a match by returning null (#909).
