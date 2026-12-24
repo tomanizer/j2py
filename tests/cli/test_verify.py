@@ -255,3 +255,177 @@ def test_report_without_execution_says_so() -> None:
     html = render_verification_report(summary, title="T & V")
     assert "Nothing was run" in html and "None found." in html
     assert "A.&lt;b&gt;(int)" in html and "<title>T &amp; V</title>" in html
+
+
+def _reviewed_case(folder: Path, source: Path, signature: str, *, expected: int = 1) -> None:
+    folder.mkdir(exist_ok=True)
+    name = signature.partition("#")[2].partition("(")[0]
+    path = folder / f"{source.stem}.{name}.json"
+    path.write_text(
+        json.dumps(
+            {
+                "signature": signature,
+                "java_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                "cases": [
+                    {
+                        "origin": ["synthetic", "java-source-review", "identity at one"],
+                        "inputs": [["int", "1"]],
+                        "expected": ["return", "int", str(expected)],
+                    }
+                ],
+            }
+        )
+    )
+
+
+def test_verify_resolves_the_configured_target_and_qualified_dependency(tmp_path: Path) -> None:
+    java = tmp_path / "Revenue.java"
+    java.write_text("""package demo;
+        import pricing.Fees;
+        public class Revenue {
+            public static int plusFee(int value) { return Fees.add(value); }
+        }
+    """)
+    config = tmp_path / "j2py.toml"
+    config.write_text("snake_case_methods = false")
+    cases = tmp_path / "cases"
+    _reviewed_case(cases, java, "demo.Revenue#plusFee(I)I")
+    fees = tmp_path / "Fees.java"
+    fees.write_text("""package other;
+        public class Fees { public static int add(int value) { return value; } }
+    """)
+    export = tmp_path / "out"
+
+    def verify(name: str) -> dict:
+        result = _run(
+            java,
+            "--execute",
+            "--export-tests",
+            export / name,
+            "--cases-dir",
+            cases,
+            "--dependency",
+            fees,
+        )
+        assert result.exit_code == 0, result.output
+        return json.loads((export / name / "verification.json").read_bytes())["methods"][0]
+
+    wrong = verify("wrong")
+    assert wrong["state"] == "blocked" and wrong["reason"] == "dependency:pricing.Fees"
+    fees.write_text(fees.read_text().replace("package other", "package pricing"))
+    assert verify("right")["state"] == "verified"
+    bundle = export / "right" / "Revenue.plusFee"
+    record = json.loads((bundle / "cases.json").read_bytes())
+    assert record["python"] == ["Revenue", "plusFee"]
+    assert record["dependencies"][0][0] == "pricing.Fees"
+    assert methods.method_replay.replay(bundle)[0]["state"] == "match"
+
+
+@pytest.mark.parametrize(
+    "declaration,call",
+    [("import static pricing.Fees.add;", "add(x)"), ("", "pricing.Fees.add(x)")],
+)
+def test_verify_never_substitutes_a_same_package_class_for_a_qualified_owner(
+    tmp_path: Path, declaration: str, call: str, monkeypatch
+) -> None:
+    java = tmp_path / "Revenue.java"
+    java.write_text(
+        f"package demo; {declaration} public class Revenue {{"
+        f"public static int total(int x) {{ return {call}; }} }}"
+    )
+    fees = tmp_path / "Fees.java"
+    fees.write_text("package demo; public class Fees { public static int add(int x){return x;} }")
+    cases = tmp_path / "cases"
+    _reviewed_case(cases, java, "demo.Revenue#total(I)I")
+    monkeypatch.setattr(
+        methods.method_replay, "_execute", lambda *_a, **_k: pytest.fail("wrong owner")
+    )
+    export = tmp_path / "out"
+    result = _run(
+        java, "--execute", "--export-tests", export, "--cases-dir", cases, "--dependency", fees
+    )
+    assert result.exit_code == 0, result.output
+    (row,) = json.loads((export / "verification.json").read_bytes())["methods"]
+    assert row["state"] == "blocked" and "pricing.Fees" in row["reason"]
+
+
+def test_verify_ambiguous_numeric_dispatch_is_blocked(tmp_path: Path) -> None:
+    java = tmp_path / "Revenue.java"
+    java.write_text("""package demo;
+        public class Revenue {
+            public static int total(int x) { return x; }
+            public static long total(long x) { return x + 1L; }
+        }
+    """)
+    export = tmp_path / "out"
+    result = _run(java, "--execute", "--export-tests", export)
+    assert result.exit_code == 0, result.output
+    rows = json.loads((export / "verification.json").read_bytes())["methods"]
+    assert [(r["state"], r["reason"]) for r in rows] == [("blocked", "ambiguous-overload")] * 2
+
+
+def test_verify_reports_missing_transitive_dependency_even_on_unvisited_branch(
+    tmp_path: Path,
+) -> None:
+    java = tmp_path / "Revenue.java"
+    java.write_text("""package demo;
+        public class Revenue {
+            public static int total(int x) { return Rates.fee(x); }
+        }
+    """)
+    rates = tmp_path / "Rates.java"
+    rates.write_text("""package demo;
+        public class Rates {
+            public static int fee(int x) { return x == 4 ? Fees.add(x) : x; }
+        }
+    """)
+    cases = tmp_path / "cases"
+    _reviewed_case(cases, java, "demo.Revenue#total(I)I")
+    export, report = tmp_path / "out", tmp_path / "report.html"
+    args = [java, "--execute", "--cases-dir", cases, "--dependency", rates]
+    result = _run(*args, "--export-tests", export, "--report", report)
+    assert result.exit_code == 0, result.output
+    summary = json.loads((export / "verification.json").read_bytes())
+    (row,) = summary["methods"]
+    assert row["state"] == "blocked" and row["reason"] == "dependency:demo.Fees"
+    assert row["inputs"] == {"match": 1, "untested": 7}
+    assert row["reason"] in result.output and row["reason"] in report.read_text()
+    replay = export / row["bundle"] / "replay.py"
+    check = subprocess.run(
+        [sys.executable, "-I", "-m", "pytest", "-q", str(replay)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert check.returncode == 1 and row["reason"] in check.stdout
+
+    # A real mismatch still outranks an incomplete slice.
+    _reviewed_case(cases, java, "demo.Revenue#total(I)I", expected=2)
+    assert _run(*args, "--export-tests", tmp_path / "wrong").exit_code == 1
+
+    _reviewed_case(cases, java, "demo.Revenue#total(I)I")
+    fees = tmp_path / "Fees.java"
+    fees.write_text("""package demo;
+        public class Fees { public static int add(int x) { return x + 1; } }
+    """)
+    resolved = tmp_path / "resolved"
+    result = _run(*args, "--dependency", fees, "--export-tests", resolved)
+    assert result.exit_code == 0 and "1 verified" in result.output
+
+
+def test_verify_same_class_name_in_distinct_packages(tmp_path: Path) -> None:
+    for package in ("tools", "domain"):
+        folder = tmp_path / package
+        folder.mkdir()
+        (folder / "Calc.java").write_text(
+            f"package {package}; "
+            "public class Calc { public static int size(int x) { return x; } }"
+        )
+    export = tmp_path / "out"
+    result = _run(tmp_path, "--execute", "--export-tests", export)
+    assert result.exit_code == 0, result.output
+    rows = json.loads((export / "verification.json").read_bytes())["methods"]
+    assert [r["state"] for r in rows] == ["untested", "untested"]
+    assert [r["method"] for r in rows] == ["domain.Calc.size(int)", "tools.Calc.size(int)"]
+    for row in rows:
+        assert (export / row["bundle"] / "replay.py").is_file()

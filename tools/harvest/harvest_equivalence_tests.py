@@ -636,7 +636,11 @@ def _verify_method(
         print(f"no JVM reference: {unavailable}", file=sys.stderr)
     print(json.dumps(attempts, indent=2))
     states = {a["state"] for a in attempts}
-    return 2 if "blocked" in states else int("divergent" in states)
+    if "blocked" in states or (
+        "match" in states and "divergent" not in states and attempts[0].get("unresolved")
+    ):
+        return 2
+    return int("divergent" in states)
 
 
 def _check_evidence(

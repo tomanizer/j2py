@@ -460,8 +460,9 @@ fastest. A domain holds at most 1,048,576 points. Each point keeps its own case 
 and run key. One attempt row records the domain, the point count, counts by state
 and H("cases", ordered case IDs), with run key H("run", [cases ID, implementation
 ID, policy digest]). Its state is divergent if any point diverges, otherwise blocked
-if any point is blocked, otherwise match. The row lists the first five points that
-did not match in full. A domain row claims only the points it lists.
+if any point is blocked, otherwise match. The row retains up to five examples,
+taking divergent inputs first and then blocked inputs in domain order. The counts
+cover the whole domain.
 
 #### Replay the literal
 
@@ -495,11 +496,13 @@ Each method runs on [generated boundary inputs](#generated-boundary-inputs) and 
 reviewed case file named `<Class>.<method>.json` in `--cases-dir`, if its signature
 matches. `--jvm-reference` supplies the expected outcome of the generated inputs.
 Each method gets its own bundle under `--export-tests`, named `<Class>.<method>` with
-a signature suffix for overloads.
+a signature suffix for overloads. When a directory has multiple files with the same
+class name, the report, export and reviewed case names include the Java package.
+For example, use `pricing.Calc.fee.json` and `billing.Calc.fee.json`.
 
 | Method state | Meaning |
 |---|---|
-| verified | Every compared input matched, and at least one was compared. |
+| verified | At least one input was compared, every comparison matched and no required dependency remains unresolved. |
 | divergent | At least one input differs. This outranks every other state. |
 | blocked | No difference was found, and at least one input or the whole method could not be checked. |
 | untested | Nothing was compared: not executed, or no expected outcome exists. |
@@ -513,12 +516,12 @@ method. The rest are in `attempts.json`.
 `verification.json` in the export directory and `--json` hold the same summary with
 schema `j2py.verification.v1`. The summary is separate from translation confidence,
 coverage, incremental state and human review decisions, and changes none of them.
-Only `--dependency` sources are resolved. Other classes block the inputs that reach
-them. Instance methods are not listed.
+Only `--dependency` sources are resolved. An incomplete dependency closure can block
+the method even when individual inputs match. Instance methods are not listed.
 
-On `CharUtils` with a JDK 11 reference, 16 of 23 static methods are verified, 5 are
-divergent and 2 are blocked. One divergence is `toChar("\ud83d\ude00")`: Java returns
-the first UTF-16 unit and the translation returns the whole code point.
+For `CharUtils`, inspect each `toChar` overload separately. For example, the Java
+`toChar(String)` should return the first UTF-16 unit of `"\ud83d\ude00"`. A Python
+result containing the whole code point would be a concrete divergence.
 
 ### Verify one method
 
@@ -606,8 +609,9 @@ A generated input has no expected outcome, so its expected value is `["unknown"]
 and its state is `untested` with reason `no-reference`, unless a
 [JVM reference](#jvm-reference-outcomes) supplies one. The attempt keeps what
 Python did as `python_outcome`. It is never used as
-an expected value. Untested cases do not change the exit code and do not fail
-replay. Two outcomes need no reference:
+an expected value. Untested cases do not change the exit code. A standalone replay with only
+untested inputs is skipped by pytest. A partial match with an unresolved dependency
+fails replay and names the missing dependency. Two outcomes need no reference:
 
 - A value the Java return type cannot hold is `divergent` with `result-not-<type>`.
 - An input that stalls or exhausts memory is `blocked` with `timeout` or
@@ -701,15 +705,28 @@ uv run --extra test python -m tools.harvest.harvest_equivalence_tests \
 
 Repeat `--dependency` for each class. Each file is translated rule-only, stored
 under `dependencies/` in the bundle and listed in the dependency manifest with its
-Java and Python digests. Changing a dependency changes the implementation ID.
+qualified Java name and Java and Python digests. The supplied package must agree
+with the translated import and any explicit Java qualification, including a static
+import. Two dependencies with the same simple name are ambiguous and rejected.
+Changing a dependency changes the implementation ID.
 
 A name that does not resolve blocks the cases that need it and names what is
-missing. A missing class or an unresolved helper method blocks only the inputs whose
-execution reaches it. Every other reason blocks all cases before anything runs.
+missing. A marker in a branch blocks the inputs that reach it. Other cases keep their
+own observations. When a branch remains unresolved, the attempts list its reasons
+under `unresolved` and the method is blocked even if every sampled input avoided
+that branch. A divergence still takes precedence.
+
+A shared dispatcher can contain dependencies used only by other overloads. If every
+distinct input in a primitive signature's entire domain has independently matched,
+no input of that signature reached a missing marker. This is how `toIntValue(char)`
+can be checked over 65,536 characters. Duplicate matches, a sample of boundary
+values or an input without a reference cannot establish that fact.
 
 | Reason | Meaning |
 |---|---|
-| `dependency:<module>` | An imported class has no `--dependency`. Add its Java source. |
+| `dependency:<module>` | Supply the Java source that declares this package and class. |
+| `dependency:<module>:import-mismatch` | The Python import disagrees with an explicit Java owner. Check the translated import. |
+| `ambiguous-overload` | Several definitions compete or the Python dispatcher cannot distinguish the Java numeric widths. |
 | `dependency:<Class>.<member>` | The member is absent, inherited, an instance member or a nested class. |
 | `dependency:<Class>` or `dependency:<module>` before any run | The class is used as a value or instantiated. |
 | `dependency:<Class>.<member>:static-initializer` | A static initialiser may change the constant. |
