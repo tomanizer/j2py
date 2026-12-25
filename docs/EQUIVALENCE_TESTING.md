@@ -828,8 +828,8 @@ Comparing one method stops after 500,000 overlap checks.
 
 The result has the `j2py.verification.v1` schema with an added `comparison` object.
 The CLI, JSON and HTML use this one record. Its method states describe the current
-source, so stale evidence appears there as `untested` while `comparison` keeps the
-original state. The CLI shows five differences per method and the HTML fifty. JSON
+source, so stale evidence and current methods without later evidence appear there as
+`untested`, while `comparison` keeps the original state. The CLI shows five differences per method and the HTML fifty. JSON
 has all of them. No expected value, approval or bundle is changed.
 
 Both directories need the `verification.json` that `j2py verify` writes. Single

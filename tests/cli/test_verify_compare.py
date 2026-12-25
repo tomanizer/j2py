@@ -414,14 +414,25 @@ def test_stale_evidence_says_nothing_about_the_current_source(tmp_path: Path) ->
     assert summary["totals"] == {"verified": 0, "divergent": 0, "blocked": 0, "untested": 1}
 
 
-def test_current_method_without_evidence_is_listed(tmp_path: Path) -> None:
+def test_current_method_without_evidence_counts_as_untested(tmp_path: Path) -> None:
     source, before, after = _revisions(tmp_path)
-    source.write_text(_AFTER.rstrip()[:-1] + "public static int extra(int a) { return a; } }")
-    rows = {
-        r["method"]: r["status"]
-        for r in _compare(source, before, after)[1]["comparison"]["methods"]
+    source.write_text(
+        _AFTER.rstrip()[:-1] + "public static int extra(int a) { return a; }"
+        "public static double half(double a) { return a; } }"
+    )
+    summary = _compare(source, before, after)[1]
+    assert {r["method"]: r["status"] for r in summary["comparison"]["methods"]} == {
+        "Gate.canWrite(boolean,boolean)": "changed",
+        "Gate.extra(int)": "missing",
+        "Gate.half(double)": "blocked",
     }
-    assert rows == {"Gate.canWrite(boolean,boolean)": "changed", "Gate.extra(int)": "missing"}
+    # The headline totals describe the whole current source, not only the later export.
+    assert summary["totals"] == {"verified": 0, "divergent": 0, "blocked": 1, "untested": 2}
+    assert [(r["method"], r["state"], r["reason"]) for r in summary["methods"]] == [
+        ("Gate.canWrite(boolean,boolean)", "untested", "stale:java-changed"),
+        ("Gate.extra(int)", "untested", "no-evidence"),
+        ("Gate.half(double)", "blocked", "unsupported-type:double"),
+    ]
 
 
 def test_comparison_rejects_conflicting_options_and_outputs(tmp_path: Path) -> None:

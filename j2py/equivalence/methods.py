@@ -1289,6 +1289,12 @@ def compare_evidence(
             elif "after" in saved:
                 row["divergences"] = _divergences(saved["after"])
             summary_rows.append(row)
+        if not rows["after"]:
+            # A current method without later evidence still counts in the headline totals.
+            summary_rows += [
+                row | ({"reason": "no-evidence"} if row["signature"] else {})
+                for row in current.get(key, [])
+            ]
 
         if problems:
             side, reason = next(iter(problems.items()))
