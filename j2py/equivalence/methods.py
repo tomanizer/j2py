@@ -29,6 +29,13 @@ from j2py.translate.rules.naming import (
 STATES = ("verified", "divergent", "blocked", "untested")
 SUMMARY_SCHEMA = "j2py.verification.v1"
 MAX_DIVERGENCES = 5
+# Bounds the overlap checks for one method when two exports are compared.
+MAX_COMPARISON_WORK = 500_000
+INPUT_CHANGES = ("changed", "contradictory", "unreferenced", "added", "removed", "unchanged")
+COMPARISON_STATUSES = (
+    *("changed", "inconsistent", "missing", "added", "removed"),
+    *("blocked", "untested", "unchanged"),
+)
 _NULL = ["null", None]
 
 # Preserve Java identity even when two types share a replay representation
@@ -533,8 +540,12 @@ def check_evidence(
     dependencies: list[Path] | None = None,
     classpath: str | None = None,
     sourcepath: str | None = None,
+    translations: dict[tuple[Path, str], str] | None = None,
 ) -> dict[str, Any]:
-    """Report whether a verification bundle still describes the current Java and Python."""
+    """Report whether a verification bundle still describes the current Java and Python.
+
+    ``translations`` caches rule-only translations between calls for the same files.
+    """
     from j2py import __version__
     from j2py.pipeline import _config_fingerprint, translate_file
     from j2py.translate.runtime import runtime_module_source
@@ -546,8 +557,11 @@ def check_evidence(
         raise ValueError(f"{bundle} is not a verification bundle for {target_class}")
 
     def translated(path: Path) -> bytes:
-        source = translate_file(path, cfg=cfg, use_llm=False, validate=False).python_source
-        return source.encode("utf-8")
+        cache = translations if translations is not None else {}
+        key = (path, sha256_file(path))
+        if key not in cache:
+            cache[key] = translate_file(path, cfg=cfg, use_llm=False, validate=False).python_source
+        return cache[key].encode("utf-8")
 
     def matches(path: Path, data: bytes) -> bool:
         return path.is_file() and path.read_bytes() == data
@@ -870,3 +884,488 @@ def verify_files(
         "methods": rows,
         "file_errors": file_errors,
     }
+
+
+Region = tuple[Any, ...]
+
+
+def _read_summary(root: Path) -> list[dict[str, Any]]:
+    """Read the method rows of an export. Later checks decide whether to believe them."""
+    path = root / "verification.json"
+    try:
+        summary = json.loads(path.read_bytes())
+        if summary["schema"] != SUMMARY_SCHEMA:
+            raise ValueError("unsupported schema")
+        rows = []
+        for item in summary["methods"]:
+            row = {
+                key: item[key]
+                for key in ("file", "method", "signature", "state", "reason", "inputs")
+                + ("bundle", "sampled")
+            }
+            if (
+                not all(isinstance(row[key], str) for key in ("file", "method"))
+                or not all(isinstance(row[k], str | None) for k in ("signature", "reason"))
+                or not isinstance(row["bundle"], str | None)
+                or row["state"] not in STATES
+                or any(type(count) is not int for count in row["inputs"].values())
+            ):
+                raise ValueError("unsupported method row")
+            if row["signature"] is not None:
+                method_replay.parse_signature(row["signature"])
+            rows.append(row | {"sampled": row["sampled"] is True, "divergences": []})
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(f"No readable verification.json from j2py verify in {root}") from exc
+    return rows
+
+
+def _read_bundle(root: Path, row: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Check a bundle against its own files, whatever the current source or runner is.
+
+    A historical bundle can be coherent and stale at once. ``check_evidence`` covers
+    freshness. Raise ValueError with a reason when the bundle contradicts itself.
+    """
+    label: str = row["bundle"]
+    bundle = root / label
+    if Path(label).name != label or bundle.is_symlink() or not bundle.is_dir():
+        raise ValueError("unsafe-or-missing-bundle")
+
+    def read(name: str) -> bytes:
+        path = bundle / name
+        if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+            raise ValueError(f"unsafe-or-missing-file:{name}")
+        return path.read_bytes()
+
+    record: dict[str, Any]
+    attempts: list[dict[str, Any]]
+    record_data, attempts_data = read("cases.json"), read("attempts.json")
+    try:
+        record, attempts = json.loads(record_data), json.loads(attempts_data)
+        if record["schema"] != method_replay.SCHEMA or record["signature"] != row["signature"]:
+            raise ValueError("signature-mismatch")
+        _, params, returns = method_replay.parse_signature(record["signature"])
+        signature_id = method_replay.fingerprint("signature", record["signature"])
+        if not attempts or len(attempts) != len(record["cases"]):
+            raise ValueError("attempts-changed")
+        helpers = {}
+        for qualified, _ in record["dependencies"]:
+            if not method_replay._JAVA_CLASS.fullmatch(qualified):
+                raise ValueError("invalid-dependency")
+            name = qualified.rpartition(".")[2]
+            helpers[name] = read(f"dependencies/{name}.py")
+        implementation = method_replay.implementation_id(
+            record, read("translated.py"), read("j2py_runtime.py"), helpers
+        )
+        states: set[str] = set()
+        for case, (attempt, digest) in zip(
+            record["cases"], method_replay.attempt_digests(record, attempts), strict=True
+        ):
+            next(method_replay.expand(case, params, returns))
+            if (
+                not _matches_case(attempt, case, signature_id)
+                or attempt["implementation"] != implementation
+                or attempt["policy"] != attempts[0]["policy"]
+                or attempt["attempt_digest"] != digest
+            ):
+                raise ValueError("attempts-changed")
+            states.update(attempt["states"] if "domain" in case else [attempt["state"]])
+        unresolved = any(attempt.get("unresolved") for attempt in attempts)
+        if method_state({s: s for s in states}, unresolved=unresolved)[0] != row["state"]:
+            raise ValueError("summary-changed")
+    except (KeyError, TypeError, AttributeError, IndexError, RecursionError) as exc:
+        raise ValueError("malformed-evidence") from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError("malformed-evidence") from exc
+    return record, attempts
+
+
+def _region(case: dict[str, Any], params: list[str]) -> Region:
+    """Describe the inputs of a case as one box. A point is a box of size one."""
+    axes: list[Any] = []
+    values = case["inputs"] if "inputs" in case else case["domain"]
+    for axis, kind in zip(values, params, strict=True):
+        if kind in method_replay._VALUE_TYPES:
+            axes.append(tuple(method_replay._ordinal(kind, axis[n]) for n in (1, -1)))
+        else:
+            axes.append(json.dumps(axis))
+    return tuple(axes)
+
+
+def _size(region: Region) -> int:
+    size = 1
+    for axis in region:
+        size *= 1 if isinstance(axis, str) else axis[1] - axis[0] + 1
+    return size
+
+
+def _common(one: Region, other: Region) -> Region | None:
+    axes: list[Any] = []
+    for a, b in zip(one, other, strict=True):
+        if isinstance(a, str):
+            if a != b:
+                return None
+            axes.append(a)
+        else:
+            low, high = max(a[0], b[0]), min(a[1], b[1])
+            if low > high:
+                return None
+            axes.append((low, high))
+    return tuple(axes)
+
+
+def _outside(region: Region, inner: Region) -> Iterator[Region]:
+    """Split the part of ``region`` outside the contained box ``inner`` into boxes."""
+    for n, (axis, kept) in enumerate(zip(region, inner, strict=True)):
+        if isinstance(axis, str):
+            continue
+        for low, high in ((axis[0], kept[0] - 1), (kept[1] + 1, axis[1])):
+            if low <= high:
+                yield (*inner[:n], (low, high), *region[n + 1 :])
+
+
+def _regions(sides: list[list[Region]]) -> dict[Region, tuple[list[int], ...]]:
+    """Cut the inputs of both revisions into disjoint boxes and name the cases in each.
+
+    Domains share one expectation per case, so this counts every point exactly without
+    expanding it or inventing an individual observation.
+    """
+    regions: dict[Region, tuple[list[int], ...]] = {}
+    wide: set[Region] = set()
+    work = 0
+    for side, boxes in enumerate(sides):
+        for number, box in enumerate(boxes):
+            pending = [box]
+            while pending:
+                part = pending.pop()
+                if part in regions:
+                    regions[part][side].append(number)
+                    continue
+                # Two different points cannot overlap, so a point only meets wider boxes.
+                candidates = wide if _size(part) == 1 else regions
+                work += len(candidates) + 1
+                if work > MAX_COMPARISON_WORK:
+                    raise method_replay.Blocked("comparison-limit")
+                for found in candidates:
+                    shared = _common(found, part)
+                    if shared is not None:
+                        break
+                else:
+                    owners: tuple[list[int], ...] = tuple([] for _ in sides)
+                    owners[side].append(number)
+                    regions[part] = owners
+                    if _size(part) > 1:
+                        wide.add(part)
+                    continue
+                assert shared is not None
+                owners = regions.pop(found)
+                wide.discard(found)
+                for piece in (shared, *_outside(found, shared)):
+                    regions[piece] = tuple(list(numbers) for numbers in owners)
+                    if _size(piece) > 1:
+                        wide.add(piece)
+                pending += [shared, *_outside(part, shared)]
+    return regions
+
+
+def _expectations(attempts: list[dict[str, Any]], returns: str) -> dict[str, list[Any]]:
+    """Return the distinct known Java outcomes, equal under the comparison contract."""
+    known: dict[str, list[Any]] = {}
+    for attempt in attempts:
+        expected = attempt["expected"]
+        if expected != method_replay.UNKNOWN:
+            value = expected
+            if expected[0] == "return":
+                value = ["return", method_replay.neutral(returns, expected[1:])]
+            known.setdefault(json.dumps(value), expected)
+    return known
+
+
+def _observation(attempts: list[dict[str, Any]], inputs: list[Any] | None) -> dict[str, Any]:
+    """Summarise the attempts that cover a region, without guessing at unsaved points."""
+    ranked = ("untested", "match", "mixed", "blocked", "divergent")
+    state = "untested"
+    observed: dict[str, Any] = {}
+    for attempt in attempts:
+        found = attempt
+        if len(attempt.get("states", [])) > 1:
+            # Only the saved counterexamples of a mixed domain have individual results.
+            saved = (r for r in attempt["counterexamples"] if r["inputs"] == inputs)
+            found = next(saved, {"state": "mixed"})
+        state = max(state, found["state"], key=ranked.index)
+        if "python_outcome" in found:
+            observed.setdefault(json.dumps(found["python_outcome"]), found["python_outcome"])
+    return {
+        "state": state,
+        "observed": list(observed.values()),
+        "origins": [attempt["origin"] for attempt in attempts],
+        "attempt_ids": [attempt["attempt_id"] for attempt in attempts],
+    }
+
+
+def _compare_inputs(
+    signature: str, before: list[dict[str, Any]], after: list[dict[str, Any]]
+) -> tuple[dict[str, int], list[dict[str, Any]]]:
+    """Pair two sets of attempts by typed input and keep both sides of each difference."""
+    _, params, returns = method_replay.parse_signature(signature)
+    sides = (before, after)
+    counts = dict.fromkeys(INPUT_CHANGES, 0)
+    changes = []
+    boxes = [[_region(attempt, params) for attempt in attempts] for attempts in sides]
+    for region, owners in sorted(_regions(boxes).items()):
+        covering = [[side[n] for n in found] for side, found in zip(sides, owners, strict=True)]
+        old, new = (_expectations(attempts, returns) for attempts in covering)
+        if len(old) > 1 or len(new) > 1:
+            kind = "contradictory"
+        elif not covering[0]:
+            kind = "added"
+        elif not covering[1]:
+            kind = "removed"
+        elif not old or not new:
+            kind = "unreferenced"
+        else:
+            kind = "unchanged" if old.keys() == new.keys() else "changed"
+        size = _size(region)
+        counts[kind] += size
+        if kind == "unchanged" or (kind == "unreferenced" and not old and not new):
+            continue
+        inputs = []
+        for axis, param in zip(region, params, strict=True):
+            if isinstance(axis, str):
+                inputs.append(json.loads(axis))
+            else:
+                ends = axis[:1] if axis[0] == axis[1] else axis
+                inputs.append([param, *(method_replay._payload(param, n) for n in ends)])
+        point = inputs if size == 1 else None
+        change: dict[str, Any] = {"kind": kind, "count": size, "inputs": inputs}
+        for name, attempts, known in zip(("before", "after"), covering, (old, new), strict=True):
+            change[name] = {"expected": list(known.values()), **_observation(attempts, point)}
+        changes.append(change)
+    changes.sort(key=lambda change: INPUT_CHANGES.index(change["kind"]))
+    return counts, changes
+
+
+def _changed_keys(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    return sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+
+
+def _possible_causes(
+    before: dict[str, Any], after: dict[str, Any], changes: list[dict[str, Any]]
+) -> list[str]:
+    """List every recorded difference that could explain a changed Java outcome."""
+    changed = [change for change in changes if change["kind"] == "changed"]
+    if not changed:
+        return []
+    causes = ["java-source"] if before["java_sha256"] != after["java_sha256"] else []
+    causes += [
+        f"dependency:{name}"
+        for name in _changed_keys(dict(before["dependencies"]), dict(after["dependencies"]))
+    ]
+    causes += [
+        f"reference:{key}"
+        for key in _changed_keys(before["reference"] or {}, after["reference"] or {})
+    ]
+    if any(
+        origin[0] != "generated"
+        for change in changed
+        for side in ("before", "after")
+        for origin in change[side]["origins"]
+    ):
+        causes.append("reviewed-cases")
+    return causes or ["not-recorded"]
+
+
+def _policy_change(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """Compare policies. The Python version and isolation level exist only in the digest."""
+    changed = before["policy"] != after["policy"]
+    parts = ("runner", "exceptions", "translation", "reference")
+    reasons = [part for part in parts if changed and before[part] != after[part]]
+    return {"changed": changed, "reasons": reasons or ["not-recorded"] * changed}
+
+
+def compare_evidence(
+    java_files: list[Path],
+    *,
+    baseline: Path,
+    evidence: Path,
+    cfg: TranslationConfig,
+    dependencies: list[Path] | None = None,
+    classpath: str | None = None,
+    sourcepath: str | None = None,
+) -> dict[str, Any]:
+    """Compare the retained expectations of two exports by Java signature and typed input.
+
+    Reads both exports and never runs or edits them. The result is the summary of
+    ``evidence`` for the current source, with the differences under ``comparison``.
+    """
+    dependencies = dependencies or []
+    inventory = verify_files(java_files, cfg=cfg, dependencies=dependencies)
+
+    def keyed(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+        found: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            found.setdefault(row["signature"] or f"unsupported {row['method']}", []).append(row)
+        return found
+
+    roots = {"before": baseline, "after": evidence}
+    exports = {side: keyed(_read_summary(root)) for side, root in roots.items()}
+    current = keyed(inventory["methods"])
+    translations: dict[tuple[Path, str], str] = {}
+    summary_rows: list[dict[str, Any]] = []
+    compared: list[dict[str, Any]] = []
+    for key in dict.fromkeys([*exports["after"], *exports["before"], *current]):
+        rows = {side: exports[side].get(key, []) for side in roots}
+        shown = (rows["after"] or rows["before"] or current[key])[0]
+        result: dict[str, Any] = {
+            "method": shown["method"],
+            "signature": shown["signature"],
+            "status": "unchanged",
+            "reason": None,
+            "freshness": None,
+            "stale_reasons": [],
+            "inputs": dict.fromkeys(INPUT_CHANGES, 0),
+            "causes": [],
+            "policy": None,
+            "before": None,
+            "after": None,
+            "changes": [],
+        }
+        compared.append(result)
+        saved: dict[str, list[dict[str, Any]]] = {}
+        problems = {}
+        for side, found in rows.items():
+            if not found:
+                continue
+            row = found[0]
+            result[side] = {k: row[k] for k in ("state", "reason", "inputs", "bundle", "sampled")}
+            try:
+                if len(found) > 1:
+                    raise ValueError("duplicate-method")
+                if row["bundle"] is None:
+                    if row["state"] not in ("blocked", "untested"):
+                        raise ValueError("unsafe-or-missing-bundle")
+                    continue
+                record, saved[side] = _read_bundle(roots[side], row)
+                runner = roots[side] / row["bundle"] / "replay.py"
+                result[side].update(
+                    java_sha256=record["java_sha256"],
+                    dependencies=record["dependencies"],
+                    implementation=saved[side][0]["implementation"],
+                    policy=saved[side][0]["policy"],
+                    exceptions=record.get("exceptions"),
+                    translation=record["translation"],
+                    reference=record.get("reference"),
+                    runner=sha256_file(runner) if runner.is_file() else None,
+                )
+            except (OSError, ValueError) as exc:
+                problems[side] = str(exc) if isinstance(exc, ValueError) else "unreadable-evidence"
+
+        if "after" in saved and "after" not in problems:
+            owner = current.get(key, [])
+            if len(owner) != 1:
+                result["stale_reasons"] = ["method-not-in-source"]
+            else:
+                source = Path(owner[0]["file"])
+                try:
+                    status = check_evidence(
+                        evidence / rows["after"][0]["bundle"],
+                        target_class=source.stem,
+                        fixture_path=source,
+                        cfg=cfg,
+                        dependencies=[d for d in dependencies if d.stem != source.stem],
+                        classpath=classpath,
+                        sourcepath=sourcepath,
+                        translations=translations,
+                    )
+                    result["stale_reasons"] = status["reasons"]
+                except ValueError as exc:
+                    result["stale_reasons"] = [str(exc)]
+            result["freshness"] = "stale" if result["stale_reasons"] else "current"
+        for row in rows["after"]:
+            row = dict(row)
+            if "after" in problems:
+                row.update(state="blocked", reason=f"inconsistent-evidence:{problems['after']}")
+            elif result["stale_reasons"]:
+                row.update(state="untested", reason=f"stale:{result['stale_reasons'][0]}")
+            elif "after" in saved:
+                row["divergences"] = _divergences(saved["after"])
+            summary_rows.append(row)
+        if not rows["after"]:
+            # A current method without later evidence still counts in the headline totals.
+            summary_rows += [
+                row | ({"reason": "no-evidence"} if row["signature"] else {})
+                for row in current.get(key, [])
+            ]
+
+        if problems:
+            side, reason = next(iter(problems.items()))
+            result.update(status="inconsistent", reason=f"{side}:{reason}")
+        elif not rows["before"] and not rows["after"]:
+            supported = shown["signature"] is not None
+            result.update(
+                status="missing" if supported else "blocked",
+                reason="no-evidence" if supported else shown["reason"],
+            )
+        elif not rows["before"]:
+            result["status"] = "added"
+        elif not rows["after"]:
+            result["status"] = "missing" if key in current else "removed"
+        elif len(saved) < 2:
+            side = "after" if "after" not in saved else "before"
+            result.update(status=rows[side][0]["state"], reason=rows[side][0]["reason"])
+        else:
+            old, new = result["before"], result["after"]
+            result["policy"] = _policy_change(old, new)
+            try:
+                counts, changes = _compare_inputs(key, saved["before"], saved["after"])
+            except method_replay.Blocked as exc:
+                result.update(status="blocked", reason=str(exc))
+                continue
+            result.update(
+                inputs=counts, changes=changes, causes=_possible_causes(old, new, changes)
+            )
+            if counts["contradictory"]:
+                result.update(status="inconsistent", reason="contradictory-expectations")
+            elif counts["changed"]:
+                result["status"] = "changed"
+            elif not counts["unchanged"]:
+                result.update(status="untested", reason="no-common-expectation")
+    return {
+        "schema": SUMMARY_SCHEMA,
+        "executed": False,
+        "reference": None,
+        "totals": {state: sum(r["state"] == state for r in summary_rows) for state in STATES},
+        "methods": summary_rows,
+        "file_errors": inventory["file_errors"],
+        "comparison": {
+            "baseline": str(baseline),
+            "evidence": str(evidence),
+            "totals": {s: sum(r["status"] == s for r in compared) for s in COMPARISON_STATUSES},
+            "changed_inputs": sum(r["inputs"]["changed"] for r in compared),
+            "methods": compared,
+        },
+    }
+
+
+def show_inputs(inputs: list[Any]) -> str:
+    """Render typed inputs, writing a range of a compared domain as its two ends."""
+    return ", ".join(
+        f"{show([v[0], v[1]])}..{show([v[0], v[2]])}" if len(v) == 3 else show(v) for v in inputs
+    )
+
+
+def show_side(side: dict[str, Any]) -> str:
+    """Render the expectations of one revision, all of them if they disagree."""
+    return " and ".join(show(value) for value in side["expected"]) or "no expected outcome"
+
+
+def show_counts(row: dict[str, Any]) -> str:
+    """Describe how the inputs of two revisions relate, with the compared denominator."""
+    counts = row["inputs"]
+    total = counts["changed"] + counts["unchanged"]
+    text = [f"{counts['changed']} of {total} expected outcomes changed"] if total else []
+    text += [
+        f"{counts[kind]} {kind}"
+        for kind in INPUT_CHANGES
+        if kind not in ("changed", "unchanged") and counts[kind]
+    ]
+    return ", ".join(text)

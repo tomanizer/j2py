@@ -782,6 +782,60 @@ isolated like the translated Python. Capture references only for Java you trust.
 `BooleanUtils.toString(boolean,String,String)` matches the JVM for all 162 boundary
 combinations, and `CharUtils.toIntValue(char)` for all 10.
 
+#### Compare two revisions
+
+Two exports can both be verified and still describe different rules. Changing
+`return enabled && !locked` to `return enabled && locked` changes two of four
+expected outcomes, and each translation matches its own Java. Compare the
+exports to see this (#932).
+
+```bash
+j2py verify Gate.java --baseline checks --evidence checks-new \
+  --json changes.json --report changes.html
+```
+
+The command reads both directories and runs neither. It first checks each bundle
+against its own files, so a historical bundle can be coherent and stale at once.
+It then pairs methods by full Java signature and inputs by typed value. Case IDs
+include the expectation, so a changed pair never shares one. Only the later export
+is checked for freshness against the current source.
+
+| Comparison | Meaning |
+|---|---|
+| changed | At least one input has a different expected Java outcome |
+| unchanged | Every input with an expectation in both exports has the same one. The translation can still be divergent. |
+| inconsistent | A bundle contradicts its own files, or one export expects two outcomes for one input |
+| missing | A supported method in the current source has no later evidence |
+| added, removed | The method exists only in the later or only in the earlier export |
+| blocked, untested | An export has no comparable evidence for the method, or the work limit was reached (`comparison-limit`) |
+
+Inputs are counted separately as `changed`, `unchanged`, `added`, `removed`,
+`contradictory` or `unreferenced`. The last has no expected outcome in at least
+one export. Thrown exceptions are outcomes like any other. Number widths inside
+collections do not count as a change, as in the comparison itself.
+
+`causes` lists every recorded difference that could explain a changed outcome:
+`java-source`, `dependency:<Class>`, `reference:<field>` such as another JDK, and
+`reviewed-cases`. It cannot say which one did. A policy change is reported apart
+from expectations. The Python version and isolation level exist only in the policy
+digest, so a change in those alone reads `not-recorded`.
+
+Domains are compared as ranges, without expanding them. The counts are exact because
+all points of a domain share one expectation. A range is split where cases overlap,
+so each part keeps its own provenance. Individual Python results of a mixed domain
+are not saved, and its parts read `mixed` unless a counterexample was retained.
+Comparing one method stops after 500,000 overlap checks.
+
+The result has the `j2py.verification.v1` schema with an added `comparison` object.
+The CLI, JSON and HTML use this one record. Its method states describe the current
+source, so stale evidence and current methods without later evidence appear there as
+`untested`, while `comparison` keeps the original state. The CLI shows five differences per method and the HTML fifty. JSON
+has all of them. No expected value, approval or bundle is changed.
+
+Both directories need the `verification.json` that `j2py verify` writes. Single
+bundles from the developer harvester are not supported. Digests detect damaged or
+mixed records and cannot authenticate their author.
+
 #### Stale evidence
 
 A bundle describes one Java source and one translation. `--check-evidence` compares
