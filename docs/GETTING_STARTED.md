@@ -123,8 +123,10 @@ its reason before treating a failure as a difference.
 
 The bundle retains a snapshot of the deterministic translation. Editing a
 Python file elsewhere does not change what the test runs. After a Java,
-configuration or dependency change, use a new export directory and compare
-the reports. See [verification options](CLI.md#j2py-verify) for reviewed
+configuration or dependency change, use a new export directory. Then run
+`j2py verify Gate.java --baseline checks --evidence checks-new` to see which
+expected outcomes changed. Two verified reports can still describe different
+rules. See [verification options](CLI.md#j2py-verify) for reviewed
 cases, dependencies and [freshness checks](EQUIVALENCE_TESTING.md#stale-evidence).
 
 ## 3. Assess the Java Source

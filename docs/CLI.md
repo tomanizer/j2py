@@ -156,9 +156,24 @@ Options:
 | `--jvm-sourcepath`, `--jvm-classpath` | Where the JVM finds the other classes the Java needs. |
 | `--dependency` | Java source of a class the methods use. Repeatable. |
 | `--cases-dir` | Directory of reviewed case files named `<Class>.<method>.json`. |
+| `--baseline`, `--evidence` | Compare an earlier and a later `--export-tests` directory without running either. |
 | `--config`, `-c` | Extra config file. |
 | `--json` | Write the summary as JSON. |
 | `--report` | Write the summary as HTML. |
+
+After a Java change, export new evidence to another directory and compare it
+with the old one. Give the current Java file as the source.
+
+```bash
+j2py verify src/main/java/demo/Calc.java \
+  --baseline build/j2py-tests --evidence build/j2py-tests-new --report changes.html
+```
+
+The comparison shows expected Java outcomes that changed, even when both
+translations are verified. It runs nothing and leaves both directories as they
+were. Supply the `--dependency`, `--config`, `--jvm-sourcepath` and
+`--jvm-classpath` values used for the later export so its freshness can be checked.
+See [how to read the result](EQUIVALENCE_TESTING.md#compare-two-revisions).
 
 Use TOML or YAML for static verification and freshness checks. Explicit Python
 configuration files execute code and require `--execute` with `j2py verify`.
@@ -177,7 +192,8 @@ before executing a method.
 
 The command exits 1 when a method is divergent and 2 for invalid options, invalid
 reviewed cases or an output error. Exit 0 can include blocked methods, untested
-inputs and `file_errors`. Inspect those fields even when a method says `verified`.
+inputs and `file_errors`. With `--baseline` it also exits 1 when an expected
+outcome changed or evidence is stale or inconsistent. Inspect those fields even when a method says `verified`.
 [Method states and counts](EQUIVALENCE_TESTING.md#verify-a-file-or-directory)
 are independent of translation confidence and review decisions.
 

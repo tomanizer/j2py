@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import typer
 from rich.markup import escape
@@ -15,6 +16,7 @@ from j2py.cli.config import load_config
 from j2py.cli.output import console
 
 _STYLES = {"verified": "green", "divergent": "red", "blocked": "yellow", "untested": "dim"}
+_SHOWN_CHANGES = 5
 
 
 def _check_output(path: Path, *, html: bool) -> None:
@@ -45,7 +47,11 @@ def _check_output(path: Path, *, html: bool) -> None:
 
 
 def _output_paths(
-    export: Path | None, summary: Path | None, report: Path | None, inputs: list[Path]
+    export: Path | None,
+    summary: Path | None,
+    report: Path | None,
+    inputs: list[Path],
+    retained: list[Path],
 ) -> dict[Path, bool]:
     """Resolve aliases and reserve the JSON and HTML paths before execution."""
     outputs: dict[Path, bool] = {}
@@ -58,11 +64,65 @@ def _output_paths(
         if dest in outputs and not html:
             continue  # Explicit --json may name the default summary.
         if any(dest == src.resolve() for src in inputs) or any(
-            dest.is_relative_to(other) or other.is_relative_to(dest) for other in outputs
+            dest.is_relative_to(other) or other.is_relative_to(dest)
+            for other in (*outputs, *(folder.resolve() for folder in retained))
         ):
             raise ValueError(f"Conflicting verification output: {path}")
         outputs[dest] = html
     return outputs
+
+
+def _print_comparison(summary: dict[str, Any]) -> None:
+    """Show each changed Java expectation beside the state of both translations."""
+    from j2py.equivalence.methods import show_counts, show_inputs, show_side
+
+    comparison = summary["comparison"]
+    table = Table(title="Retained evidence comparison")
+    for column in ("Method", "Comparison", "Before", "After", "Inputs", "Evidence", "Reason"):
+        table.add_column(column, overflow="fold")
+    for row in comparison["methods"]:
+        table.add_row(
+            escape(row["method"]),
+            row["status"],
+            *(row[side]["state"] if row[side] else "-" for side in ("before", "after")),
+            show_counts(row),
+            escape(", ".join([row["freshness"] or "-", *row["stale_reasons"]])),
+            escape(row["reason"] or ""),
+        )
+    console.print(table)
+    for row in comparison["methods"]:
+        for change in row["changes"][:_SHOWN_CHANGES]:
+            points = f" ({change['count']} inputs)" if change["count"] > 1 else ""
+            console.print(
+                f"[yellow]{change['kind']}[/yellow] {escape(row['method'])} with "
+                f"({escape(show_inputs(change['inputs']))}){points}\n"
+                f"  Before: {escape(show_side(change['before']))}"
+                f"  [dim]{change['before']['state']}[/dim]\n"
+                f"  After:  {escape(show_side(change['after']))}"
+                f"  [dim]{change['after']['state']}[/dim]"
+            )
+        if len(row["changes"]) > _SHOWN_CHANGES:
+            console.print(
+                f"  {len(row['changes']) - _SHOWN_CHANGES} more input differences for "
+                f"{escape(row['method'])}. Use --json for all of them."
+            )
+        if row["causes"]:
+            console.print(f"  Possible causes: {escape(', '.join(row['causes']))}")
+        if row["policy"] and row["policy"]["changed"]:
+            console.print(
+                f"  Comparison policy changed for {escape(row['method'])}: "
+                f"{', '.join(row['policy']['reasons'])}"
+            )
+        if row["changes"]:
+            for side, folder in (("before", "baseline"), ("after", "evidence")):
+                if row[side] and row[side]["bundle"]:
+                    replay = Path(comparison[folder]) / row[side]["bundle"] / "replay.py"
+                    console.print(f"  Test {side}: pytest {escape(str(replay))}")
+    console.print(
+        f"Expected outcomes changed: {comparison['changed_inputs']}. "
+        f"Methods affected: {sum(bool(r['inputs']['changed']) for r in comparison['methods'])}. "
+        "A person decides which Java rule is intended."
+    )
 
 
 def verify(
@@ -97,6 +157,16 @@ def verify(
         "--cases-dir",
         help="Directory of reviewed case files named <Class>.<method>.json.",
     ),
+    baseline: Path | None = typer.Option(
+        None,
+        "--baseline",
+        help="Earlier --export-tests directory to compare with --evidence. Runs nothing.",
+    ),
+    evidence: Path | None = typer.Option(
+        None,
+        "--evidence",
+        help="Later --export-tests directory, checked against SOURCE for freshness.",
+    ),
     config: list[Path] = typer.Option(
         [], "--config", "-c", help="Config file(s) to layer on top of defaults."
     ),
@@ -108,7 +178,7 @@ def verify(
     These states are behavioural evidence. They never change translation confidence or
     a review decision.
     """
-    from j2py.equivalence.methods import show, verify_files
+    from j2py.equivalence.methods import compare_evidence, show, verify_files
     from j2py.reporting.report import write_verification_report
 
     if not source.exists():
@@ -120,8 +190,19 @@ def verify(
     if (jvm_reference or cases_dir) and not execute:
         console.print("[red]Error:[/red] --jvm-reference and --cases-dir need --execute")
         raise typer.Exit(code=2)
-    if (jvm_sourcepath is not None or jvm_classpath is not None) and not jvm_reference:
-        console.print("[red]Error:[/red] --jvm-sourcepath and --jvm-classpath need --jvm-reference")
+    if (baseline is None) != (evidence is None):
+        console.print("[red]Error:[/red] --baseline and --evidence must be given together")
+        raise typer.Exit(code=2)
+    if baseline is not None and execute:
+        console.print("[red]Error:[/red] --baseline cannot be combined with --execute")
+        raise typer.Exit(code=2)
+    if (jvm_sourcepath is not None or jvm_classpath is not None) and not (
+        jvm_reference or evidence is not None
+    ):
+        console.print(
+            "[red]Error:[/red] --jvm-sourcepath and --jvm-classpath need --jvm-reference "
+            "or --evidence"
+        )
         raise typer.Exit(code=2)
     try:
         if not execute and any(path.suffix.lower() == ".py" for path in config):
@@ -145,26 +226,38 @@ def verify(
         for search_path in (jvm_classpath, jvm_sourcepath):
             if search_path:
                 input_paths.extend(Path(entry) for entry in search_path.split(os.pathsep) if entry)
-        outputs = _output_paths(export_tests, json_path, report, input_paths)
+        retained = [path for path in (baseline, evidence) if path is not None]
+        outputs = _output_paths(export_tests, json_path, report, input_paths, retained)
         cfg = load_config(config, source if source.is_dir() else source.parent)
-        summary = verify_files(
-            java_files,
-            cfg=cfg,
-            export=export_tests,
-            dependencies=dependency,
-            cases_dir=cases_dir,
-            reserved=frozenset(outputs),
-            jvm={"classpath": jvm_classpath, "sourcepath": jvm_sourcepath}
-            if jvm_reference
-            else None,
-        )
+        if baseline is not None and evidence is not None:
+            summary = compare_evidence(
+                java_files,
+                baseline=baseline,
+                evidence=evidence,
+                cfg=cfg,
+                dependencies=dependency,
+                classpath=jvm_classpath,
+                sourcepath=jvm_sourcepath,
+            )
+        else:
+            summary = verify_files(
+                java_files,
+                cfg=cfg,
+                export=export_tests,
+                dependencies=dependency,
+                cases_dir=cases_dir,
+                reserved=frozenset(outputs),
+                jvm={"classpath": jvm_classpath, "sourcepath": jvm_sourcepath}
+                if jvm_reference
+                else None,
+            )
         for path, html in outputs.items():
             path.parent.mkdir(parents=True, exist_ok=True)
             # Stage beside the destination. A failed write cannot truncate a prior report.
             with tempfile.TemporaryDirectory(dir=path.parent) as folder:
                 staged = Path(folder) / path.name
                 if html:
-                    write_verification_report(staged, summary, bundles=export_tests)
+                    write_verification_report(staged, summary, bundles=export_tests or evidence)
                 else:
                     staged.write_text(json.dumps(summary, indent=2), encoding="utf-8")
                 _check_output(path, html=html)
@@ -194,6 +287,7 @@ def verify(
             escape(row["reason"] or ""),
         )
     console.print(table)
+    bundles = export_tests or evidence or Path()
     for row in summary["methods"]:
         for difference in row["divergences"]:
             inputs = ", ".join(show(value) for value in difference["inputs"])
@@ -202,17 +296,29 @@ def verify(
                 f"  Java:   {escape(show(difference['expected']))}\n"
                 f"  Python: {escape(show(difference['observed']))}"
                 f"  [dim]{escape(difference['reason'])}[/dim]\n"
-                f"  Test:   pytest {escape(str(export_tests / row['bundle'] / 'replay.py'))}"
+                f"  Test:   pytest {escape(str(bundles / row['bundle'] / 'replay.py'))}"
             )
+    comparison = summary.get("comparison")
+    if comparison:
+        _print_comparison(summary)
     totals = summary["totals"]
     console.print(
         ", ".join(f"{totals[state]} {state}" for state in _STYLES)
         + ". Behavioural evidence only: confidence and review decisions are unchanged."
     )
-    if not execute:
+    if comparison:
+        console.print("Nothing was run. Both evidence directories are unchanged.")
+    elif not execute:
         console.print("Nothing was run. Add --execute --export-tests DIR to run the methods.")
     for result_path, label in ((export_tests, "Tests"), (json_path, "JSON"), (report, "Report")):
         if result_path is not None:
             console.print(f"[green]{label}:[/green] {escape(str(result_path))}")
-    if totals["divergent"]:
+    # Changed, damaged or stale evidence must not look like an unattended success.
+    if totals["divergent"] or (
+        comparison
+        and any(
+            row["status"] in ("changed", "inconsistent") or row["freshness"] == "stale"
+            for row in comparison["methods"]
+        )
+    ):
         raise typer.Exit(code=1)

@@ -132,8 +132,12 @@ def render_verification_report(
                 f" <span>{escape(difference['reason'])}</span></dd>"
                 f"<dt>Reproduce</dt><dd><code>pytest {test}</code></dd></dl></article>"
             )
+    comparison = summary.get("comparison")
+    section = _comparison_section(comparison) if comparison else ""
     note = (
-        "Methods were run on boundary inputs and reviewed cases."
+        "Nothing was run. Two retained exports were compared."
+        if comparison
+        else "Methods were run on boundary inputs and reviewed cases."
         if summary["executed"]
         else "Nothing was run. Every supported method is untested."
     )
@@ -159,6 +163,7 @@ def render_verification_report(
   input matched. It is not a claim about other inputs.</p>
   <section class="metrics">{metrics}</section>
   {file_errors}
+  {section}
   <table>
     <thead><tr><th>Method</th><th>State</th><th>Distinct inputs</th><th>Reason</th></tr></thead>
     <tbody>
@@ -173,6 +178,79 @@ def render_verification_report(
 </body>
 </html>
 """
+
+
+def _comparison_section(comparison: dict[str, Any]) -> str:
+    """Render the comparison of two retained exports from the same summary record."""
+    from j2py.equivalence.methods import show, show_counts, show_inputs, show_side
+
+    def outcome(side: dict[str, Any]) -> str:
+        python = " and ".join(show(value) for value in side["observed"]) or "not retained"
+        origins = "; ".join(dict.fromkeys(" / ".join(o) for o in side["origins"]))
+        return (
+            f"<dd><code>{escape(show_side(side))}</code> <span>{escape(side['state'])}, "
+            f"Python <code>{escape(python)}</code></span><br>"
+            f"<small>{escape(origins or 'input not present')}</small></dd>"
+        )
+
+    rows, details = [], []
+    for row in comparison["methods"]:
+        name = escape(row["method"])
+        sides = "".join(
+            f"<td>{escape(row[side]['state'] if row[side] else '-')}</td>"
+            for side in ("before", "after")
+        )
+        evidence = ", ".join([row["freshness"] or "-", *row["stale_reasons"]])
+        rows.append(
+            f'<tr data-status="{escape(row["status"])}"><td><code>{name}</code></td>'
+            f"<td>{escape(row['status'])}</td>{sides}<td>{escape(show_counts(row))}</td>"
+            f"<td>{escape(evidence)}</td><td>{escape(row['reason'] or '')}</td></tr>"
+        )
+        policy = row["policy"] or {"changed": False}
+        if not row["changes"] and not policy["changed"]:
+            continue
+        facts = [("Signature", row["signature"])]
+        if row["causes"]:
+            facts.append(("Possible causes", ", ".join(row["causes"])))
+        if policy["changed"]:
+            facts.append(("Policy changed", ", ".join(policy["reasons"])))
+        for side, folder in (("before", "baseline"), ("after", "evidence")):
+            if row[side] and row[side].get("java_sha256"):
+                test = Path(comparison[folder]) / row[side]["bundle"] / "replay.py"
+                facts += [
+                    (f"Java {side}", row[side]["java_sha256"]),
+                    (f"Implementation {side}", row[side]["implementation"]),
+                    (f"Policy {side}", row[side]["policy"]),
+                    (f"Test {side}", f"pytest {test}"),
+                ]
+        items = "".join(f"<dt>{k}</dt><dd><code>{escape(v)}</code></dd>" for k, v in facts)
+        changes = "".join(
+            f"<h4>{escape(change['kind'])}: <code>{escape(show_inputs(change['inputs']))}</code>"
+            f" ({change['count']} input{'s' * (change['count'] != 1)})</h4><dl>"
+            f"<dt>Before</dt>{outcome(change['before'])}<dt>After</dt>{outcome(change['after'])}"
+            "</dl>"
+            for change in row["changes"][:_MAX_REPORT_CHANGES]
+        )
+        omitted = len(row["changes"]) - _MAX_REPORT_CHANGES
+        if omitted > 0:
+            changes += f"<p>{omitted} more input differences are in the JSON summary.</p>"
+        details.append(
+            f'<article class="divergence expectation"><h2><code>{name}</code></h2>'
+            f"<dl>{items}</dl>{changes}</article>"
+        )
+    return f"""<section class="comparison">
+    <h3>Expected outcomes across revisions</h3>
+    <p>{comparison["changed_inputs"]} expected Java outcomes changed. Before is
+    <code>{escape(comparison["baseline"])}</code> and after is
+    <code>{escape(comparison["evidence"])}</code>. A changed expectation is not a translation
+    defect. A person decides which Java rule is intended.</p>
+    <table>
+      <thead><tr><th>Method</th><th>Comparison</th><th>Before</th><th>After</th><th>Inputs</th>
+      <th>Evidence</th><th>Reason</th></tr></thead>
+      <tbody>{"".join(rows)}</tbody>
+    </table>
+    {"".join(details)}
+  </section>"""
 
 
 def write_dashboard_for_results(
@@ -488,6 +566,7 @@ def _dashboard_review_cell(item: StateEntry) -> str:
     return str(item.llm_review_count)
 
 
+_MAX_REPORT_CHANGES = 50
 _VERIFICATION_CSS = """
 .verification { margin: 0 auto; max-width: 1100px; padding: 20px; }
 .verification .metrics { display: grid; gap: 12px; grid-template-columns: repeat(4, 1fr); }
@@ -514,6 +593,7 @@ _VERIFICATION_CSS = """
   background: var(--panel); border: 1px solid var(--line); border-left: 4px solid #c0392b;
   border-radius: 6px; margin: 12px 0; padding: 12px;
 }
+.expectation { border-left-color: #b7791f; }
 .divergence dl { display: grid; gap: 6px 14px; grid-template-columns: 150px 1fr; margin: 10px 0 0; }
 .divergence dt { color: var(--muted); }
 .divergence dd { margin: 0; }

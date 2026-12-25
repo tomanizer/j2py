@@ -7,6 +7,14 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 
 ## Unreleased
 
+### Added
+- `j2py verify SOURCE --baseline OLD --evidence NEW` compares two retained
+  `--export-tests` directories by Java signature and typed input. It shows
+  expected Java outcomes that changed even when both translations match, apart
+  from translation divergences, policy changes and stale, missing or
+  inconsistent evidence. It runs nothing, edits neither directory and exits 1
+  when an expectation changed (#932).
+
 ### Fixed
 - Building the 0.11.0 candidate from a checkout with a shared uv cache now
   excludes cached sources and unrelated nested projects. The distribution
