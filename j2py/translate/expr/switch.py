@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.facade import translate_expression
@@ -72,7 +74,23 @@ def _translate_switch_expression(node: JavaNode, ctx: TranslationContext) -> str
 
     expression = default
     for labels, value in reversed(cases):
+        value = conditional_operand(value)
         expression = f"{value} if {_switch_condition(subject, labels)} else {expression}"
+    return expression
+
+
+def conditional_operand(expression: str) -> str:
+    """Parenthesize an operand of ``x if c else y`` that would absorb what follows it.
+
+    A lambda or another conditional before ``if`` or ``else`` takes in the rest of the
+    expression, which silently changes the result. The final operand needs no parentheses.
+    """
+    try:
+        parsed = ast.parse(expression, mode="eval").body
+    except SyntaxError:
+        return expression
+    if isinstance(parsed, (ast.Lambda, ast.IfExp)) and parsed.col_offset == 0:
+        return f"({expression})"
     return expression
 
 

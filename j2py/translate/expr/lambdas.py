@@ -5,6 +5,7 @@ from __future__ import annotations
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.expr.access import concrete_class_literal_type
 from j2py.translate.expr.facade import translate_expression
 from j2py.translate.java_types import java_expression_type, java_type_simple_name
 from j2py.translate.node_utils import first_child_by_type, unwrap_parens
@@ -296,6 +297,10 @@ def _translate_method_reference(node: JavaNode, ctx: TranslationContext) -> str:
         ctx.diagnostics.record(node, supported=False, reason="malformed method reference")
         return f"__j2py_todo__({node.text!r})"
 
+    if is_class_literal_reference(node):
+        # Creating the reference never fails in Java, so a gap is raised only when called.
+        return f"lambda value: {translate_class_literal_reference(node, 'value', ctx)}"
+
     target = _method_reference_target(named[0], ctx)
     if children[-1].text == "new":
         if named[0].type == "array_type":
@@ -318,6 +323,47 @@ def _translate_method_reference(node: JavaNode, ctx: TranslationContext) -> str:
     if method_node.text == "contains" and _is_collection_method_reference_target(named[0], ctx):
         return f"{target}.__contains__"
     return f"{target}.{method_name}"
+
+
+def is_class_literal_reference(node: JavaNode) -> bool:
+    """True for ``Type.class::method``, whose receiver is a Java ``Class`` object."""
+    if node.type != "method_reference" or not node.named_children:
+        return False
+    return unwrap_parens(node.named_children[0]).type == "class_literal"
+
+
+def translate_class_literal_reference(node: JavaNode, value: str, ctx: TranslationContext) -> str:
+    """Apply a ``Type.class::method`` reference to the Python expression *value*.
+
+    A Python class has no ``Class`` methods, so only the two type tests are lowered, and
+    only for types declared in this file as real classes. JDK, imported, array, primitive
+    and interface types have no Python type that identifies them reliably (a Java ``char``
+    and ``String`` are both ``str``), so they stay an explicit gap.
+    """
+    named = node.named_children
+    literal = unwrap_parens(named[0])
+    method = named[-1].text
+    check = {"isInstance": "isinstance", "isAssignableFrom": "issubclass"}.get(method)
+    type_name = concrete_class_literal_type(literal, ctx)
+    if check is None or type_name is None:
+        ctx.diagnostics.record(
+            node,
+            supported=False,
+            reason=(
+                "class literal method reference requires a reliable Python type"
+                if check is not None
+                else f"unsupported class literal method reference {method}"
+            ),
+        )
+        ctx.diagnostics.imports.need_todo_sentinel()
+        return f"__j2py_todo__({node.text!r})"
+    if check == "issubclass":
+        ctx.diagnostics.warn(
+            node,
+            reason="Class.isAssignableFrom translated as issubclass; array classes raise TypeError",
+        )
+    ctx.diagnostics.record(node, supported=True, reason="translated class literal type test")
+    return f"{check}({value}, {type_name})"
 
 
 def _character_method_reference_predicate(method_name: str) -> str | None:

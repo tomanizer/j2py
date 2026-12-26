@@ -25,6 +25,7 @@ from j2py.translate.expr.switch import _switch_label_values as _switch_label_val
 from j2py.translate.expr.switch import (
     _translate_switch_expression as _translate_switch_expression,
 )
+from j2py.translate.expr.switch import conditional_operand
 from j2py.translate.java_types import java_integral_width
 from j2py.translate.node_utils import ternary_expression_operands, unwrap_parens
 
@@ -54,7 +55,7 @@ def _translate_ternary_expression(node: JavaNode, ctx: TranslationContext) -> st
         if_false = translate_expression(false_node, ctx)
     if len(ctx.hoisted_pre_stmts) > before_true:
         return _conditional_value(ctx, condition, if_true, if_false, before_true, before_false)
-    return f"{if_true} if {condition} else {if_false}"
+    return f"{conditional_operand(if_true)} if {conditional_operand(condition)} else {if_false}"
 
 
 def _translate_unary_expression(node: JavaNode, ctx: TranslationContext) -> str:

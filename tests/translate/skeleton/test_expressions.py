@@ -13,6 +13,7 @@ from j2py.translate.skeleton import translate_skeleton_with_diagnostics
 from tests.translate.skeleton.helpers import (
     CFG,
     FIXTURES,
+    assert_module_executes,
     assert_valid_python,
     translate_source,
     translate_source_with_diagnostics,
@@ -4796,3 +4797,270 @@ def test_field_assignment_in_expression_lambda_is_promoted_to_helper() -> None:
     src = result.source
     assert "self.prefix = self.fn.apply(elem)" in src
     assert_valid_python(src)
+
+
+def _class_reference_source(reference: str, *, declarations: str = "") -> str:
+    return f"""
+        import java.util.List;
+        import java.util.function.Function;
+        import java.util.stream.Collectors;
+
+        public class Refs {{
+            static class Animal {{}}
+            static class Dog extends Animal {{}}
+            enum Color {{ RED }}
+            interface Named {{}}
+            @interface Marker {{}}
+            {declarations}
+
+            static Object ref() {{
+                Function<Object, Object> rule = {reference};
+                return rule;
+            }}
+
+            static List<Object> mapped(List<Object> values) {{
+                return values.stream().map({reference}).collect(Collectors.toList());
+            }}
+        }}
+        """
+
+
+def test_class_literal_references_to_declared_classes_keep_java_results() -> None:
+    result = translate_source_with_diagnostics(
+        (FIXTURES / "java" / "ClassLiteralReferences.java").read_text()
+    )
+    refs = assert_module_executes(result.source)["ClassLiteralReferences"]
+    dog, animal = refs.Dog(), refs.Animal()
+
+    assert refs.DOGS(dog) is True and refs.DOGS(animal) is False
+    is_animal, accepts = refs.animal_rule(), refs.assignable_rule()
+    assert is_animal(dog) is True
+    assert is_animal("dog") is False and is_animal(None) is False
+    assert accepts(refs.Dog) is True and accepts(refs.Animal) is True
+    assert accepts(str) is False and accepts(object) is False
+    assert refs.owner_rule()(refs()) is True and refs.owner_rule()(dog) is False
+    assert refs.animals([dog, "x", None, animal]) == [dog, animal]
+
+
+def test_class_literal_references_without_a_reliable_identity_are_explicit_gaps() -> None:
+    result = translate_source_with_diagnostics(
+        (FIXTURES / "java" / "ClassLiteralReferences.java").read_text()
+    )
+    refs = assert_module_executes(result.source)["ClassLiteralReferences"]
+
+    for call in (
+        lambda: refs.IS_STRING("x"),
+        lambda: refs.string_rule()(str),
+        lambda: refs.qualified_string_rule()("x"),
+        lambda: refs.named_rule()("x"),
+        lambda: refs.strings(["x"]),
+    ):
+        with pytest.raises(NotImplementedError, match="untranslated Java construct"):
+            call()
+    assert [(item.text, item.reason) for item in result.diagnostics.unhandled] == [
+        (text, "class literal method reference requires a reliable Python type")
+        for text in (
+            "String.class::isInstance",
+            "String.class::isAssignableFrom",
+            "java.lang.String.class::isInstance",
+            "Named.class::isInstance",
+            "String.class::isInstance",
+        )
+    ]
+    assert result.coverage < 1.0
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "String.class::isInstance",
+        "(String.class)::isInstance",
+        "java.lang.String.class::isAssignableFrom",
+        "int.class::isAssignableFrom",
+        "int[].class::isInstance",
+        "Animal[].class::isInstance",
+        "Named.class::isInstance",
+        "Marker.class::isInstance",
+        "Unknown.class::isInstance",
+        "Animal.class::cast",
+        "Animal.class::equals",
+    ],
+)
+def test_unreliable_class_literal_reference_never_guesses(reference: str) -> None:
+    result = translate_source_with_diagnostics(_class_reference_source(reference))
+
+    assert_valid_python(result.source)
+    assert "from j2py_runtime import __j2py_todo__" in result.source
+    assert ".class" not in result.source.replace(repr(reference), "")
+    assert result.source.count(f"__j2py_todo__({reference!r})") == 2
+    assert "isinstance(" not in result.source and "issubclass(" not in result.source
+    assert len(result.diagnostics.unhandled) == 2
+
+
+@pytest.mark.parametrize(
+    ("reference", "type_name"),
+    [
+        ("Animal.class::isInstance", "Refs.Animal"),
+        ("(Animal.class)::isInstance", "Refs.Animal"),
+        ("Refs.Animal.class::isInstance", "Refs.Animal"),
+        ("Color.class::isInstance", "Refs.Color"),
+        ("Refs.class::isInstance", "Refs"),
+    ],
+)
+def test_declared_class_literal_reference_is_qualified(reference: str, type_name: str) -> None:
+    result = translate_source_with_diagnostics(_class_reference_source(reference))
+
+    assert result.coverage == 1.0
+    assert f"rule = lambda value: isinstance(value, {type_name})" in result.source
+    assert f"[isinstance(value, {type_name}) for value in values]" in result.source
+
+
+def test_ambiguous_declared_class_literal_reference_is_not_guessed() -> None:
+    result = translate_source_with_diagnostics(
+        _class_reference_source(
+            "Animal.class::isInstance",
+            declarations="static class Other { static class Animal {} }",
+        )
+    )
+    assert result.source.count("__j2py_todo__('Animal.class::isInstance')") == 2
+
+
+def test_class_literal_reference_tests_the_mapped_stream_value() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+        import java.util.Map;
+        import java.util.stream.Collectors;
+
+        public class Mapped {
+            static class Leaf {}
+            static class Box { Leaf leaf; }
+
+            static List<Object> filtered(List<Box> boxes) {
+                return boxes.stream().map(box -> box.leaf)
+                    .filter(Leaf.class::isInstance).collect(Collectors.toList());
+            }
+
+            static List<Boolean> remapped(List<Box> boxes) {
+                return boxes.stream().map(box -> box.leaf)
+                    .map(Leaf.class::isInstance).collect(Collectors.toList());
+            }
+
+            static Map<Boolean, List<Object>> grouped(List<Object> values) {
+                return values.stream()
+                    .collect(Collectors.groupingBy(Leaf.class::isInstance));
+            }
+        }
+        """
+    )
+    mapped = assert_module_executes(result.source)["Mapped"]
+    box = mapped.Box()
+    box.leaf = mapped.Leaf()
+
+    assert mapped.filtered([box]) == [box.leaf]
+    assert mapped.remapped([box]) == [True]
+    assert mapped.grouped([box.leaf, box]) == {True: [box.leaf], False: [box]}
+
+
+def test_static_class_literal_reference_in_a_nested_class_loads() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.function.Predicate;
+
+        public class Outer {
+            static class Deep {
+                static class Leaf {}
+                static final Predicate<Object> IS_LEAF = Leaf.class::isInstance;
+            }
+        }
+        """
+    )
+    deep = assert_module_executes(result.source)["Outer"].Deep
+
+    assert "IS_LEAF: Callable[[object], bool] = lambda value: isinstance(" in result.source
+    assert deep.IS_LEAF(deep.Leaf()) is True and deep.IS_LEAF(deep()) is False
+
+
+def test_static_field_calling_a_class_literal_reference_runs_after_the_class() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.function.Predicate;
+
+        public class Outer {
+            static class Leaf {}
+            static final Predicate<Object> IS_LEAF = Leaf.class::isInstance;
+            static final boolean ANSWER = IS_LEAF.test(null);
+            static final boolean OPPOSITE = !ANSWER;
+            static final int UNRELATED = 3;
+            static final boolean SAME = Outer.class == Outer.class;
+        }
+        """
+    )
+    outer = assert_module_executes(result.source)["Outer"]
+
+    assert outer.ANSWER is False and outer.OPPOSITE is True
+    assert outer.SAME is True
+    assert "    UNRELATED: int = 3" in result.source
+
+
+def test_class_literal_references_in_a_ternary_stay_separate_callables() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.function.Predicate;
+
+        public class Pick {
+            static class Animal {}
+            static class Dog extends Animal {}
+
+            static Predicate<Object> rule(boolean any) {
+                return any ? Animal.class::isInstance : Dog.class::isInstance;
+            }
+        }
+        """
+    )
+    pick = assert_module_executes(result.source)["Pick"]
+
+    assert pick.rule(True)(pick.Animal()) is True
+    assert pick.rule(False)(pick.Animal()) is False
+    assert pick.rule(False)(pick.Dog()) is True
+
+
+def test_nested_conditionals_and_lambda_branches_keep_java_grouping() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.function.Function;
+
+        public class Grouping {
+            static int bare(boolean p, boolean q) { return p ? q ? 1 : 2 : 3; }
+            static int parens(boolean p, boolean q) { return p ? (q ? 1 : 2) : 3; }
+            static int leading(boolean p, int a, int b) {
+                return p ? (a + b) * 2 > 6 ? (a + b) * 3 : 0 : -1;
+            }
+            static int last(boolean p, boolean q) { return p ? 1 : q ? 2 : 3; }
+            static int condition(boolean p, boolean q) { return (p ? q : !q) ? 1 : 2; }
+            static int both(boolean p, boolean q) { return p ? (q ? 1 : 2) : (q ? 3 : 4); }
+            static Function<Integer, Integer> pick(boolean p) {
+                return p ? x -> x + 1 : y -> y * 2;
+            }
+            static Function<Integer, Integer> choose(int k) {
+                return switch (k) { case 1 -> x -> x + 1; default -> y -> y * 2; };
+            }
+            static int arm(int k, boolean q) {
+                return switch (k) { case 1 -> q ? 1 : 2; default -> 3; };
+            }
+        }
+        """
+    )
+    grouping = assert_module_executes(result.source)["Grouping"]
+
+    for p in (True, False):
+        for q in (True, False):
+            nested = (1 if q else 2) if p else 3
+            assert grouping.bare(p, q) == nested and grouping.parens(p, q) == nested
+            assert grouping.last(p, q) == (1 if p else (2 if q else 3))
+            assert grouping.condition(p, q) == (1 if p == q else 2)
+            assert grouping.both(p, q) == (nested if p else (3 if q else 4))
+    assert [grouping.leading(p, 2, b) for p in (True, False) for b in (2, 1)] == [12, 0, -1, -1]
+    assert grouping.pick(True)(5) == 6 and grouping.pick(False)(5) == 10
+    assert grouping.choose(1)(5) == 6 and grouping.choose(2)(5) == 10
+    assert [grouping.arm(k, q) for k in (1, 2) for q in (True, False)] == [1, 2, 3, 3]

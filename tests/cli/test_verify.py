@@ -1007,3 +1007,24 @@ def test_verify_overlapping_failure_and_missing_reference_win_over_matches(
     assert len({d["inputs"][0][1] for d in row["divergences"]}) == methods.MAX_DIVERGENCES
     retained = json.loads((export / row["bundle"] / "attempts.json").read_bytes())
     assert len(retained) == 10 and retained[0]["state"] == "match"
+
+
+@_needs_jdk
+def test_class_literal_reference_is_blocked_without_invalid_python(tmp_path: Path) -> None:
+    java = tmp_path / "ClassRef.java"
+    java.write_text(
+        """
+        import java.util.function.Predicate;
+        public class ClassRef {
+            public static boolean accepts() {
+                Predicate<Class<?>> rule = String.class::isAssignableFrom;
+                return rule.test(String.class);
+            }
+        }
+        """
+    )
+    export = tmp_path / "tests"
+    result = _run(java, "--execute", "--jvm-reference", "--export-tests", export)
+    assert result.exit_code == 0, result.output
+    method = json.loads((export / "verification.json").read_text())["methods"][0]
+    assert (method["state"], method["reason"]) == ("blocked", "unsafe-name:__j2py_todo__")

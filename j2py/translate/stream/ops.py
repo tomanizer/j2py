@@ -8,7 +8,12 @@ from typing import TypeAlias
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.diagnostics import TranslationContext
-from j2py.translate.expr.lambdas import _lambda_body_expression, _method_reference_target
+from j2py.translate.expr.lambdas import (
+    _lambda_body_expression,
+    _method_reference_target,
+    is_class_literal_reference,
+    translate_class_literal_reference,
+)
 from j2py.translate.rules.naming import translate_field_name, translate_method_name
 
 IntermediateHandler: TypeAlias = Callable[
@@ -67,7 +72,11 @@ def _translate_map_intermediate(
         return None
     if _reject_after_post_ops(node, "map", state.post_ops, ctx):
         return None
-    mapped = _stream_map_expression(arg, state.item_name, ctx)
+    mapped = (
+        translate_class_literal_reference(arg, state.current_expr, ctx)
+        if is_class_literal_reference(arg)
+        else _stream_map_expression(arg, state.item_name, ctx)
+    )
     if mapped is None:
         return None
     return replace(state, current_expr=mapped)
@@ -241,6 +250,8 @@ def _stream_map_expression(arg: JavaNode, item_name: str, ctx: TranslationContex
     if arg.type == "lambda_expression":
         return _lambda_body_expression(arg, ctx, default_alias=item_name)
     if arg.type == "method_reference":
+        if is_class_literal_reference(arg):
+            return translate_class_literal_reference(arg, item_name, ctx)
         named = arg.named_children
         if len(named) == 1 and arg.children[-1].text == "new":
             return f"{_method_reference_target(named[0], ctx)}({item_name})"
@@ -269,6 +280,8 @@ def _stream_filter_expression(
     if arg.type == "lambda_expression":
         return _lambda_body_expression(arg, ctx, default_alias=current_expr)
     if arg.type == "method_reference":
+        if is_class_literal_reference(arg):
+            return translate_class_literal_reference(arg, current_expr, ctx)
         mapped = _stream_map_expression(arg, item_name, ctx)
         return mapped
     return None

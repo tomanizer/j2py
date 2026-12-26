@@ -84,6 +84,7 @@ class FileNameBindings:
     imported_types: dict[str, TypeBinding] = field(default_factory=dict)
     compilation_unit_types: set[str] = field(default_factory=set)
     file_type_paths: dict[str, str] = field(default_factory=dict)
+    concrete_type_paths: dict[str, str] = field(default_factory=dict)
     enum_constant_paths: dict[str, str] = field(default_factory=dict)
     wildcard_static_method_owners: dict[str, str] = field(default_factory=dict)
     static_field_aliases: dict[str, str] = field(default_factory=dict)
@@ -357,6 +358,7 @@ def build_file_name_bindings(
         imported_types=imported_type_bindings(parsed, cfg),
         compilation_unit_types=compilation_unit_types,
         file_type_paths=file_type_paths,
+        concrete_type_paths=_file_concrete_type_paths(parsed.root),
         enum_constant_paths=_file_enum_constant_paths(parsed.root),
         wildcard_static_method_owners=_wildcard_static_method_owners(
             wildcard_static_imports or {},
@@ -406,6 +408,40 @@ def _wildcard_static_method_owners(
     return owners
 
 
+def _file_concrete_type_paths(root: JavaNode) -> dict[str, str]:
+    """Map declared classes, enums and records to their enclosing-qualified Python path.
+
+    These become ordinary Python classes, so ``isinstance`` and ``issubclass`` agree with
+    Java. Interfaces and annotation types do not: they become protocols or decorators and
+    ``implements`` is not emitted. A simple name is included only when every declaration
+    of it in the file, local classes included, is the same concrete type.
+    """
+    paths_by_name: dict[str, set[str | None]] = {}
+
+    def walk(node: JavaNode, prefix: str | None) -> None:
+        for child in node.named_children:
+            name_node = child.child_by_field("name")
+            if child.type not in _TYPE_DECLARATION_NODES:
+                # A class inside a method body has no path that outside code can use.
+                walk(child, None if child.type in {"block", "constructor_body"} else prefix)
+            elif name_node is not None:
+                py_name = translate_class_name(name_node.text)
+                path = None if prefix is None else f"{prefix}.{py_name}".lstrip(".")
+                concrete = child.type not in _NON_CLASS_DECLARATION_NODES
+                paths_by_name.setdefault(py_name, set()).add(path if concrete else None)
+                walk(child, path)
+
+    walk(root, "")
+    result = {path: path for paths in paths_by_name.values() for path in paths if path}
+    for name, paths in paths_by_name.items():
+        only = next(iter(paths)) if len(paths) == 1 else None
+        if only is None:
+            result.pop(name, None)
+        else:
+            result[name] = only
+    return result
+
+
 def _file_type_paths(symbols: FileSymbols) -> dict[str, str]:
     """Map each *nested* file-declared type's simple Python name to its enclosing path.
 
@@ -450,6 +486,7 @@ _TYPE_DECLARATION_NODES = frozenset(
         "annotation_type_declaration",
     }
 )
+_NON_CLASS_DECLARATION_NODES = frozenset({"interface_declaration", "annotation_type_declaration"})
 
 
 def _file_enum_constant_paths(root: JavaNode) -> dict[str, str]:
