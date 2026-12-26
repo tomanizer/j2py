@@ -5001,3 +5001,66 @@ def test_static_field_calling_a_class_literal_reference_runs_after_the_class() -
     assert outer.ANSWER is False and outer.OPPOSITE is True
     assert outer.SAME is True
     assert "    UNRELATED: int = 3" in result.source
+
+
+def test_class_literal_references_in_a_ternary_stay_separate_callables() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.function.Predicate;
+
+        public class Pick {
+            static class Animal {}
+            static class Dog extends Animal {}
+
+            static Predicate<Object> rule(boolean any) {
+                return any ? Animal.class::isInstance : Dog.class::isInstance;
+            }
+        }
+        """
+    )
+    pick = assert_module_executes(result.source)["Pick"]
+
+    assert pick.rule(True)(pick.Animal()) is True
+    assert pick.rule(False)(pick.Animal()) is False
+    assert pick.rule(False)(pick.Dog()) is True
+
+
+def test_nested_conditionals_and_lambda_branches_keep_java_grouping() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.function.Function;
+
+        public class Grouping {
+            static int bare(boolean p, boolean q) { return p ? q ? 1 : 2 : 3; }
+            static int parens(boolean p, boolean q) { return p ? (q ? 1 : 2) : 3; }
+            static int leading(boolean p, int a, int b) {
+                return p ? (a + b) * 2 > 6 ? (a + b) * 3 : 0 : -1;
+            }
+            static int last(boolean p, boolean q) { return p ? 1 : q ? 2 : 3; }
+            static int condition(boolean p, boolean q) { return (p ? q : !q) ? 1 : 2; }
+            static int both(boolean p, boolean q) { return p ? (q ? 1 : 2) : (q ? 3 : 4); }
+            static Function<Integer, Integer> pick(boolean p) {
+                return p ? x -> x + 1 : y -> y * 2;
+            }
+            static Function<Integer, Integer> choose(int k) {
+                return switch (k) { case 1 -> x -> x + 1; default -> y -> y * 2; };
+            }
+            static int arm(int k, boolean q) {
+                return switch (k) { case 1 -> q ? 1 : 2; default -> 3; };
+            }
+        }
+        """
+    )
+    grouping = assert_module_executes(result.source)["Grouping"]
+
+    for p in (True, False):
+        for q in (True, False):
+            nested = (1 if q else 2) if p else 3
+            assert grouping.bare(p, q) == nested and grouping.parens(p, q) == nested
+            assert grouping.last(p, q) == (1 if p else (2 if q else 3))
+            assert grouping.condition(p, q) == (1 if p == q else 2)
+            assert grouping.both(p, q) == (nested if p else (3 if q else 4))
+    assert [grouping.leading(p, 2, b) for p in (True, False) for b in (2, 1)] == [12, 0, -1, -1]
+    assert grouping.pick(True)(5) == 6 and grouping.pick(False)(5) == 10
+    assert grouping.choose(1)(5) == 6 and grouping.choose(2)(5) == 10
+    assert [grouping.arm(k, q) for k in (1, 2) for q in (True, False)] == [1, 2, 3, 3]
