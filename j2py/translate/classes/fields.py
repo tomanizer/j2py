@@ -740,10 +740,11 @@ def _translate_static_field(
         _emit_field_annotation_comments(lines, field, value, ctx.cfg, indent="    ")
     lines.extend(transform.prefix_lines)
     _extend_with_local_helpers(lines, ctx, base_indent="    ")
-    # A class literal reference is a lambda, so its class name is only looked up when called.
-    if not is_class_literal_reference(field.initializer) and _initializer_must_defer(
-        initializer, ctx, deferred_static_fields
-    ):
+    if is_class_literal_reference(field.initializer):
+        # The lambda looks its class up only when called, so it can stay in the class body.
+        # A later initializer may call it, so that one has to wait until the class exists.
+        deferred_static_fields.add(field.py_name)
+    elif _initializer_must_defer(initializer, ctx, deferred_static_fields):
         # A static field whose initializer references the class being defined cannot run
         # in the class body (the class name is not yet bound). Defer it to a module-level
         # assignment emitted after the class block. Later fields that depend on this

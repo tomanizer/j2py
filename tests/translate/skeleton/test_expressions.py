@@ -4979,3 +4979,23 @@ def test_static_class_literal_reference_in_a_nested_class_loads() -> None:
 
     assert "IS_LEAF: Callable[[object], bool] = lambda value: isinstance(" in result.source
     assert deep.IS_LEAF(deep.Leaf()) is True and deep.IS_LEAF(deep()) is False
+
+
+def test_static_field_calling_a_class_literal_reference_runs_after_the_class() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.function.Predicate;
+
+        public class Outer {
+            static class Leaf {}
+            static final Predicate<Object> IS_LEAF = Leaf.class::isInstance;
+            static final boolean ANSWER = IS_LEAF.test(null);
+            static final boolean OPPOSITE = !ANSWER;
+            static final int UNRELATED = 3;
+        }
+        """
+    )
+    outer = assert_module_executes(result.source)["Outer"]
+
+    assert outer.ANSWER is False and outer.OPPOSITE is True
+    assert "    UNRELATED: int = 3" in result.source
