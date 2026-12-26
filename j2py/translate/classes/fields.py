@@ -17,6 +17,7 @@ from j2py.translate.classes.model import TYPE_DECLARATION_NODES, FieldInfo, _mod
 from j2py.translate.comments import is_comment, is_javadoc_comment, translate_comment
 from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
 from j2py.translate.expr.facade import translate_expression
+from j2py.translate.expr.lambdas import is_class_literal_reference
 from j2py.translate.framework_dispatch import (
     ValueField,
     bean_validation_field,
@@ -739,7 +740,10 @@ def _translate_static_field(
         _emit_field_annotation_comments(lines, field, value, ctx.cfg, indent="    ")
     lines.extend(transform.prefix_lines)
     _extend_with_local_helpers(lines, ctx, base_indent="    ")
-    if _initializer_must_defer(initializer, ctx, deferred_static_fields):
+    # A class literal reference is a lambda, so its class name is only looked up when called.
+    if not is_class_literal_reference(field.initializer) and _initializer_must_defer(
+        initializer, ctx, deferred_static_fields
+    ):
         # A static field whose initializer references the class being defined cannot run
         # in the class body (the class name is not yet bound). Defer it to a module-level
         # assignment emitted after the class block. Later fields that depend on this

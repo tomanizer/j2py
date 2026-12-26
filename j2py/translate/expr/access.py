@@ -276,6 +276,16 @@ def _translate_class_literal(node: JavaNode, ctx: TranslationContext) -> str:
     return translate_expression(type_node, ctx)
 
 
+def concrete_class_literal_type(node: JavaNode, ctx: TranslationContext) -> str | None:
+    """Return the Python class for a literal of a class declared in this file, if any."""
+    raw = node.named_children[0].text if node.named_children else ""
+    name = ".".join(translate_class_name(part.strip()) for part in raw.split("."))
+    path = ctx.name_resolver.bindings.concrete_type_paths.get(name)
+    if path is None or "." in path:
+        return path
+    return _translate_class_literal(node, ctx)
+
+
 def _translate_static_field_access(node: JavaNode, ctx: TranslationContext) -> str | None:
     children = node.named_children
     if len(children) < 2:

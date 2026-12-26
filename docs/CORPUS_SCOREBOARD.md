@@ -66,7 +66,7 @@ As of the current committed baselines, `make corpus-hotspots` reports approximat
 | `spring-app-dense` | 200 | 99.7% | 100% | 100% | 3/200 | 197/200 |
 | `petclinic` | 25 | 100.0% | 100% | 100% | 0/25 | 25/25 |
 | `jackson-dense` | 200 | 99.6% | 100% | 100% | 4/200 | 196/200 |
-| `commons-lang-dense` | 200 | 99.0% | 100% | 99% | 11/200 | 189/200 |
+| `commons-lang-dense` | 200 | 99.8% | 100% | 100% | 7/200 | 193/200 |
 | `caffeine-dense` | 43 | 99.9% | 100% | 100% | 3/43 | 40/43 |
 | `guava-dense` | 200 | 98.2% | 99% | 100% | 55/200 | 145/200 |
 | `spring-lexical` | 200 | 100.0% | 98.5% | 99% | 6/200 | 194/200 |

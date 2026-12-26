@@ -3,6 +3,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 6,
@@ -19,6 +20,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -35,6 +37,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 10,
@@ -51,6 +54,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -67,6 +71,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -83,6 +88,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -99,6 +105,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -115,6 +122,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 8,
@@ -131,6 +139,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -147,6 +156,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -163,6 +173,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 20,
@@ -174,11 +185,12 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 7
+      "warning_count": 16
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -195,6 +207,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -211,6 +224,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -227,6 +241,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 6,
@@ -243,6 +258,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 4,
@@ -259,6 +275,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 21,
@@ -275,6 +292,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -291,6 +309,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -307,6 +326,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -323,6 +343,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -339,6 +360,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -355,6 +377,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -371,6 +394,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 4,
@@ -387,6 +411,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 4,
@@ -403,6 +428,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -419,6 +445,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -435,6 +462,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -451,6 +479,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 4,
@@ -467,6 +496,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 4,
@@ -483,6 +513,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 4,
@@ -499,6 +530,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 13,
@@ -515,6 +547,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 4,
@@ -531,6 +564,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 4,
@@ -547,6 +581,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 12,
@@ -563,6 +598,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 12,
@@ -579,6 +615,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 12,
@@ -595,9 +632,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 18,
+      "handled_count": 17,
       "method_body_count": 3,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -611,6 +649,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -627,6 +666,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 12,
@@ -643,6 +683,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 34,
@@ -654,11 +695,12 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 6
+      "warning_count": 12
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 3,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 7,
@@ -675,6 +717,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -691,6 +734,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -707,6 +751,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -723,6 +768,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 5,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 16,
@@ -739,6 +785,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -755,6 +802,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -771,6 +819,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -787,6 +836,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -803,6 +853,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -819,6 +870,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 12,
@@ -835,6 +887,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 9,
@@ -851,6 +904,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 7,
@@ -867,6 +921,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 6,
@@ -883,6 +938,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 20,
@@ -899,6 +955,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 5,
@@ -915,6 +972,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 27,
@@ -926,11 +984,12 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 8
+      "warning_count": 10
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -947,9 +1006,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 9,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 45,
+      "handled_count": 44,
       "method_body_count": 11,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -963,6 +1023,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 6,
@@ -979,6 +1040,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 26,
@@ -995,9 +1057,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 5,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 23,
+      "handled_count": 22,
       "method_body_count": 5,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -1011,6 +1074,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -1027,9 +1091,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 14,
+      "handled_count": 21,
       "method_body_count": 3,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -1043,6 +1108,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -1059,6 +1125,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 9,
@@ -1075,6 +1142,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 6,
@@ -1091,6 +1159,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 39,
@@ -1102,11 +1171,12 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 14
+      "warning_count": 20
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 46,
@@ -1118,14 +1188,15 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 10
+      "warning_count": 23
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 26,
+      "handled_count": 36,
       "method_body_count": 5,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -1139,6 +1210,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 19,
@@ -1155,6 +1227,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 6,
@@ -1171,6 +1244,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 1,
@@ -1187,6 +1261,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 1,
@@ -1203,6 +1278,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 1,
@@ -1219,6 +1295,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 1,
@@ -1235,6 +1312,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 1,
@@ -1251,6 +1329,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 21,
@@ -1262,11 +1341,12 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 9
+      "warning_count": 22
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 8,
@@ -1283,6 +1363,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 5,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 24,
@@ -1299,6 +1380,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 3,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 19,
@@ -1315,6 +1397,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 3,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 19,
@@ -1331,6 +1414,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 3,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 19,
@@ -1347,6 +1431,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 3,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 19,
@@ -1363,6 +1448,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 18,
@@ -1379,6 +1465,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 18,
@@ -1395,6 +1482,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 3,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 19,
@@ -1411,6 +1499,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 7,
@@ -1427,6 +1516,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -1443,6 +1533,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 14,
@@ -1459,6 +1550,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 12,
@@ -1475,6 +1567,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 18,
@@ -1491,6 +1584,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 7,
@@ -1507,6 +1601,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 27,
@@ -1523,6 +1618,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 7,
@@ -1539,6 +1635,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 7,
@@ -1555,6 +1652,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 3,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 18,
@@ -1571,6 +1669,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 27,
@@ -1587,6 +1686,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 7,
@@ -1603,9 +1703,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 4,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 25,
+      "handled_count": 24,
       "method_body_count": 7,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -1619,6 +1720,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 7,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 45,
@@ -1630,11 +1732,12 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 18
+      "warning_count": 19
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 13,
@@ -1651,6 +1754,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -1667,6 +1771,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 1,
@@ -1683,6 +1788,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 9,
@@ -1699,6 +1805,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 3,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 22,
@@ -1715,6 +1822,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 21,
@@ -1731,6 +1839,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -1747,6 +1856,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 33,
@@ -1763,6 +1873,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -1779,6 +1890,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 6,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 27,
@@ -1795,9 +1907,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 7,
+      "handled_count": 8,
       "method_body_count": 3,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -1811,6 +1924,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 3,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 15,
@@ -1827,6 +1941,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 15,
@@ -1843,6 +1958,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 39,
@@ -1859,6 +1975,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 6,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 26,
@@ -1875,6 +1992,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 9,
@@ -1891,6 +2009,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 3,
@@ -1907,6 +2026,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 3,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 17,
@@ -1923,6 +2043,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 6,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 26,
@@ -1939,6 +2060,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 4,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 37,
@@ -1955,6 +2077,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 6,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 27,
@@ -1971,6 +2094,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 12,
@@ -1987,6 +2111,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 43,
@@ -2003,6 +2128,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 22,
@@ -2014,11 +2140,12 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 8
+      "warning_count": 14
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 9,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 35,
@@ -2035,6 +2162,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 4,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 30,
@@ -2051,9 +2179,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 5,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 31,
+      "handled_count": 32,
       "method_body_count": 9,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2067,9 +2196,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 61,
+      "handled_count": 66,
       "method_body_count": 11,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2078,14 +2208,15 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 20
+      "warning_count": 21
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 5,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 47,
+      "handled_count": 49,
       "method_body_count": 9,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2099,6 +2230,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 4,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 59,
@@ -2115,6 +2247,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 6,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 30,
@@ -2131,6 +2264,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 3,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 39,
@@ -2142,11 +2276,12 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 19
+      "warning_count": 20
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 23,
@@ -2163,9 +2298,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 20,
+      "handled_count": 26,
       "method_body_count": 10,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2179,6 +2315,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 36,
@@ -2195,25 +2332,64 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 6,
-      "coverage": 0.8529411764705882,
+      "binding_diagnostics": [
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "()|(bool)|(bool)",
+            "java_shapes": "()|(primitive:boolean->bool)|(primitive:Boolean->bool)",
+            "method": "__init__"
+          },
+          "line": 48,
+          "node_type": "constructor_declaration",
+          "reason": "overloaded method __init__ requires manual dispatch [erased=()|(bool)|(bool) | java_shapes=()|(primitive:boolean->bool)|(primitive:Boolean->bool)]",
+          "text": "public MutableBoolean() { }"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "()|(bool)|(bool)",
+            "java_shapes": "()|(primitive:boolean->bool)|(primitive:Boolean->bool)",
+            "method": "__init__"
+          },
+          "line": 56,
+          "node_type": "constructor_declaration",
+          "reason": "overloaded method __init__ requires manual dispatch [erased=()|(bool)|(bool) | java_shapes=()|(primitive:boolean->bool)|(primitive:Boolean->bool)]",
+          "text": "public MutableBoolean(final boolean value) { this.value = value; }"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "()|(bool)|(bool)",
+            "java_shapes": "()|(primitive:boolean->bool)|(primitive:Boolean->bool)",
+            "method": "__init__"
+          },
+          "line": 66,
+          "node_type": "constructor_declaration",
+          "reason": "overloaded method __init__ requires manual dispatch [erased=()|(bool)|(bool) | java_shapes=()|(primitive:boolean->bool)|(primitive:Boolean->bool)]",
+          "text": "public MutableBoolean(final Boolean value) { this.value = value.booleanValue(); }"
+        }
+      ],
+      "coverage": 0.9142857142857143,
       "error": "",
-      "handled_count": 29,
+      "handled_count": 32,
       "method_body_count": 15,
       "parse_error_count": 0,
       "parse_ok": true,
       "path": "src/main/java/org/apache/commons/lang3/mutable/MutableBoolean.java",
       "syntax_ok": true,
-      "unhandled_count": 5,
-      "unhandled_node_types": "constructor_declaration:3;method_declaration:2",
-      "unhandled_reasons": "overloaded method __init__ requires manual dispatch:3;overloaded method set_value requires manual dispatch:2",
+      "unhandled_count": 3,
+      "unhandled_node_types": "constructor_declaration:3",
+      "unhandled_reasons": "overloaded method __init__ requires manual dispatch [erased=()|(bool)|(bool) | java_shapes=()|(primitive:boolean->bool)|(primitive:Boolean->bool)]:3",
       "warning_count": 25
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 7,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 40,
+      "handled_count": 41,
       "method_body_count": 14,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2227,9 +2403,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 3,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 65,
+      "handled_count": 64,
       "method_body_count": 8,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2238,11 +2415,12 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 30
+      "warning_count": 31
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 13,
@@ -2259,6 +2437,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 3,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 22,
@@ -2275,6 +2454,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 46,
@@ -2291,6 +2471,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 4,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 75,
@@ -2307,9 +2488,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 11,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 52,
+      "handled_count": 84,
       "method_body_count": 14,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2323,6 +2505,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 58,
@@ -2339,6 +2522,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 5,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 35,
@@ -2355,9 +2539,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 22,
+      "handled_count": 34,
       "method_body_count": 7,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2371,6 +2556,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 64,
@@ -2387,22 +2573,24 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 3,
-      "coverage": 0.9875,
+      "binding_diagnostics": [],
+      "coverage": 0.9941520467836257,
       "error": "",
-      "handled_count": 158,
+      "handled_count": 170,
       "method_body_count": 12,
       "parse_error_count": 0,
       "parse_ok": true,
       "path": "src/main/java/org/apache/commons/lang3/AnnotationUtils.java",
-      "syntax_ok": false,
-      "unhandled_count": 2,
-      "unhandled_node_types": "block:1;field_declaration:1",
-      "unhandled_reasons": "unsupported anonymous class member block:1;unsupported anonymous class static field_declaration:1",
-      "warning_count": 55
+      "syntax_ok": true,
+      "unhandled_count": 1,
+      "unhandled_node_types": "method_reference:1",
+      "unhandled_reasons": "class literal method reference requires a reliable Python type:1",
+      "warning_count": 56
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 117,
@@ -2414,11 +2602,12 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 28
+      "warning_count": 37
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 7,
@@ -2435,6 +2624,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 67,
@@ -2451,6 +2641,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 2,
@@ -2467,6 +2658,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 42,
@@ -2483,6 +2675,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 8,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 41,
@@ -2499,6 +2692,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 8,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 41,
@@ -2515,6 +2709,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 4,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 79,
@@ -2526,14 +2721,15 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 30
+      "warning_count": 31
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 7,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 105,
+      "handled_count": 104,
       "method_body_count": 19,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2547,6 +2743,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 6,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 80,
@@ -2563,6 +2760,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 8,
@@ -2579,6 +2777,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 49,
@@ -2595,6 +2794,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 5,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 63,
@@ -2611,22 +2811,24 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
-      "coverage": 0.14285714285714285,
+      "binding_diagnostics": [],
+      "coverage": 1.0,
       "error": "",
-      "handled_count": 2,
+      "handled_count": 38,
       "method_body_count": 13,
       "parse_error_count": 0,
       "parse_ok": true,
       "path": "src/main/java/org/apache/commons/lang3/math/IEEE754rUtils.java",
       "syntax_ok": true,
-      "unhandled_count": 12,
-      "unhandled_node_types": "method_declaration:12",
-      "unhandled_reasons": "overloaded method max_ requires manual dispatch:6;overloaded method min_ requires manual dispatch:6",
-      "warning_count": 15
+      "unhandled_count": 0,
+      "unhandled_node_types": "",
+      "unhandled_reasons": "",
+      "warning_count": 17
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 89,
@@ -2638,11 +2840,12 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 3
+      "warning_count": 2
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 8,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 29,
@@ -2659,9 +2862,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 9,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 204,
+      "handled_count": 203,
       "method_body_count": 21,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2670,12 +2874,13 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 39
+      "warning_count": 43
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 5,
-      "coverage": 0.9431818181818182,
+      "binding_diagnostics": [],
+      "coverage": 1.0,
       "error": "",
       "handled_count": 83,
       "method_body_count": 20,
@@ -2683,14 +2888,15 @@
       "parse_ok": true,
       "path": "src/main/java/org/apache/commons/lang3/EnumUtils.java",
       "syntax_ok": true,
-      "unhandled_count": 5,
-      "unhandled_node_types": "binary_expression:5",
-      "unhandled_reasons": "division requires numeric type certainty:5",
-      "warning_count": 26
+      "unhandled_count": 0,
+      "unhandled_node_types": "",
+      "unhandled_reasons": "",
+      "warning_count": 35
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 53,
@@ -2707,6 +2913,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 9,
@@ -2723,9 +2930,18 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [
+        {
+          "category": "collection_constructor_allocation_hint",
+          "line": 235,
+          "node_type": "decimal_integer_literal",
+          "reason": "ArrayList allocation-size constructor lowered to empty Python collection",
+          "text": "4"
+        }
+      ],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 96,
+      "handled_count": 121,
       "method_body_count": 16,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2734,11 +2950,12 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 33
+      "warning_count": 37
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 72,
@@ -2755,6 +2972,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 169,
@@ -2766,14 +2984,15 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 47
+      "warning_count": 71
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 10,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 80,
+      "handled_count": 72,
       "method_body_count": 29,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2782,14 +3001,15 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 44
+      "warning_count": 45
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 10,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 78,
+      "handled_count": 70,
       "method_body_count": 29,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2803,9 +3023,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 11,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 80,
+      "handled_count": 72,
       "method_body_count": 30,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2819,9 +3040,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 11,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 80,
+      "handled_count": 72,
       "method_body_count": 30,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2834,10 +3056,11 @@
     },
     {
       "annotation_use_count": 0,
-      "annotation_warning_count": 25,
+      "annotation_warning_count": 21,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 117,
+      "handled_count": 127,
       "method_body_count": 33,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2846,11 +3069,12 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 68
+      "warning_count": 64
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 86,
@@ -2862,11 +3086,12 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 41
+      "warning_count": 42
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 12,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 90,
@@ -2878,11 +3103,12 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 39
+      "warning_count": 40
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 3,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 14,
@@ -2899,9 +3125,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 7,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 123,
+      "handled_count": 124,
       "method_body_count": 28,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -2910,59 +3137,209 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 45
+      "warning_count": 48
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 7,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 86,
+      "handled_count": 92,
       "method_body_count": 23,
       "parse_error_count": 0,
       "parse_ok": true,
       "path": "src/main/java/org/apache/commons/lang3/text/StrMatcher.java",
-      "syntax_ok": false,
+      "syntax_ok": true,
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 51
+      "warning_count": 50
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 10,
-      "coverage": 0.7878787878787878,
+      "binding_diagnostics": [
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "()|(float)|(float)|(str)",
+            "java_shapes": "()|(numeric:double->float)|(numeric:Number->float)|(string:String->str)",
+            "method": "__init__"
+          },
+          "line": 43,
+          "node_type": "constructor_declaration",
+          "reason": "overloaded method __init__ requires manual dispatch [erased=()|(float)|(float)|(str) | java_shapes=()|(numeric:double->float)|(numeric:Number->float)|(string:String->str)]",
+          "text": "public MutableDouble() { }"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "()|(float)|(float)|(str)",
+            "java_shapes": "()|(numeric:double->float)|(numeric:Number->float)|(string:String->str)",
+            "method": "__init__"
+          },
+          "line": 51,
+          "node_type": "constructor_declaration",
+          "reason": "overloaded method __init__ requires manual dispatch [erased=()|(float)|(float)|(str) | java_shapes=()|(numeric:double->float)|(numeric:Number->float)|(string:String->str)]",
+          "text": "public MutableDouble(final double value) { this.value = value; }"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "()|(float)|(float)|(str)",
+            "java_shapes": "()|(numeric:double->float)|(numeric:Number->float)|(string:String->str)",
+            "method": "__init__"
+          },
+          "line": 61,
+          "node_type": "constructor_declaration",
+          "reason": "overloaded method __init__ requires manual dispatch [erased=()|(float)|(float)|(str) | java_shapes=()|(numeric:double->float)|(numeric:Number->float)|(string:String->str)]",
+          "text": "public MutableDouble(final Number value) { this.value = value.doubleValue(); }"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "()|(float)|(float)|(str)",
+            "java_shapes": "()|(numeric:double->float)|(numeric:Number->float)|(string:String->str)",
+            "method": "__init__"
+          },
+          "line": 72,
+          "node_type": "constructor_declaration",
+          "reason": "overloaded method __init__ requires manual dispatch [erased=()|(float)|(float)|(str) | java_shapes=()|(numeric:double->float)|(numeric:Number->float)|(string:String->str)]",
+          "text": "public MutableDouble(final String value) { this.value = Double.parseDouble(value); }"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(float)|(float)",
+            "java_shapes": "(numeric:double->float)|(numeric:Number->float)",
+            "method": "get_and_add"
+          },
+          "line": 219,
+          "node_type": "method_declaration",
+          "reason": "overloaded method get_and_add requires manual dispatch [erased=(float)|(float) | java_shapes=(numeric:double->float)|(numeric:Number->float)]",
+          "text": "public double getAndAdd(final double operand) { final double last = value; this.value += operand; return last; }"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(float)|(float)",
+            "java_shapes": "(numeric:double->float)|(numeric:Number->float)",
+            "method": "get_and_add"
+          },
+          "line": 234,
+          "node_type": "method_declaration",
+          "reason": "overloaded method get_and_add requires manual dispatch [erased=(float)|(float) | java_shapes=(numeric:double->float)|(numeric:Number->float)]",
+          "text": "public double getAndAdd(final Number operand) { final double last = value; this.value += operand.doubleValue(); return last; }"
+        }
+      ],
+      "coverage": 0.9240506329113924,
       "error": "",
-      "handled_count": 52,
+      "handled_count": 73,
       "method_body_count": 31,
       "parse_error_count": 0,
       "parse_ok": true,
       "path": "src/main/java/org/apache/commons/lang3/mutable/MutableDouble.java",
       "syntax_ok": true,
-      "unhandled_count": 14,
-      "unhandled_node_types": "constructor_declaration:4;method_declaration:10",
-      "unhandled_reasons": "overloaded method __init__ requires manual dispatch:4;overloaded method add requires manual dispatch:2;overloaded method add_and_get requires manual dispatch:2;overloaded method get_and_add requires manual dispatch:2;overloaded method set_value requires manual dispatch:2;overloaded method subtract requires manual dispatch:2",
-      "warning_count": 46
+      "unhandled_count": 6,
+      "unhandled_node_types": "constructor_declaration:4;method_declaration:2",
+      "unhandled_reasons": "overloaded method __init__ requires manual dispatch [erased=()|(float)|(float)|(str) | java_shapes=()|(numeric:double->float)|(numeric:Number->float)|(string:String->str)]:4;overloaded method get_and_add requires manual dispatch [erased=(float)|(float) | java_shapes=(numeric:double->float)|(numeric:Number->float)]:2",
+      "warning_count": 48
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 10,
-      "coverage": 0.7777777777777778,
+      "binding_diagnostics": [
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "()|(float)|(float)|(str)",
+            "java_shapes": "()|(numeric:float->float)|(numeric:Number->float)|(string:String->str)",
+            "method": "__init__"
+          },
+          "line": 43,
+          "node_type": "constructor_declaration",
+          "reason": "overloaded method __init__ requires manual dispatch [erased=()|(float)|(float)|(str) | java_shapes=()|(numeric:float->float)|(numeric:Number->float)|(string:String->str)]",
+          "text": "public MutableFloat() { }"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "()|(float)|(float)|(str)",
+            "java_shapes": "()|(numeric:float->float)|(numeric:Number->float)|(string:String->str)",
+            "method": "__init__"
+          },
+          "line": 51,
+          "node_type": "constructor_declaration",
+          "reason": "overloaded method __init__ requires manual dispatch [erased=()|(float)|(float)|(str) | java_shapes=()|(numeric:float->float)|(numeric:Number->float)|(string:String->str)]",
+          "text": "public MutableFloat(final float value) { this.value = value; }"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "()|(float)|(float)|(str)",
+            "java_shapes": "()|(numeric:float->float)|(numeric:Number->float)|(string:String->str)",
+            "method": "__init__"
+          },
+          "line": 61,
+          "node_type": "constructor_declaration",
+          "reason": "overloaded method __init__ requires manual dispatch [erased=()|(float)|(float)|(str) | java_shapes=()|(numeric:float->float)|(numeric:Number->float)|(string:String->str)]",
+          "text": "public MutableFloat(final Number value) { this.value = value.floatValue(); }"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "()|(float)|(float)|(str)",
+            "java_shapes": "()|(numeric:float->float)|(numeric:Number->float)|(string:String->str)",
+            "method": "__init__"
+          },
+          "line": 72,
+          "node_type": "constructor_declaration",
+          "reason": "overloaded method __init__ requires manual dispatch [erased=()|(float)|(float)|(str) | java_shapes=()|(numeric:float->float)|(numeric:Number->float)|(string:String->str)]",
+          "text": "public MutableFloat(final String value) { this.value = Float.parseFloat(value); }"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(float)|(float)",
+            "java_shapes": "(numeric:float->float)|(numeric:Number->float)",
+            "method": "get_and_add"
+          },
+          "line": 221,
+          "node_type": "method_declaration",
+          "reason": "overloaded method get_and_add requires manual dispatch [erased=(float)|(float) | java_shapes=(numeric:float->float)|(numeric:Number->float)]",
+          "text": "public float getAndAdd(final float operand) { final float last = value; this.value += operand; return last; }"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(float)|(float)",
+            "java_shapes": "(numeric:float->float)|(numeric:Number->float)",
+            "method": "get_and_add"
+          },
+          "line": 236,
+          "node_type": "method_declaration",
+          "reason": "overloaded method get_and_add requires manual dispatch [erased=(float)|(float) | java_shapes=(numeric:float->float)|(numeric:Number->float)]",
+          "text": "public float getAndAdd(final Number operand) { final float last = value; this.value += operand.floatValue(); return last; }"
+        }
+      ],
+      "coverage": 0.9210526315789473,
       "error": "",
-      "handled_count": 49,
+      "handled_count": 70,
       "method_body_count": 31,
       "parse_error_count": 0,
       "parse_ok": true,
       "path": "src/main/java/org/apache/commons/lang3/mutable/MutableFloat.java",
       "syntax_ok": true,
-      "unhandled_count": 14,
-      "unhandled_node_types": "constructor_declaration:4;method_declaration:10",
-      "unhandled_reasons": "overloaded method __init__ requires manual dispatch:4;overloaded method add requires manual dispatch:2;overloaded method add_and_get requires manual dispatch:2;overloaded method get_and_add requires manual dispatch:2;overloaded method set_value requires manual dispatch:2;overloaded method subtract requires manual dispatch:2",
-      "warning_count": 46
+      "unhandled_count": 6,
+      "unhandled_node_types": "constructor_declaration:4;method_declaration:2",
+      "unhandled_reasons": "overloaded method __init__ requires manual dispatch [erased=()|(float)|(float)|(str) | java_shapes=()|(numeric:float->float)|(numeric:Number->float)|(string:String->str)]:4;overloaded method get_and_add requires manual dispatch [erased=(float)|(float) | java_shapes=(numeric:float->float)|(numeric:Number->float)]:2",
+      "warning_count": 47
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 0,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 47,
@@ -2979,22 +3356,65 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
-      "coverage": 0.8367346938775511,
+      "binding_diagnostics": [
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "method": "toIntValue"
+          },
+          "line": 398,
+          "node_type": "method_invocation",
+          "reason": "overload call toIntValue lacks source Java argument types",
+          "text": "toIntValue(toChar(ch))"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "method": "toIntValue"
+          },
+          "line": 418,
+          "node_type": "method_invocation",
+          "reason": "overload call toIntValue lacks source Java argument types",
+          "text": "toIntValue(ch.charValue(), defaultValue)"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "method": "toString"
+          },
+          "line": 460,
+          "node_type": "method_invocation",
+          "reason": "overload call toString lacks source Java argument types",
+          "text": "toString(ch.charValue())"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "method": "unicodeEscaped"
+          },
+          "line": 501,
+          "node_type": "method_invocation",
+          "reason": "overload call unicodeEscaped lacks source Java argument types",
+          "text": "unicodeEscaped(ch.charValue())"
+        }
+      ],
+      "coverage": 1.0,
       "error": "",
-      "handled_count": 41,
+      "handled_count": 72,
       "method_body_count": 24,
       "parse_error_count": 0,
       "parse_ok": true,
       "path": "src/main/java/org/apache/commons/lang3/CharUtils.java",
       "syntax_ok": true,
-      "unhandled_count": 8,
-      "unhandled_node_types": "method_declaration:8",
-      "unhandled_reasons": "overloaded method to_int_value requires manual dispatch:4;overloaded method to_string requires manual dispatch:2;overloaded method unicode_escaped requires manual dispatch:2",
-      "warning_count": 31
+      "unhandled_count": 0,
+      "unhandled_node_types": "",
+      "unhandled_reasons": "",
+      "warning_count": 41
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 4,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 113,
@@ -3011,9 +3431,249 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 5,
-      "coverage": 0.7710843373493976,
+      "binding_diagnostics": [
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 280,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final boolean lhs, final boolean rhs) { return equals || lhs == rhs ? this : add(fieldName, () -> Boolea..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 293,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final boolean[] lhs, final boolean[] rhs) { return equals || Arrays.equals(lhs, rhs) ? this : add(fieldN..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 306,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final byte lhs, final byte rhs) { return equals || lhs == rhs ? this : add(fieldName, () -> Byte.valueOf..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 319,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final byte[] lhs, final byte[] rhs) { return equals || Arrays.equals(lhs, rhs) ? this : add(fieldName, (..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 332,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final char lhs, final char rhs) { return equals || lhs == rhs ? this : add(fieldName, () -> Character.va..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 345,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final char[] lhs, final char[] rhs) { return equals || Arrays.equals(lhs, rhs) ? this : add(fieldName, (..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 379,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final DiffResult<?> diffResult) { Objects.requireNonNull(diffResult, \"diffResult\"); if (equals) { return..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 397,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final double lhs, final double rhs) { return equals || Double.doubleToLongBits(lhs) == Double.doubleToLo..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 411,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final double[] lhs, final double[] rhs) { return equals || Arrays.equals(lhs, rhs) ? this : add(fieldNam..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 424,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final float lhs, final float rhs) { return equals || Float.floatToIntBits(lhs) == Float.floatToIntBits(r..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 438,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final float[] lhs, final float[] rhs) { return equals || Arrays.equals(lhs, rhs) ? this : add(fieldName,..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 451,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final int lhs, final int rhs) { return equals || lhs == rhs ? this : add(fieldName, () -> Integer.valueO..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 464,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final int[] lhs, final int[] rhs) { return equals || Arrays.equals(lhs, rhs) ? this : add(fieldName, () ..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 477,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final long lhs, final long rhs) { return equals || lhs == rhs ? this : add(fieldName, () -> Long.valueOf..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 490,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final long[] lhs, final long[] rhs) { return equals || Arrays.equals(lhs, rhs) ? this : add(fieldName, (..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 503,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final Object lhs, final Object rhs) { if (equals || lhs == rhs) { return this; } // rhs cannot be null, ..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 549,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final Object[] lhs, final Object[] rhs) { return equals || Arrays.equals(lhs, rhs) ? this : add(fieldNam..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 562,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final short lhs, final short rhs) { return equals || lhs == rhs ? this : add(fieldName, () -> Short.valu..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list)",
+            "java_shapes": "(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)",
+            "method": "append"
+          },
+          "line": 575,
+          "node_type": "method_declaration",
+          "reason": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
+          "text": "public DiffBuilder<T> append(final String fieldName, final short[] lhs, final short[] rhs) { return equals || Arrays.equals(lhs, rhs) ? this : add(fieldName,..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "method": "append"
+          },
+          "line": 384,
+          "node_type": "method_invocation",
+          "reason": "overload call append lacks source Java argument types",
+          "text": "append(fieldName + \".\" + diff.getFieldName(), diff.getLeft(), diff.getRight())"
+        }
+      ],
+      "coverage": 0.8895348837209303,
       "error": "",
-      "handled_count": 64,
+      "handled_count": 153,
       "method_body_count": 37,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -3021,12 +3681,13 @@
       "syntax_ok": true,
       "unhandled_count": 19,
       "unhandled_node_types": "method_declaration:19",
-      "unhandled_reasons": "overloaded method append requires manual dispatch:19",
-      "warning_count": 40
+      "unhandled_reasons": "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]:19",
+      "warning_count": 61
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 23,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 85,
@@ -3043,6 +3704,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 8,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 64,
@@ -3059,6 +3721,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 38,
@@ -3075,6 +3738,15 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 4,
+      "binding_diagnostics": [
+        {
+          "category": "collection_constructor_allocation_hint",
+          "line": 669,
+          "node_type": "method_invocation",
+          "reason": "ArrayList allocation-size constructor lowered to empty Python collection",
+          "text": "format.length()"
+        }
+      ],
       "coverage": 0.9869281045751634,
       "error": "",
       "handled_count": 302,
@@ -3086,14 +3758,15 @@
       "unhandled_count": 4,
       "unhandled_node_types": "binary_expression:4",
       "unhandled_reasons": "division requires numeric type certainty:4",
-      "warning_count": 60
+      "warning_count": 63
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 4,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 125,
+      "handled_count": 123,
       "method_body_count": 44,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -3102,11 +3775,12 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 48
+      "warning_count": 49
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 8,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 98,
@@ -3118,14 +3792,15 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 52
+      "warning_count": 54
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 38,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 100,
+      "handled_count": 102,
       "method_body_count": 42,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -3139,9 +3814,10 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 9,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
-      "handled_count": 53,
+      "handled_count": 57,
       "method_body_count": 18,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -3155,6 +3831,7 @@
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 1,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 133,
@@ -3166,14 +3843,72 @@
       "unhandled_count": 0,
       "unhandled_node_types": "",
       "unhandled_reasons": "",
-      "warning_count": 25
+      "warning_count": 26
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 2,
-      "coverage": 0.984375,
+      "binding_diagnostics": [
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(list)|(list)",
+            "java_shapes": "(collection:Collection->list[string:String->str])|(object:Object->list)",
+            "method": "to_no_null_string_array"
+          },
+          "line": 112,
+          "node_type": "method_declaration",
+          "reason": "overloaded method to_no_null_string_array requires manual dispatch [erased=(list)|(list) | java_shapes=(collection:Collection->list[string:String->str])|(object:Object->list)]",
+          "text": "static String[] toNoNullStringArray(final Collection<String> collection) { if (collection == null) { return ArrayUtils.EMPTY_STRING_ARRAY; } return toNoNullS..."
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "erased": "(list)|(list)",
+            "java_shapes": "(collection:Collection->list[string:String->str])|(object:Object->list)",
+            "method": "to_no_null_string_array"
+          },
+          "line": 128,
+          "node_type": "method_declaration",
+          "reason": "overloaded method to_no_null_string_array requires manual dispatch [erased=(list)|(list) | java_shapes=(collection:Collection->list[string:String->str])|(object:Object->list)]",
+          "text": "static String[] toNoNullStringArray(final Object[] array) { return Streams.nonNull(array).map(Objects::toString).toArray(String[]::new); }"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "method": "toNoNullStringArray"
+          },
+          "line": 116,
+          "node_type": "method_invocation",
+          "reason": "overload call toNoNullStringArray lacks source Java argument types",
+          "text": "toNoNullStringArray(collection.toArray())"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "java_shapes": "string:String->str",
+            "method": "toNoNullStringArray"
+          },
+          "line": 789,
+          "node_type": "method_invocation",
+          "reason": "overload call toNoNullStringArray did not match one body-backed branch",
+          "text": "toNoNullStringArray(excludeFieldNamesParam)"
+        },
+        {
+          "category": "overload_erasure_collision",
+          "facts": {
+            "java_shapes": "string:String->str",
+            "method": "toNoNullStringArray"
+          },
+          "line": 818,
+          "node_type": "method_invocation",
+          "reason": "overload call toNoNullStringArray did not match one body-backed branch",
+          "text": "toNoNullStringArray(includeFieldNamesParam)"
+        }
+      ],
+      "coverage": 0.9850746268656716,
       "error": "",
-      "handled_count": 126,
+      "handled_count": 132,
       "method_body_count": 35,
       "parse_error_count": 0,
       "parse_ok": true,
@@ -3181,12 +3916,13 @@
       "syntax_ok": true,
       "unhandled_count": 2,
       "unhandled_node_types": "method_declaration:2",
-      "unhandled_reasons": "overloaded method to_no_null_string_array requires manual dispatch:2",
-      "warning_count": 56
+      "unhandled_reasons": "overloaded method to_no_null_string_array requires manual dispatch [erased=(list)|(list) | java_shapes=(collection:Collection->list[string:String->str])|(object:Object->list)]:2",
+      "warning_count": 60
     },
     {
       "annotation_use_count": 0,
       "annotation_warning_count": 17,
+      "binding_diagnostics": [],
       "coverage": 1.0,
       "error": "",
       "handled_count": 112,
@@ -3202,6 +3938,7 @@
     }
   ],
   "metadata": {
+    "annotation_map_preset": null,
     "corpus_checkout": "29ccc7665f3bc5d84155a3092ab2209a053324e6",
     "corpus_ref": "rel/commons-lang-3.17.0",
     "corpus_remote": "https://github.com/apache/commons-lang.git",
@@ -3223,7 +3960,7 @@
     "strategy": "density"
   },
   "summary": {
-    "average_coverage": 0.9903162941948411,
+    "average_coverage": 0.9980753932036073,
     "coverage_file_count": 200,
     "coverage_threshold": 0.8,
     "enterprise": {
@@ -3231,23 +3968,23 @@
       "annotation_only_stub_rate": 0.0,
       "annotation_warning_file_rate": 0.825,
       "avg_annotation_uses_per_file": 0.0,
-      "avg_annotation_warnings_per_file": 3.11,
+      "avg_annotation_warnings_per_file": 3.09,
       "files_with_annotation_warnings": 165,
       "files_with_method_bodies": 172,
       "method_body_file_rate": 0.86,
       "total_annotation_uses": 0,
-      "total_annotation_warnings": 622
+      "total_annotation_warnings": 618
     },
-    "files_below_coverage_threshold": 4,
+    "files_below_coverage_threshold": 0,
     "files_scanned": 200,
-    "files_with_unhandled": 11,
-    "full_coverage_files": 189,
+    "files_with_unhandled": 7,
+    "full_coverage_files": 193,
     "parse_success_rate": 1.0,
-    "syntax_success_rate": 0.99,
+    "syntax_success_rate": 1.0,
     "top_unhandled_node_types": [
       [
         "method_declaration",
-        63
+        25
       ],
       [
         "constructor_declaration",
@@ -3255,84 +3992,48 @@
       ],
       [
         "binary_expression",
-        9
+        4
       ],
       [
-        "block",
-        1
-      ],
-      [
-        "field_declaration",
-        1
-      ],
-      [
-        "method_invocation",
+        "method_reference",
         1
       ]
     ],
     "top_unhandled_reasons": [
       [
-        "overloaded method append requires manual dispatch",
+        "overloaded method append requires manual dispatch [erased=(str, bool, bool)|(str, list, list)|(str, int, int)|(str, list, list)|(str, str, str)|(str, list, list)|(str, DiffResult)|(str, float, float)|(str, list, list)|(str, float, float)|(str, list, list)|(str, int, int)|(str, list, list)|(str, int, int)|(str, list, list)|(str, object, object)|(str, list, list)|(str, int, int)|(str, list, list) | java_shapes=(string:String->str, primitive:boolean->bool, primitive:boolean->bool)|(string:String->str, primitive:boolean->list, primitive:boolean->list)|(string:String->str, numeric:byte->int, numeric:byte->int)|(string:String->str, numeric:byte->list, numeric:byte->list)|(string:String->str, string:char->str, string:char->str)|(string:String->str, string:char->list, string:char->list)|(string:String->str, unknown:DiffResult->DiffResult[unknown:?->Any])|(string:String->str, numeric:double->float, numeric:double->float)|(string:String->str, numeric:double->list, numeric:double->list)|(string:String->str, numeric:float->float, numeric:float->float)|(string:String->str, numeric:float->list, numeric:float->list)|(string:String->str, numeric:int->int, numeric:int->int)|(string:String->str, numeric:int->list, numeric:int->list)|(string:String->str, numeric:long->int, numeric:long->int)|(string:String->str, numeric:long->list, numeric:long->list)|(string:String->str, object:Object->object, object:Object->object)|(string:String->str, object:Object->list, object:Object->list)|(string:String->str, numeric:short->int, numeric:short->int)|(string:String->str, numeric:short->list, numeric:short->list)]",
         19
       ],
       [
-        "overloaded method __init__ requires manual dispatch",
-        11
+        "overloaded method __init__ requires manual dispatch [erased=()|(float)|(float)|(str) | java_shapes=()|(numeric:double->float)|(numeric:Number->float)|(string:String->str)]",
+        4
+      ],
+      [
+        "overloaded method __init__ requires manual dispatch [erased=()|(float)|(float)|(str) | java_shapes=()|(numeric:float->float)|(numeric:Number->float)|(string:String->str)]",
+        4
       ],
       [
         "division requires numeric type certainty",
-        9
-      ],
-      [
-        "overloaded method set_value requires manual dispatch",
-        6
-      ],
-      [
-        "overloaded method max_ requires manual dispatch",
-        6
-      ],
-      [
-        "overloaded method min_ requires manual dispatch",
-        6
-      ],
-      [
-        "overloaded method add requires manual dispatch",
         4
       ],
       [
-        "overloaded method add_and_get requires manual dispatch",
-        4
+        "overloaded method __init__ requires manual dispatch [erased=()|(bool)|(bool) | java_shapes=()|(primitive:boolean->bool)|(primitive:Boolean->bool)]",
+        3
       ],
       [
-        "overloaded method get_and_add requires manual dispatch",
-        4
-      ],
-      [
-        "overloaded method subtract requires manual dispatch",
-        4
-      ],
-      [
-        "overloaded method to_int_value requires manual dispatch",
-        4
-      ],
-      [
-        "overloaded method to_string requires manual dispatch",
+        "overloaded method get_and_add requires manual dispatch [erased=(float)|(float) | java_shapes=(numeric:double->float)|(numeric:Number->float)]",
         2
       ],
       [
-        "overloaded method unicode_escaped requires manual dispatch",
+        "overloaded method get_and_add requires manual dispatch [erased=(float)|(float) | java_shapes=(numeric:float->float)|(numeric:Number->float)]",
         2
       ],
       [
-        "overloaded method to_no_null_string_array requires manual dispatch",
+        "overloaded method to_no_null_string_array requires manual dispatch [erased=(list)|(list) | java_shapes=(collection:Collection->list[string:String->str])|(object:Object->list)]",
         2
       ],
       [
-        "unsupported anonymous class member block",
-        1
-      ],
-      [
-        "unsupported anonymous class static field_declaration",
+        "class literal method reference requires a reliable Python type",
         1
       ]
     ]

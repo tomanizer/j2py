@@ -19,6 +19,11 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 - Building the 0.11.0 candidate from a checkout with a shared uv cache now
   excludes cached sources and unrelated nested projects. The distribution
   check rejects unexpected roots and nested `.uv-cache` directories (#940).
+- `Type.class::isInstance` and `Type.class::isAssignableFrom` no longer emit
+  invalid Python, or drop the type inside a stream. They become `isinstance`
+  and `issubclass` tests for classes, enums and records declared in the same
+  file. For other types and other `Class` methods j2py now emits an explicit
+  `__j2py_todo__` and reports the gap (#938).
 
 ## 0.11.0 - candidate
 
