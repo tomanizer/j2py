@@ -327,8 +327,9 @@ def _translate_method_reference(node: JavaNode, ctx: TranslationContext) -> str:
 
 def is_class_literal_reference(node: JavaNode) -> bool:
     """True for ``Type.class::method``, whose receiver is a Java ``Class`` object."""
-    named = node.named_children
-    return bool(named) and unwrap_parens(named[0]).type == "class_literal"
+    if node.type != "method_reference" or not node.named_children:
+        return False
+    return unwrap_parens(node.named_children[0]).type == "class_literal"
 
 
 def translate_class_literal_reference(node: JavaNode, value: str, ctx: TranslationContext) -> str:

@@ -4992,10 +4992,12 @@ def test_static_field_calling_a_class_literal_reference_runs_after_the_class() -
             static final boolean ANSWER = IS_LEAF.test(null);
             static final boolean OPPOSITE = !ANSWER;
             static final int UNRELATED = 3;
+            static final boolean SAME = Outer.class == Outer.class;
         }
         """
     )
     outer = assert_module_executes(result.source)["Outer"]
 
     assert outer.ANSWER is False and outer.OPPOSITE is True
+    assert outer.SAME is True
     assert "    UNRELATED: int = 3" in result.source
