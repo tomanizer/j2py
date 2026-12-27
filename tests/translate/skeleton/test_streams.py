@@ -1210,3 +1210,22 @@ def test_nested_stream_generated_name_does_not_hide_the_outer_value() -> None:
     nodes = [_Node("a", first)]
     others = [_Node("b", first), _Node("c", second)]
     assert namespace["C"].run(nodes, others) == [[second]]
+
+
+def test_stream_renamed_parameter_does_not_hide_a_captured_value() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static List<Integer> run(List<Integer> xs, int item_2) {
+                return xs.stream().map(x -> x + 1).filter(item -> item > item_2)
+                    .collect(Collectors.toList());
+            }
+        }
+        """,
+    )
+    namespace: dict[str, object] = {}
+    exec(compile(result.source, "<translated>", "exec"), namespace)
+    assert namespace["C"].run([1, 2, 3], 2) == [3, 4]

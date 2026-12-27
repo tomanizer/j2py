@@ -216,19 +216,19 @@ def _bind_mapped_value(
     if state.current_expr == state.item_name:
         return state
     taken = {loop.item_name for loop in state.loops} | set(ctx.expression_aliases.values())
-    stem = _lambda_parameter_name(arg, ctx) if arg.type == "lambda_expression" else None
-    if stem is None:
+    name = _lambda_parameter_name(arg, ctx) if arg.type == "lambda_expression" else None
+    if name is None or name in taken:
         # Java checks its own parameter names, but a generated one could hide a captured value.
-        stem = "mapped"
         taken |= {
             translate_field_name(identifier.text, snake_case=ctx.cfg.snake_case_fields)
             for identifier in node.find_all("identifier")
         }
-    name = stem
-    suffix = 2
-    while name in taken:
-        name = f"{stem}_{suffix}"
-        suffix += 1
+        stem = name or "mapped"
+        name = stem
+        suffix = 2
+        while name in taken:
+            name = f"{stem}_{suffix}"
+            suffix += 1
     return state.with_loop(name, f"[{state.current_expr}]", is_bound=True)
 
 
