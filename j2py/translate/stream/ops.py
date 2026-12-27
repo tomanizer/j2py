@@ -105,6 +105,7 @@ def _reserved_loop_names(
     A step's own lambda parameter is not reserved: it is replaced by the loop variable.
     """
     reserved = {*_GENERATED_NAMES, *ctx.expression_aliases.values()}
+    variables = ctx.param_names | ctx.local_names
     for _operation, arg in operations:
         for mapper in _step_mappers(arg):
             names = set(_referenced_names(mapper))
@@ -113,9 +114,10 @@ def _reserved_loop_names(
                 if params_node is not None:
                     names -= {raw for raw, _name, _type in _lambda_parameters(params_node, ctx)}
             # Types and constants keep their capitals, so ``Status`` cannot clash with ``status``.
+            # A parameter or local is always converted, even one declared as ``Limit``.
             reserved |= {
                 name
-                if name[:1].isupper()
+                if name[:1].isupper() and name not in variables
                 else translate_field_name(name, snake_case=ctx.cfg.snake_case_fields)
                 for name in names
             }

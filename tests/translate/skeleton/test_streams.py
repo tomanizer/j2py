@@ -1287,6 +1287,13 @@ def test_stream_parameter_does_not_hide_a_name_the_translation_adds(
             id="source-item",
         ),
         pytest.param(
+            "List<Integer> xs, int Limit",
+            "xs.stream().map(x -> x + 1).filter(limit -> limit > Limit)",
+            ([1, 2, 3], 2),
+            [3, 4],
+            id="capitalised-parameter",
+        ),
+        pytest.param(
             "List<Integer> xs, List<Integer> ys",
             "xs.stream().map(x -> ys.stream().map(y -> x * 10 + y).collect(Collectors.toList()))",
             ([1, 2], [3, 4]),
