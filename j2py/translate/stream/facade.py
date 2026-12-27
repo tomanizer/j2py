@@ -43,8 +43,7 @@ def _translate_stream_pipeline(node: JavaNode, ctx: TranslationContext) -> str |
         return None
 
     source = translate_expression(source_node, ctx)
-    item_name = _stream_item_name(source, ctx)
-    state = initial_stream_state(source, item_name)
+    state = initial_stream_state(source, _stream_item_name(source, ctx), operations, ctx)
     translated_state = translate_stream_intermediates(node, operations[:-1], state, ctx)
     if translated_state is None:
         return None

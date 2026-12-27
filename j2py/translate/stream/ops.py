@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import TypeAlias
 
@@ -41,12 +41,17 @@ class StreamPipelineState:
     current_expr: str
     loops: tuple[StreamLoop, ...]
     post_ops: list[tuple[str, str | None]]
+    # Names a loop variable must not reuse, because a later step can refer to them.
+    reserved: frozenset[str]
     # The current item is a mapped value bound by its own loop clause.
     is_bound: bool = False
 
     @property
     def is_mapped(self) -> bool:
         return self.is_bound or self.current_expr != self.item_name
+
+    def unused_name(self, stem: str) -> str:
+        return _unused_name(stem, self.reserved | {loop.item_name for loop in self.loops})
 
     def with_loop(self, item_name: str, iterable: str, *, is_bound: bool) -> StreamPipelineState:
         return replace(
@@ -65,13 +70,83 @@ class StreamPipelineState:
         )
 
 
-def initial_stream_state(source: str, item_name: str) -> StreamPipelineState:
+def initial_stream_state(
+    source: str,
+    item_stem: str,
+    operations: list[tuple[str, JavaNode | None]],
+    ctx: TranslationContext,
+) -> StreamPipelineState:
+    reserved = _reserved_loop_names(operations, ctx)
+    item_name = _unused_name(item_stem, reserved)
     return StreamPipelineState(
         item_name=item_name,
         current_expr=item_name,
         loops=(StreamLoop(item_name, source),),
         post_ops=[],
+        reserved=reserved,
     )
+
+
+def _unused_name(stem: str, taken: frozenset[str]) -> str:
+    name = stem
+    suffix = 2
+    while name in taken:
+        name = f"{stem}_{suffix}"
+        suffix += 1
+    return name
+
+
+def _reserved_loop_names(
+    operations: list[tuple[str, JavaNode | None]],
+    ctx: TranslationContext,
+) -> frozenset[str]:
+    """Names that the steps of one pipeline can refer to besides their own item.
+
+    A step's own lambda parameter is not reserved: it is replaced by the loop variable.
+    """
+    reserved = {*_GENERATED_NAMES, *ctx.expression_aliases.values()}
+    for _operation, arg in operations:
+        for mapper in _step_mappers(arg):
+            names = set(_referenced_names(mapper))
+            if mapper.type == "lambda_expression":
+                params_node = mapper.child_by_field("parameters")
+                if params_node is not None:
+                    names -= {raw for raw, _name, _type in _lambda_parameters(params_node, ctx)}
+            # Types and constants keep their capitals, so ``Status`` cannot clash with ``status``.
+            reserved |= {
+                name
+                if name[:1].isupper()
+                else translate_field_name(name, snake_case=ctx.cfg.snake_case_fields)
+                for name in names
+            }
+    return frozenset(reserved)
+
+
+def _step_mappers(arg: JavaNode | None) -> list[JavaNode]:
+    """The step's argument, or each mapper inside a ``Collectors`` call."""
+    if arg is None:
+        return []
+    receiver = arg.child_by_field("object") if arg.type == "method_invocation" else None
+    if receiver is None or receiver.text != "Collectors":
+        return [arg]
+    args_node = arg.child_by_field("arguments")
+    children = args_node.named_children if args_node is not None else []
+    return [mapper for child in children for mapper in _step_mappers(child)]
+
+
+def _referenced_names(node: JavaNode) -> Iterator[str]:
+    """Identifiers under *node*, leaving out the member names in ``a.member``."""
+    if node.type == "identifier":
+        yield node.text
+        return
+    children = node.named_children
+    if node.type == "method_reference":
+        children = children[:1]
+    member_field = {"method_invocation": "name", "field_access": "field"}.get(node.type)
+    member = node.child_by_field(member_field) if member_field is not None else None
+    for child in children:
+        if member is None or child.node.id != member.node.id:
+            yield from _referenced_names(child)
 
 
 def translate_stream_intermediates(
@@ -105,7 +180,7 @@ def _translate_map_intermediate(
         return None
     if _reject_after_post_ops(node, "map", state.post_ops, ctx):
         return None
-    state = _bind_mapped_value(node, state, arg, ctx)
+    state = _bind_mapped_value(state, arg, ctx)
     mapped = _stream_map_expression(arg, state.item_name, ctx)
     if mapped is None:
         return None
@@ -123,7 +198,7 @@ def _translate_filter_intermediate(
         return None
     if _reject_after_post_ops(node, "filter", state.post_ops, ctx):
         return None
-    state = _bind_mapped_value(node, state, arg, ctx)
+    state = _bind_mapped_value(state, arg, ctx)
     predicate = _stream_map_expression(arg, state.item_name, ctx)
     if predicate is None:
         return None
@@ -142,13 +217,13 @@ def _translate_flatmap_intermediate(
     if _reject_after_post_ops(node, "flatMap", state.post_ops, ctx):
         return None
     if arg.type == "lambda_expression":
-        state = _bind_mapped_value(node, state, arg, ctx)
+        state = _bind_mapped_value(state, arg, ctx)
     binding = _stream_flatmap_binding(arg, state.item_name, state.current_expr, ctx)
     if binding is None:
         _record_unsupported_intermediate(node, "flatMap", ctx)
         return None
-    inner_name, inner_iterable = binding
-    return state.with_loop(inner_name, inner_iterable, is_bound=False)
+    inner_stem, inner_iterable = binding
+    return state.with_loop(state.unused_name(inner_stem), inner_iterable, is_bound=False)
 
 
 def _translate_distinct_intermediate(
@@ -206,7 +281,6 @@ def _reject_after_post_ops(
 
 
 def _bind_mapped_value(
-    node: JavaNode,
     state: StreamPipelineState,
     arg: JavaNode,
     ctx: TranslationContext,
@@ -218,24 +292,8 @@ def _bind_mapped_value(
     """
     if state.current_expr == state.item_name:
         return state
-    taken = {
-        *_GENERATED_NAMES,
-        *(loop.item_name for loop in state.loops),
-        *ctx.expression_aliases.values(),
-    }
-    name = _lambda_parameter_name(arg, ctx) if arg.type == "lambda_expression" else None
-    if name is None or name in taken:
-        # Java checks its own parameter names, but a generated one could hide a captured value.
-        taken |= {
-            translate_field_name(identifier.text, snake_case=ctx.cfg.snake_case_fields)
-            for identifier in node.find_all("identifier")
-        }
-        stem = name or "mapped"
-        name = stem
-        suffix = 2
-        while name in taken:
-            name = f"{stem}_{suffix}"
-            suffix += 1
+    stem = _lambda_parameter_name(arg, ctx) if arg.type == "lambda_expression" else None
+    name = state.unused_name(stem or "mapped")
     return state.with_loop(name, f"[{state.current_expr}]", is_bound=True)
 
 

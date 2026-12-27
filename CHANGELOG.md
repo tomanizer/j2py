@@ -32,7 +32,8 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   following `filter` could regroup the expression. Each mapped value is now
   computed once per element, and filters run before the steps they guard.
   `groupingBy` and `toMap` after `flatMap` looped over the unflattened source;
-  they are now reported as a gap (#946).
+  they are now reported as a gap. A generated stream loop name no longer hides
+  a captured variable or the item of an enclosing stream (#946).
 
 ## 0.11.0 - candidate
 

@@ -1258,3 +1258,75 @@ def test_stream_parameter_does_not_hide_a_name_the_translation_adds(
     namespace: dict[str, object] = {}
     exec(compile(result.source, "<translated>", "exec"), namespace)
     assert namespace["C"]().run([1, 2, 3]) == expected, result.source
+
+
+@pytest.mark.parametrize(
+    ("params", "pipeline", "args", "expected"),
+    [
+        pytest.param(
+            "List<Node> nodes, String group_item",
+            "nodes.stream().map(n -> n.getParent()).flatMap(group -> group.getTags().stream())"
+            ".filter(tag -> !tag.equals(group_item))",
+            ([_Node("a", _Node("p", tags=("x", "y")))], "x"),
+            ["y"],
+            id="flatmap-after-map",
+        ),
+        pytest.param(
+            "List<Node> nodes, String node_item",
+            "nodes.stream().flatMap(n -> n.getTags().stream())"
+            ".filter(tag -> !tag.equals(node_item))",
+            ([_Node("a", tags=("x", "y"))], "x"),
+            ["y"],
+            id="flatmap",
+        ),
+        pytest.param(
+            "List<Integer> xs, int item",
+            "xs.stream().filter(x -> x > item)",
+            ([1, 2, 3], 2),
+            [3],
+            id="source-item",
+        ),
+        pytest.param(
+            "List<Integer> xs, List<Integer> ys",
+            "xs.stream().map(x -> ys.stream().map(y -> x * 10 + y).collect(Collectors.toList()))",
+            ([1, 2], [3, 4]),
+            [[13, 14], [23, 24]],
+            id="nested-stream",
+        ),
+    ],
+)
+def test_stream_loop_names_do_not_hide_values_in_scope(
+    params: str, pipeline: str, args: tuple[object, ...], expected: list[object]
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static List<Object> run({params}) {{
+                return {pipeline}.collect(Collectors.toList());
+            }}
+        }}
+        """,
+    )
+    namespace: dict[str, object] = {}
+    exec(compile(result.source, "<translated>", "exec"), namespace)
+    assert namespace["C"].run(*args) == expected, result.source
+
+
+def test_stream_loop_names_ignore_member_names_and_lambda_parameters() -> None:
+    python_source, _coverage = translate_source(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static List<String> run(List<Row> labels) {
+                return labels.stream().filter(label -> label.label().isEmpty())
+                    .map(row -> row.label()).collect(Collectors.toList());
+            }
+        }
+        """,
+    )
+    assert "for label in labels" in python_source
