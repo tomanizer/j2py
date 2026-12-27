@@ -329,8 +329,11 @@ def _is_valid_loop_iterable(expression: str) -> bool:
 def _lambda_parameter_name(arg: JavaNode, ctx: TranslationContext) -> str | None:
     params_node = arg.child_by_field("parameters")
     params = _lambda_parameters(params_node, ctx) if params_node is not None else []
-    # Java allows ``$`` in names; Python does not.
-    return params[0][1] if len(params) == 1 and params[0][1].isidentifier() else None
+    if len(params) != 1:
+        return None
+    name = params[0][1]
+    # Java allows ``$`` in names; Python does not. ``_j2py`` names are runtime helpers.
+    return name if name.isidentifier() and not name.startswith("_j2py") else None
 
 
 def _stream_comprehension_suffix(loops: tuple[StreamLoop, ...]) -> str:

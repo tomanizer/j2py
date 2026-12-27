@@ -4,6 +4,7 @@ import pytest
 
 from tests.translate.skeleton.helpers import (
     CFG,
+    assert_module_executes,
     assert_valid_python,
     translate_source,
     translate_source_with_diagnostics,
@@ -1237,6 +1238,10 @@ def test_stream_renamed_parameter_does_not_hide_a_captured_value() -> None:
         ("filter(self -> self > this.threshold)", [3, 4]),
         ("filter(math -> Math.sqrt(math) > threshold - 0.5)", [3, 4]),
         ("map(cast -> (Integer) cast)", [2, 3, 4]),
+        (
+            'filter(_j2py_string_value -> String.valueOf(_j2py_string_value).equals("3"))',
+            [3],
+        ),
     ],
 )
 def test_stream_parameter_does_not_hide_a_name_the_translation_adds(
@@ -1255,8 +1260,7 @@ def test_stream_parameter_does_not_hide_a_name_the_translation_adds(
         }}
         """,
     )
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<translated>", "exec"), namespace)
+    namespace = assert_module_executes(result.source)
     assert namespace["C"]().run([1, 2, 3]) == expected, result.source
 
 
