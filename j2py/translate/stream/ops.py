@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import TypeAlias
@@ -182,7 +183,10 @@ def _translate_map_intermediate(
         return None
     if _reject_after_post_ops(node, "map", state.post_ops, ctx):
         return None
-    state = _bind_mapped_value(state, arg, ctx)
+    bound = _bind_mapped_value(node, state, arg, ctx)
+    if bound is None:
+        return None
+    state = bound
     mapped = _stream_map_expression(arg, state.item_name, ctx)
     if mapped is None:
         return None
@@ -200,7 +204,10 @@ def _translate_filter_intermediate(
         return None
     if _reject_after_post_ops(node, "filter", state.post_ops, ctx):
         return None
-    state = _bind_mapped_value(state, arg, ctx)
+    bound = _bind_mapped_value(node, state, arg, ctx)
+    if bound is None:
+        return None
+    state = bound
     predicate = _stream_map_expression(arg, state.item_name, ctx)
     if predicate is None:
         return None
@@ -219,7 +226,10 @@ def _translate_flatmap_intermediate(
     if _reject_after_post_ops(node, "flatMap", state.post_ops, ctx):
         return None
     if arg.type == "lambda_expression":
-        state = _bind_mapped_value(state, arg, ctx)
+        bound = _bind_mapped_value(node, state, arg, ctx)
+        if bound is None:
+            return None
+        state = bound
     binding = _stream_flatmap_binding(arg, state.item_name, state.current_expr, ctx)
     if binding is None:
         _record_unsupported_intermediate(node, "flatMap", ctx)
@@ -283,10 +293,11 @@ def _reject_after_post_ops(
 
 
 def _bind_mapped_value(
+    node: JavaNode,
     state: StreamPipelineState,
     arg: JavaNode,
     ctx: TranslationContext,
-) -> StreamPipelineState:
+) -> StreamPipelineState | None:
     """Give an earlier ``map`` result a name before the next step uses it.
 
     ``for y in [expr]`` evaluates the earlier mapper exactly once per element and keeps
@@ -294,15 +305,32 @@ def _bind_mapped_value(
     """
     if state.current_expr == state.item_name:
         return state
+    if not _is_valid_loop_iterable(state.current_expr):
+        ctx.diagnostics.record(
+            node,
+            supported=False,
+            reason="mapped value with an assignment cannot be reused by a later stream step",
+        )
+        return None
     stem = _lambda_parameter_name(arg, ctx) if arg.type == "lambda_expression" else None
     name = state.unused_name(stem or "mapped")
     return state.with_loop(name, f"[{state.current_expr}]", is_bound=True)
 
 
+def _is_valid_loop_iterable(expression: str) -> bool:
+    """Python rejects ``:=`` anywhere in a comprehension's iterable."""
+    try:
+        parsed = ast.parse(expression, mode="eval")
+    except SyntaxError:
+        return False
+    return not any(isinstance(item, ast.NamedExpr) for item in ast.walk(parsed))
+
+
 def _lambda_parameter_name(arg: JavaNode, ctx: TranslationContext) -> str | None:
     params_node = arg.child_by_field("parameters")
     params = _lambda_parameters(params_node, ctx) if params_node is not None else []
-    return params[0][1] if len(params) == 1 else None
+    # Java allows ``$`` in names; Python does not.
+    return params[0][1] if len(params) == 1 and params[0][1].isidentifier() else None
 
 
 def _stream_comprehension_suffix(loops: tuple[StreamLoop, ...]) -> str:

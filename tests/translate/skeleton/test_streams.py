@@ -1337,3 +1337,33 @@ def test_stream_loop_names_ignore_member_names_and_lambda_parameters() -> None:
         """,
     )
     assert "for label in labels" in python_source
+
+
+def test_stream_parameter_that_is_not_a_python_name_gets_a_generated_one() -> None:
+    output, _calls = _run_int_stream(
+        ".map(x -> x + 1).filter($value -> $value > 2).collect(Collectors.toList())", [1, 2, 3]
+    )
+    assert output == [3, 4]
+
+
+@pytest.mark.parametrize(
+    "step", ["map(b -> b.length)", "filter(b -> b != null)", "flatMap(b -> b.stream())"]
+)
+@pytest.mark.parametrize("mapper", ["Arrays.copyOf(x.data(), 4)", "x = x.next()"])
+def test_stream_mapped_value_that_cannot_be_bound_is_a_gap(mapper: str, step: str) -> None:
+    """Python has no assignment expression inside a loop's iterable."""
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static Object run(List<Node> xs) {{
+                return xs.stream().map(x -> {mapper}).{step}.collect(Collectors.toList());
+            }}
+        }}
+        """,
+    )
+    assert "mapped value with an assignment cannot be reused by a later stream step" in [
+        item.reason for item in result.diagnostics.unhandled
+    ]
