@@ -1229,3 +1229,32 @@ def test_stream_renamed_parameter_does_not_hide_a_captured_value() -> None:
     namespace: dict[str, object] = {}
     exec(compile(result.source, "<translated>", "exec"), namespace)
     assert namespace["C"].run([1, 2, 3], 2) == [3, 4]
+
+
+@pytest.mark.parametrize(
+    ("step", "expected"),
+    [
+        ("filter(self -> self > this.threshold)", [3, 4]),
+        ("filter(math -> Math.sqrt(math) > threshold - 0.5)", [3, 4]),
+        ("map(cast -> (Integer) cast)", [2, 3, 4]),
+    ],
+)
+def test_stream_parameter_does_not_hide_a_name_the_translation_adds(
+    step: str, expected: list[int]
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            int threshold = 2;
+            List<Object> run(List<Integer> xs) {{
+                return xs.stream().map(x -> x + 1).{step}.collect(Collectors.toList());
+            }}
+        }}
+        """,
+    )
+    namespace: dict[str, object] = {}
+    exec(compile(result.source, "<translated>", "exec"), namespace)
+    assert namespace["C"]().run([1, 2, 3]) == expected, result.source

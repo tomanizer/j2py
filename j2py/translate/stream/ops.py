@@ -22,6 +22,9 @@ IntermediateHandler: TypeAlias = Callable[
     "StreamPipelineState | None",
 ]
 
+# Names that translated expressions can use without a matching identifier in the Java source.
+_GENERATED_NAMES = frozenset({"cast", "math", "self", "threading"})
+
 
 @dataclass(frozen=True)
 class StreamLoop:
@@ -215,7 +218,11 @@ def _bind_mapped_value(
     """
     if state.current_expr == state.item_name:
         return state
-    taken = {loop.item_name for loop in state.loops} | set(ctx.expression_aliases.values())
+    taken = {
+        *_GENERATED_NAMES,
+        *(loop.item_name for loop in state.loops),
+        *ctx.expression_aliases.values(),
+    }
     name = _lambda_parameter_name(arg, ctx) if arg.type == "lambda_expression" else None
     if name is None or name in taken:
         # Java checks its own parameter names, but a generated one could hide a captured value.
