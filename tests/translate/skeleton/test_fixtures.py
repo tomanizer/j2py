@@ -39,6 +39,7 @@ from tests.translate.skeleton.helpers import (
         ("StreamFlatMap", 1.0),
         ("ClassicForMultipleInitUpdate", 1.0),
         ("ClassLiteralReferences", None),
+        ("ChainedStreamMaps", 1.0),
     ],
 )
 def test_translate_fixture_with_rule_layer(

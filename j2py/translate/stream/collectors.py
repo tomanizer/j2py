@@ -66,7 +66,7 @@ def translate_stream_terminal(
     if collector.kind == "to_map":
         return _translate_to_map_collector(node, source, state, terminal_arg, ctx)
 
-    comp_suffix = _stream_comprehension_suffix(state.loop_clauses, state.filters)
+    comp_suffix = _stream_comprehension_suffix(state.loops)
     if collector.kind == "to_set":
         if any(operation == "sorted" for operation, _key in state.post_ops):
             ctx.diagnostics.record(
@@ -162,11 +162,15 @@ def _translate_grouping_collector(
             reason="Collectors.groupingBy requires local helper scope",
         )
         return None
-    if state.current_expr != state.item_name:
+    if state.is_mapped or len(state.loops) > 1:
         ctx.diagnostics.record(
             node,
             supported=False,
-            reason="Collectors.groupingBy after map requires mapped-value helper",
+            reason=(
+                "Collectors.groupingBy after map requires mapped-value helper"
+                if state.is_mapped
+                else "Collectors.groupingBy after flatMap requires flattened-value helper"
+            ),
         )
         return None
 
@@ -188,7 +192,7 @@ def _translate_grouping_collector(
         k = _stream_map_expression(key_arg, state.item_name, ctx)
         if k:
             key_mapper = k
-    filter_conds = " and ".join(state.filters) if state.filters else None
+    filter_conds = " and ".join(state.loops[0].filters)
     helper_id = len(ctx.pending_local_helpers) + 1
     helper_name = f"_j2py_groupby_{helper_id}"
     helper_lines = [
@@ -225,11 +229,15 @@ def _translate_to_map_collector(
             reason="Collectors.toMap requires local helper scope",
         )
         return None
-    if state.current_expr != state.item_name:
+    if state.is_mapped or len(state.loops) > 1:
         ctx.diagnostics.record(
             node,
             supported=False,
-            reason="Collectors.toMap after map requires mapped-value helper",
+            reason=(
+                "Collectors.toMap after map requires mapped-value helper"
+                if state.is_mapped
+                else "Collectors.toMap after flatMap requires flattened-value helper"
+            ),
         )
         return None
 
@@ -244,7 +252,7 @@ def _translate_to_map_collector(
         v = _stream_map_expression(val_arg, state.item_name, ctx)
         if v:
             value_mapper = v
-    filter_conds = " and ".join(state.filters) if state.filters else None
+    filter_conds = " and ".join(state.loops[0].filters)
     helper_id = len(ctx.pending_local_helpers) + 1
     helper_name = f"_j2py_to_map_{helper_id}"
     helper_lines = [

@@ -27,6 +27,12 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 - Nested Java conditionals and lambda branches keep their grouping. Before,
   `p ? (q ? 1 : 2) : 3` became `1 if q else 2 if p else 3`, which could return
   the wrong branch without a warning (#938).
+- Stream steps after a `map` now use the mapped value. Before,
+  `.map(x -> x + 1).map(y -> y * 2)` silently dropped the first step, and a
+  following `filter` could regroup the expression. Each mapped value is now
+  computed once per element, and filters run before the steps they guard.
+  `groupingBy` and `toMap` after `flatMap` looped over the unflattened source;
+  they are now reported as a gap (#946).
 
 ## 0.11.0 - candidate
 

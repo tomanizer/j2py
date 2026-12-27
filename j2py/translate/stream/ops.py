@@ -10,6 +10,7 @@ from j2py.parse.java_ast import JavaNode
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.lambdas import (
     _lambda_body_expression,
+    _lambda_parameters,
     _method_reference_target,
     is_class_literal_reference,
     translate_class_literal_reference,
@@ -23,20 +24,49 @@ IntermediateHandler: TypeAlias = Callable[
 
 
 @dataclass(frozen=True)
+class StreamLoop:
+    """One ``for`` clause and the filters that run before the next clause."""
+
+    item_name: str
+    iterable: str
+    filters: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class StreamPipelineState:
     item_name: str
     current_expr: str
-    loop_clauses: list[tuple[str, str]]
-    filters: list[str]
+    loops: tuple[StreamLoop, ...]
     post_ops: list[tuple[str, str | None]]
+    # The current item is a mapped value bound by its own loop clause.
+    is_bound: bool = False
+
+    @property
+    def is_mapped(self) -> bool:
+        return self.is_bound or self.current_expr != self.item_name
+
+    def with_loop(self, item_name: str, iterable: str, *, is_bound: bool) -> StreamPipelineState:
+        return replace(
+            self,
+            item_name=item_name,
+            current_expr=item_name,
+            loops=(*self.loops, StreamLoop(item_name, iterable)),
+            is_bound=is_bound,
+        )
+
+    def with_filter(self, predicate: str) -> StreamPipelineState:
+        last = self.loops[-1]
+        return replace(
+            self,
+            loops=(*self.loops[:-1], replace(last, filters=(*last.filters, predicate))),
+        )
 
 
 def initial_stream_state(source: str, item_name: str) -> StreamPipelineState:
     return StreamPipelineState(
         item_name=item_name,
         current_expr=item_name,
-        loop_clauses=[(item_name, source)],
-        filters=[],
+        loops=(StreamLoop(item_name, source),),
         post_ops=[],
     )
 
@@ -72,11 +102,8 @@ def _translate_map_intermediate(
         return None
     if _reject_after_post_ops(node, "map", state.post_ops, ctx):
         return None
-    mapped = (
-        translate_class_literal_reference(arg, state.current_expr, ctx)
-        if is_class_literal_reference(arg)
-        else _stream_map_expression(arg, state.item_name, ctx)
-    )
+    state = _bind_mapped_value(node, state, arg, ctx)
+    mapped = _stream_map_expression(arg, state.item_name, ctx)
     if mapped is None:
         return None
     return replace(state, current_expr=mapped)
@@ -93,10 +120,11 @@ def _translate_filter_intermediate(
         return None
     if _reject_after_post_ops(node, "filter", state.post_ops, ctx):
         return None
-    predicate = _stream_filter_expression(arg, state.current_expr, state.item_name, ctx)
+    state = _bind_mapped_value(node, state, arg, ctx)
+    predicate = _stream_map_expression(arg, state.item_name, ctx)
     if predicate is None:
         return None
-    return replace(state, filters=[*state.filters, predicate])
+    return state.with_filter(predicate)
 
 
 def _translate_flatmap_intermediate(
@@ -110,17 +138,14 @@ def _translate_flatmap_intermediate(
         return None
     if _reject_after_post_ops(node, "flatMap", state.post_ops, ctx):
         return None
+    if arg.type == "lambda_expression":
+        state = _bind_mapped_value(node, state, arg, ctx)
     binding = _stream_flatmap_binding(arg, state.item_name, state.current_expr, ctx)
     if binding is None:
         _record_unsupported_intermediate(node, "flatMap", ctx)
         return None
     inner_name, inner_iterable = binding
-    return replace(
-        state,
-        item_name=inner_name,
-        current_expr=inner_name,
-        loop_clauses=[*state.loop_clauses, (inner_name, inner_iterable)],
-    )
+    return state.with_loop(inner_name, inner_iterable, is_bound=False)
 
 
 def _translate_distinct_intermediate(
@@ -138,7 +163,7 @@ def _translate_sorted_intermediate(
     state: StreamPipelineState,
     ctx: TranslationContext,
 ) -> StreamPipelineState | None:
-    if arg is not None and state.current_expr != state.item_name:
+    if arg is not None and state.is_mapped:
         ctx.diagnostics.record(
             node,
             supported=False,
@@ -177,14 +202,49 @@ def _reject_after_post_ops(
     return True
 
 
-def _stream_comprehension_suffix(
-    loop_clauses: list[tuple[str, str]],
-    filters: list[str],
-) -> str:
-    loops = " ".join(f"for {var} in {iterable}" for var, iterable in loop_clauses)
-    if filters:
-        return f"{loops} if {' and '.join(filters)}"
-    return loops
+def _bind_mapped_value(
+    node: JavaNode,
+    state: StreamPipelineState,
+    arg: JavaNode,
+    ctx: TranslationContext,
+) -> StreamPipelineState:
+    """Give an earlier ``map`` result a name before the next step uses it.
+
+    ``for y in [expr]`` evaluates the earlier mapper exactly once per element and keeps
+    Java's grouping. Substituting the expression text would do neither.
+    """
+    if state.current_expr == state.item_name:
+        return state
+    taken = {loop.item_name for loop in state.loops} | set(ctx.expression_aliases.values())
+    stem = _lambda_parameter_name(arg, ctx) if arg.type == "lambda_expression" else None
+    if stem is None:
+        # Java checks its own parameter names, but a generated one could hide a captured value.
+        stem = "mapped"
+        taken |= {
+            translate_field_name(identifier.text, snake_case=ctx.cfg.snake_case_fields)
+            for identifier in node.find_all("identifier")
+        }
+    name = stem
+    suffix = 2
+    while name in taken:
+        name = f"{stem}_{suffix}"
+        suffix += 1
+    return state.with_loop(name, f"[{state.current_expr}]", is_bound=True)
+
+
+def _lambda_parameter_name(arg: JavaNode, ctx: TranslationContext) -> str | None:
+    params_node = arg.child_by_field("parameters")
+    params = _lambda_parameters(params_node, ctx) if params_node is not None else []
+    return params[0][1] if len(params) == 1 else None
+
+
+def _stream_comprehension_suffix(loops: tuple[StreamLoop, ...]) -> str:
+    clauses: list[str] = []
+    for loop in loops:
+        clauses.append(f"for {loop.item_name} in {loop.iterable}")
+        if loop.filters:
+            clauses.append(f"if {' and '.join(loop.filters)}")
+    return " ".join(clauses)
 
 
 def _stream_flatmap_inner_item_name(outer_item_name: str, ctx: TranslationContext) -> str:
@@ -268,22 +328,6 @@ def _stream_map_expression(arg: JavaNode, item_name: str, ctx: TranslationContex
                 snake_case=ctx.cfg.snake_case_methods,
             )
             return f"{target}.{method_name}({item_name})"
-    return None
-
-
-def _stream_filter_expression(
-    arg: JavaNode,
-    current_expr: str,
-    item_name: str,
-    ctx: TranslationContext,
-) -> str | None:
-    if arg.type == "lambda_expression":
-        return _lambda_body_expression(arg, ctx, default_alias=current_expr)
-    if arg.type == "method_reference":
-        if is_class_literal_reference(arg):
-            return translate_class_literal_reference(arg, current_expr, ctx)
-        mapped = _stream_map_expression(arg, item_name, ctx)
-        return mapped
     return None
 
 
