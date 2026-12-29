@@ -3,7 +3,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 public class Main {
-    static List<Integer> descending(List<Integer> xs) {
+    static List<Integer> descending(List<? extends Integer> xs) {
         return xs.stream().sorted((a, b) -> b - a).collect(Collectors.toList());
     }
 

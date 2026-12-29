@@ -237,6 +237,23 @@ def test_stream_pipeline_sorted_order(
         assert "cmp_to_key" not in result.source
 
 
+def test_stream_sorted_bounded_integers_preserve_comparator_overflow() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+
+        class C {
+            static List<? extends Integer> run(List<? extends Integer> xs) {
+                return xs.stream().sorted((a, b) -> b - a).toList();
+            }
+        }
+        """,
+    )
+    run = assert_module_executes(result.source)["C"].run
+    assert run([-2147483648, 1]) == [-2147483648, 1]
+    assert not result.diagnostics.unhandled
+
+
 def test_stream_sorted_comparator_names_do_not_hide_parameters() -> None:
     result = translate_source_with_diagnostics(
         """

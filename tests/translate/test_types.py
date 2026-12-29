@@ -133,6 +133,12 @@ def test_return_type_from_function_supports_function_and_callable(
 
 def test_java_container_element_type_preserves_java_type_text() -> None:
     assert java_element_type_from_java_container("List<List<String>>") == "List<String>"
+    assert java_element_type_from_java_container("List<? extends Integer>") == "Integer"
+    assert java_element_type_from_java_container("List<? super Integer>") == "? super Integer"
+    assert java_element_type_from_java_container("List<? extends\n @Nullable Long>") == "Long"
+    assert java_element_type_from_java_container("List<List<? extends String>>") == (
+        "List<? extends String>"
+    )
     assert element_type_from_java_container("List<List<String>>", cfg) == "list[str]"
 
 

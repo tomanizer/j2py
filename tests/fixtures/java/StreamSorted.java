@@ -2,7 +2,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 public class StreamSorted {
-    public static List<Integer> descending(List<Integer> values) {
+    public static List<Integer> descending(List<? extends Integer> values) {
         return values.stream().sorted((a, b) -> b - a).collect(Collectors.toList());
     }
 
