@@ -31,6 +31,7 @@ from tests.translate.skeleton.helpers import (
         ("AbstractClass", 1.0),
         ("AssertProbe", 1.0),
         ("LazyReads", 1.0),
+        ("StreamSorted", 1.0),
         ("QualifiedException", 1.0),
         ("Utf16Overload", 1.0),
         ("JavadocConversion", 1.0),
@@ -82,6 +83,12 @@ def test_concrete_class_extending_myabc_does_not_import_abc() -> None:
     assert "from abc import ABC, abstractmethod" not in result.source
     assert "class Widget(MyABC):" in result.source
     assert_valid_python(result.source)
+
+
+def test_stream_sorted_validates_with_the_cli_defaults() -> None:
+    path = FIXTURES / "python/StreamSorted.py"
+    validation = validate_source(path.read_text(), path)
+    assert validation.ok, validation.ruff_errors + validation.mypy_errors
 
 
 def test_abstract_class_with_superclass_keeps_superclass_and_abc() -> None:

@@ -57,6 +57,7 @@ __all__ = [
     "_j2py_is_char",
     "_j2py_utf16_length",
     "_j2py_utf16_char",
+    "_j2py_utf16_compare",
     "_j2py_utf16_point",
     "_j2py_utf16_slice",
     "_j2py_index",
@@ -379,6 +380,19 @@ def _j2py_is_char(value: object) -> TypeGuard[str]:
 def _j2py_utf16_length(value: str, *, null_error: type[Exception] = AttributeError) -> int:
     """Return Java String.length(), including any unpaired surrogate units."""
     return len(_utf16_bytes(value, null_error)) // 2
+
+
+def _j2py_utf16_compare(
+    left: str, right: str, *, null_error: type[Exception] = AttributeError
+) -> int:
+    """Compare Java strings by UTF-16 code units, including unpaired surrogates."""
+    a = _utf16_bytes(left, null_error)
+    b = _utf16_bytes(right, null_error)
+    for i in range(0, min(len(a), len(b)), 2):
+        difference = int.from_bytes(a[i : i + 2], "little") - int.from_bytes(b[i : i + 2], "little")
+        if difference:
+            return difference
+    return (len(a) - len(b)) // 2
 
 
 def _j2py_utf16_slice(

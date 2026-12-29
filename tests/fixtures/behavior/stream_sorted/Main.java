@@ -1,0 +1,25 @@
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Collectors;
+
+public class Main {
+    static List<Integer> descending(List<Integer> xs) {
+        return xs.stream().sorted((a, b) -> b - a).collect(Collectors.toList());
+    }
+
+    static List<Integer> byRemainder(List<Integer> xs) {
+        return xs.stream().sorted((a, b) -> (a % 2) - (b % 2)).collect(Collectors.toList());
+    }
+
+    static String inJavaOrder(List<String> words) {
+        return words.stream().sorted(String::compareTo).collect(Collectors.joining("|"));
+    }
+
+    public static void main(String[] args) {
+        System.out.println(descending(Arrays.asList(1, 2, 3)));
+        System.out.println(descending(Arrays.asList(-2147483648, 1)));
+        System.out.println(byRemainder(Arrays.asList(3, 2, 4, -1, 1)));
+        String joined = inJavaOrder(Arrays.asList("\uE000", "aa", "\uD83D\uDE00", "a"));
+        System.out.println(joined.equals("a|aa|\uD83D\uDE00|\uE000") ? "UTF-16" : "wrong order");
+    }
+}

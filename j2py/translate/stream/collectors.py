@@ -83,12 +83,12 @@ def translate_stream_terminal(
             # First arg is usually the delimiter string literal or expr.
             delim = translate_expression(joining_args[0], ctx)
         base = f"({state.current_expr} {comp_suffix})"
-        base = _apply_stream_post_ops(base, state.post_ops, state.item_name)
+        base = _apply_stream_post_ops(base, state)
         return f"{delim}.join({base})"
     else:
         base = f"[{state.current_expr} {comp_suffix}]"
 
-    return _apply_stream_post_ops(base, state.post_ops, state.item_name)
+    return _apply_stream_post_ops(base, state)
 
 
 def _stream_collector_kind(

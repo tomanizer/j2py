@@ -204,28 +204,143 @@ def test_stream_pipeline_sorted_and_distinct() -> None:
     assert_valid_python(python_source)
 
 
-def test_stream_pipeline_sorted_with_key() -> None:
-    """Phase 2: .sorted(Comparator) with simple method ref key."""
-    python_source, coverage = translate_source(
+@pytest.mark.parametrize(
+    ("comparator", "values", "expected"),
+    [
+        ("(a, b) -> b - a", [1, 2, 3], [3, 2, 1]),
+        ("(left, right) -> right - left", [], []),
+        ("(a, b) -> b - a", [-2147483648, 1], [-2147483648, 1]),
+        ("(a, b) -> (a % 2) - (b % 2)", [3, 2, 4, -1, 1], [-1, 2, 4, 3, 1]),
+        ("(Integer x, Integer y) -> Integer.compare(y, x)", [1, 3, -2], [3, 1, -2]),
+        ("Integer::compare", [3, 1, 2], [1, 2, 3]),
+        ("", [3, 1, 2], [1, 2, 3]),
+    ],
+)
+def test_stream_pipeline_sorted_order(
+    comparator: str, values: list[int], expected: list[int]
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.List;
+
+        class Streams {{
+            static List<Integer> run(List<Integer> xs) {{
+                return xs.stream().sorted({comparator}).toList();
+            }}
+        }}
+        """,
+    )
+    assert result.diagnostics.unhandled == []
+    run = assert_module_executes(result.source)["Streams"].run
+    assert run(values) == expected
+    if not comparator:
+        assert "cmp_to_key" not in result.source
+
+
+def test_stream_sorted_comparator_names_do_not_hide_parameters() -> None:
+    result = translate_source_with_diagnostics(
         """
         import java.util.List;
-        import java.util.stream.Collectors;
 
-        public class Streams {
-            public List<Item> byName(List<Item> items) {
-                return items.stream()
-                        .sorted(Item::getName)
-                        .collect(Collectors.toList());
+        class C {
+            static List<Integer> run(List<Integer> xs, int _j2py_cmp_to_key) {
+                return xs.stream().sorted((aB, a_b) -> (a_b - aB) * _j2py_cmp_to_key).toList();
             }
         }
         """,
     )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([3, 1, 2], 1) == [3, 2, 1]
+    assert run([3, 1, 2], -1) == [1, 2, 3]
 
-    assert coverage == 1.0
-    assert "sorted(" in python_source
-    assert "key=lambda " in python_source  # or similar
-    assert "__j2py_todo__" not in python_source
-    assert_valid_python(python_source)
+
+def test_stream_sorted_comparator_captures_and_distinct() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+        import java.util.stream.Collectors;
+
+        class C {
+            static List<Integer> run(List<Integer> items, boolean reverse) {
+                return items.stream().distinct()
+                    .sorted((a, b) -> reverse ? b - a : a - b)
+                    .collect(Collectors.toList());
+            }
+        }
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([1, 3, 1, 2], True) == [3, 2, 1]
+    assert run([1, 3, 1, 2], False) == [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    ("comparator", "reverse"),
+    [("String::compareTo", False), ("(a, b) -> b.compareTo(a)", True)],
+)
+def test_stream_sorted_string_comparator_uses_utf16(comparator: str, reverse: bool) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+        import java.util.stream.Collectors;
+
+        class C {
+            static String run(List<String> words) {
+                return words.stream().sorted(COMPARATOR).collect(Collectors.joining("|"));
+            }
+        }
+        """.replace("COMPARATOR", comparator),
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    # Java compares the high surrogate of U+10000 before the BMP character U+E000.
+    ordered = ["a", "aa", "\ud800", "\U00010000", "😀", "\ue000"]
+    assert run(["\ue000", "aa", "😀", "\U00010000", "a", "\ud800"]) == "|".join(
+        reversed(ordered) if reverse else ordered
+    )
+
+
+@pytest.mark.parametrize(
+    "comparator",
+    ["order", "Comparator.reverseOrder()", "(x, y) -> { return y - x; }", "C::byScore"],
+)
+def test_untranslated_stream_comparator_is_a_gap(comparator: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.Comparator;
+        import java.util.List;
+
+        class C {
+            static int byScore(Integer x, Integer y) { return y - x; }
+
+            static List<Integer> run(List<Integer> xs, Comparator<Integer> order) {
+                return xs.stream().sorted(COMPARATOR).toList();
+            }
+        }
+        """.replace("COMPARATOR", comparator),
+    )
+    assert result.coverage < 1.0
+    assert any("sorted comparator" in d.reason for d in result.diagnostics.unhandled)
+    assert "return sorted([item for item in xs])" not in result.source
+    assert_valid_python(result.source)
+
+
+def test_untranslated_string_comparison_is_a_gap() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+
+        class C {
+            static List<String> run(List<String> words) {
+                return words.stream().sorted((a, b) -> a.compareToIgnoreCase(b)).toList();
+            }
+        }
+        """,
+    )
+    assert any("sorted comparator" in d.reason for d in result.diagnostics.unhandled)
+    assert_valid_python(result.source)
 
 
 def test_stream_sorted_before_map_falls_back_to_preserve_order() -> None:
@@ -763,7 +878,7 @@ def test_collector_helper_after_sorted_records_diagnostic() -> None:
 
             public Map<String, List<Item>> sortedGroups(List<Item> items) {
                 return items.stream()
-                        .sorted(Item::category)
+                        .sorted((first, second) -> 0)
                         .collect(Collectors.groupingBy(Item::category));
             }
         }

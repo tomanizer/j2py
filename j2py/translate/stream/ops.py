@@ -8,7 +8,10 @@ from dataclasses import dataclass, replace
 from typing import TypeAlias
 
 from j2py.parse.java_ast import JavaNode
+from j2py.translate.annotation_types import translate_type_annotation
 from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.expr.access import _checked_read
+from j2py.translate.expr.facade import translate_expression
 from j2py.translate.expr.lambdas import (
     _lambda_body_expression,
     _lambda_parameters,
@@ -16,7 +19,10 @@ from j2py.translate.expr.lambdas import (
     is_class_literal_reference,
     translate_class_literal_reference,
 )
+from j2py.translate.java_types import java_expression_type
+from j2py.translate.node_utils import unwrap_parens
 from j2py.translate.rules.naming import translate_field_name, translate_method_name
+from j2py.translate.rules.types import java_element_type_from_java_container, translate_type
 
 IntermediateHandler: TypeAlias = Callable[
     [JavaNode, JavaNode | None, "StreamPipelineState", TranslationContext],
@@ -44,6 +50,7 @@ class StreamPipelineState:
     post_ops: list[tuple[str, str | None]]
     # Names a loop variable must not reuse, because a later step can refer to them.
     reserved: frozenset[str]
+    element_java_type: str | None = None
     # The current item is a mapped value bound by its own loop clause.
     is_bound: bool = False
 
@@ -73,6 +80,7 @@ class StreamPipelineState:
 
 def initial_stream_state(
     source: str,
+    source_node: JavaNode,
     item_stem: str,
     operations: list[tuple[str, JavaNode | None]],
     ctx: TranslationContext,
@@ -85,6 +93,9 @@ def initial_stream_state(
         loops=(StreamLoop(item_name, source),),
         post_ops=[],
         reserved=reserved,
+        element_java_type=java_element_type_from_java_container(
+            java_expression_type(source_node, ctx) or ""
+        ),
     )
 
 
@@ -260,8 +271,125 @@ def _translate_sorted_intermediate(
             reason="sorted comparator after map requires mapped-value translation",
         )
         return None
-    sorted_key = _stream_map_expression(arg, state.item_name, ctx) if arg is not None else None
-    return replace(state, post_ops=[*state.post_ops, ("sorted", sorted_key)])
+    if arg is None:
+        return replace(state, post_ops=[*state.post_ops, ("sorted", None)])
+
+    comparator = (
+        _stream_comparator(unwrap_parens(arg), state, ctx) if ctx.allow_local_helpers else None
+    )
+    if comparator is None:
+        ctx.diagnostics.record(
+            arg, supported=False, reason="stream sorted comparator requires manual translation"
+        )
+        ctx.diagnostics.imports.need_todo_sentinel()
+        key = f"__j2py_todo__({arg.text!r})"
+    else:
+        left, right, element, comparison = comparator
+        taken = state.reserved | {
+            translate_field_name(name, snake_case=ctx.cfg.snake_case_fields)
+            for name in ctx.param_names | ctx.local_names
+        }
+        adapter = _unused_name("_j2py_cmp_to_key", taken)
+        ctx.diagnostics.imports.need_line(f"from functools import cmp_to_key as {adapter}")
+
+        # cmp_to_key needs an explicitly typed callable for type checkers to
+        # resolve arithmetic on its otherwise generic operands.
+        helper = _unused_name(f"_j2py_compare_{len(ctx.pending_local_helpers) + 1}", taken)
+        annotation = returns = ""
+        if ctx.cfg.emit_type_hints:
+            py_type = translate_type_annotation(element, ctx)
+            ctx.diagnostics.imports.need_type_annotation(py_type)
+            annotation = f": {py_type}"
+            returns = " -> int"
+        ctx.pending_local_helpers.append(
+            [
+                f"        def {helper}({left}{annotation}, {right}{annotation}){returns}:",
+                f"            return {comparison}",
+            ]
+        )
+        key = f"{adapter}({helper})"
+    return replace(state, post_ops=[*state.post_ops, ("sorted", key)])
+
+
+def _stream_comparator(
+    arg: JavaNode, state: StreamPipelineState, ctx: TranslationContext
+) -> tuple[str, str, str, str] | None:
+    """Return two operand names, their Java type and the comparison expression."""
+    if arg.type == "method_reference":
+        target = arg.named_children[0].text
+        method = arg.children[-1].text
+        if target in {"String", "java.lang.String"} and method == "compareTo":
+            comparison = _checked_read(arg, "_j2py_utf16_compare", ["a", "b"], ctx)
+        elif target in {"Integer", "java.lang.Integer"} and method == "compare":
+            comparison = "(a > b) - (a < b)"
+        else:
+            return None
+        return "a", "b", target, comparison
+
+    if arg.type != "lambda_expression" or len(state.loops) != 1:
+        return None
+    params_node = arg.child_by_field("parameters")
+    body = arg.child_by_field("body")
+    if params_node is None or body is None or body.type == "block":
+        return None
+    params = _lambda_parameters(params_node, ctx)
+    if len(params) != 2 or any(body.find_all("assignment_expression", "update_expression")):
+        return None
+
+    aliases: dict[str, str] = {}
+    for raw, name, _ in params:
+        stem = name if name.isidentifier() and not name.startswith("_j2py") else "item"
+        aliases[raw] = _unused_name(stem, state.reserved | frozenset(aliases.values()))
+    if len(aliases) != 2:
+        return None
+    left, right = aliases.values()
+    element = state.element_java_type
+    if element is None:
+        return None
+    body = unwrap_parens(body)
+    # General compareTo lowering uses Python order. Only lower a direct
+    # String comparison here, where the operand types are known.
+    for call in body.find_all("method_invocation"):
+        method_node = call.child_by_field("name")
+        if method_node is None:
+            return None
+        method = method_node.text
+        if method == "compareTo":
+            receiver = call.child_by_field("object")
+            arguments = call.child_by_field("arguments")
+            if (
+                call.node.id != body.node.id
+                or element not in {"String", "java.lang.String"}
+                or receiver is None
+                or arguments is None
+                or len(arguments.named_children) != 1
+            ):
+                return None
+            other = arguments.named_children[0]
+            if receiver.text not in aliases or other.text not in aliases:
+                return None
+            comparison = _checked_read(
+                body, "_j2py_utf16_compare", [aliases[receiver.text], aliases[other.text]], ctx
+            )
+            return left, right, element, comparison
+        if method == "compareToIgnoreCase":
+            return None
+
+    scope = replace(
+        ctx,
+        expression_aliases={**ctx.expression_aliases, **aliases},
+        local_names=ctx.local_names | set(aliases),
+        variable_types=ctx.variable_types.copy(),
+        variable_java_types=ctx.variable_java_types.copy(),
+        hoisted_pre_stmts=[],
+    )
+    for raw in aliases:
+        scope.variable_java_types[raw] = element
+        scope.variable_types[raw] = translate_type(element, ctx.cfg)
+    comparison = translate_expression(body, scope)
+    if scope.hoisted_pre_stmts:
+        return None
+    return left, right, element, comparison
 
 
 def _record_unsupported_intermediate(
@@ -391,14 +519,22 @@ def _strip_terminal_stream_call(expression: str) -> str:
     return expression
 
 
-def _apply_stream_post_ops(
-    base: str,
-    post_ops: list[tuple[str, str | None]],
-    item_name: str,
-) -> str:
-    for operation, key in post_ops:
+def _apply_stream_post_ops(base: str, state: StreamPipelineState) -> str:
+    for index, (operation, key) in enumerate(state.post_ops):
         if operation == "sorted":
-            base = f"sorted({base}, key=lambda {item_name}: {key})" if key else f"sorted({base})"
+            if key is None:
+                base = f"sorted({base})"
+                continue
+            # sorted already materializes the sequence. Avoid emitting an
+            # identity comprehension around an unfiltered comparator input.
+            if (
+                index == 0
+                and len(state.loops) == 1
+                and not state.loops[0].filters
+                and not state.is_mapped
+            ):
+                base = state.loops[0].iterable
+            base = f"sorted({base}, key={key})"
         elif operation == "distinct":
             base = f"list(dict.fromkeys({base}))"
     return base

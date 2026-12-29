@@ -284,6 +284,7 @@ See [docs/decisions/](decisions/) for full ADR context.
 | LLM harvest for rule-layer backlog | [ADR 0023](decisions/0023-llm-harvest-for-rule-layer-backlog.md), [LLM_HARVEST.md](LLM_HARVEST.md) |
 | Cross-file class hierarchies | [ADR 0018](decisions/0018-cross-file-class-hierarchies.md), [CASE_STUDY_COMMONS_LANG_TUPLE.md](CASE_STUDY_COMMONS_LANG_TUPLE.md) |
 | Annotation map framework lowering | [ADR 0019](decisions/0019-annotation-map-framework-lowering.md) |
+| Stream comparators and stable sorting | [ADR 0032](decisions/0032-stream-comparators.md) |
 | JDK lowering vs platform boundary stubs | [ADR 0020](decisions/0020-jdk-lowering-vs-platform-boundary-stubs.md) |
 | Java arithmetic, arrays and UTF-16 reads | [ADR 0028](decisions/0028-java-boundary-operations.md), [ADR 0030](decisions/0030-null-receivers-on-reads.md) |
 | Sibling type refs as body-local imports | [ADR 0021](decisions/0021-sibling-type-refs-as-body-local-imports.md) |

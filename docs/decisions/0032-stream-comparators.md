@@ -1,0 +1,41 @@
+# ADR 0032 — Keep two-argument stream comparators
+
+**Date:** 2026-12-29
+**Status:** Proposed
+
+## Context
+
+The stream translator treated a Java comparator as a one-argument key
+extractor. When translation failed, it emitted a natural sort. Even a test
+that checked for a call to `sorted` missed a reversed result.
+
+## Decision
+
+Use Python's `functools.cmp_to_key` for supported comparators. Translate
+the lambda's two parameters in their own scope. Retain the element type
+for signed arithmetic, remainder and string operations. Keep equal items
+in encounter order. Preserve a plain `sorted()` call when there was no
+argument. Record a gap with the original comparator for unsupported forms.
+
+For `String::compareTo` and direct string comparisons in comparator lambdas,
+use the vendored runtime's UTF-16 encoding from
+[ADR 0028](0028-java-boundary-operations.md). Return the difference of the
+first differing unsigned units or, for a common prefix, the length difference
+in units. A supplementary character can sort before a character from the
+basic multilingual plane. The Jackson example compares U+1F600 with U+E000.
+
+## Consequences
+
+The comparator remains visible in the generated call. Sorting can invoke it
+many times. As in Java, comparators should be stateless and obey the comparator
+contract. Compound comparator factories and block lambdas require review.
+This decision covers explicit stream comparators. It leaves general
+`String.compareTo` calls and the existing natural-order path unchanged.
+
+## References
+
+- [Issue #952](https://github.com/tomanizer/j2py/issues/952)
+- [Jackson Core Version case study](../CASE_STUDY_JACKSON_CORE_VERSION.md)
+- [Java Stream.sorted](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html#sorted(java.util.Comparator))
+- [Java String.compareTo](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html#compareTo(java.lang.String))
+- [Python cmp_to_key](https://docs.python.org/3.11/library/functools.html#functools.cmp_to_key)

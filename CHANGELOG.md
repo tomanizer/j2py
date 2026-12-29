@@ -19,6 +19,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 - Building the 0.11.0 candidate from a checkout with a shared uv cache now
   excludes cached sources and unrelated nested projects. The distribution
   check rejects unexpected roots and nested `.uv-cache` directories (#940).
+- Streams apply supported two-argument comparators in `sorted` and report
+  unsupported comparators. Previously a descending comparator could silently
+  sort in ascending order. Explicit `String::compareTo` sorting compares Java
+  UTF-16 units, including supplementary characters (#952).
 - `Type.class::isInstance` and `Type.class::isAssignableFrom` no longer emit
   invalid Python, or drop the type inside a stream. They become `isinstance`
   and `issubclass` tests for classes, enums and records declared in the same
