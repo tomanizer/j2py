@@ -1,0 +1,39 @@
+# ADR 0031 — Evaluate both mappers before inserting a stream element
+
+**Date:** 2026-12-29
+**Status:** Proposed
+
+## Context
+
+A translation of `Collectors.toMap(k -> k, v -> v * 10)` returned the input
+elements as both keys and values. The old test checked the shape of the helper
+and passed. A dictionary comprehension would evaluate both mappers, but a
+second value for the same key would silently replace the first.
+
+## Decision
+
+Keep the local loop for the two-argument collector. For every element that
+passes the filters, evaluate the key mapper once and then the value mapper
+once. Check the value for null before checking for an existing key. This
+preserves the exception the caller sees when both checks would fail. Allow
+a null key. Use the configured exceptions for `java.lang.NullPointerException`
+and `java.lang.IllegalStateException` with the same built-in mapping rules as
+[implicit reads](0030-null-receivers-on-reads.md).
+
+Read the mappers from the argument list. Use the stream element's declared
+type where available, so existing integer and UTF-16 rules apply. Report an
+unsupported mapper at its source location and emit a TODO for the collector.
+Only an explicit identity mapping may discard the mapping operation.
+
+## Consequences
+
+Reviewers can inspect each mapper and exception check separately. The helper
+needs fresh local names to keep captured variables visible. Keys still use
+Python dictionary hashing and equality, which can differ for Java objects.
+Merge functions and map suppliers remain separate, unsupported overloads.
+
+## References
+
+- [Issue #951](https://github.com/tomanizer/j2py/issues/951)
+- [Java 21 Collectors.toMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Collectors.html#toMap(java.util.function.Function,java.util.function.Function))
+- [Java and Python behavior fixture](../../tests/fixtures/behavior/stream_to_map/Main.java)

@@ -51,6 +51,7 @@ def _translate_stream_pipeline(node: JavaNode, ctx: TranslationContext) -> str |
     return translate_stream_terminal(
         node,
         source=source,
+        source_node=source_node,
         state=translated_state,
         collector=collector,
         terminal_arg=terminal_arg,

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.expr.access import record_component_read
 from j2py.translate.expr.collection_calls import translate_collection_method_invocation
 from j2py.translate.expr.facade import _ordered_expressions, _save_before, translate_expression
 from j2py.translate.expr.jdk_calls import translate_jdk_instance_method_invocation
@@ -345,6 +346,16 @@ def _translate_receiver_special_method_invocation(
 ) -> str | None:
     if not receiver:
         return None
+
+    if not parts.arg_nodes and (java_type := ctx.variable_java_types.get(parts.raw_receiver)):
+        bindings = ctx.name_resolver.bindings
+        declaration = bindings.declared_classes.get(
+            bindings.concrete_type_paths.get(java_type, java_type)
+        )
+        if declaration is not None and declaration.is_record:
+            field = record_component_read(node, declaration, parts.method_name, receiver, ctx)
+            if field is not None:
+                return field
 
     jdbc_call = translate_jdbc_template_method_invocation(
         node,

@@ -2,20 +2,34 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from j2py.parse.java_ast import JavaNode
+from j2py.translate.annotation_types import translate_type_annotation
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.expr.access import _checked_read, implicit_exception_type, record_component_read
 from j2py.translate.expr.facade import translate_expression
-from j2py.translate.expr.lambdas import _lambda_body_expression
-from j2py.translate.node_utils import first_child_by_type
+from j2py.translate.expr.jdk_calls import (
+    translate_jdk_instance_method_invocation,
+    translate_known_static_method_invocation,
+)
+from j2py.translate.expr.lambdas import (
+    _lambda_body_expression,
+    _lambda_parameters,
+    is_class_literal_reference,
+)
+from j2py.translate.java_types import java_expression_type, java_type_simple_name
+from j2py.translate.node_utils import first_child_by_type, unwrap_parens
+from j2py.translate.rules.naming import translate_field_name, translate_method_name
+from j2py.translate.rules.types import java_element_type_from_java_container, translate_type
 from j2py.translate.stream.ops import (
     StreamPipelineState,
     _apply_stream_post_ops,
     _stream_comprehension_suffix,
     _stream_map_expression,
+    _unused_name,
 )
 
 StreamCollectorKind = Literal["to_list", "to_set", "joining", "grouping", "to_map"]
@@ -47,6 +61,7 @@ def translate_stream_terminal(
     node: JavaNode,
     *,
     source: str,
+    source_node: JavaNode,
     state: StreamPipelineState,
     collector: StreamCollector,
     terminal_arg: JavaNode | None,
@@ -64,7 +79,7 @@ def translate_stream_terminal(
         return _translate_grouping_collector(node, source, state, terminal_arg, collector, ctx)
 
     if collector.kind == "to_map":
-        return _translate_to_map_collector(node, source, state, terminal_arg, ctx)
+        return _translate_to_map_collector(node, source, source_node, state, terminal_arg, ctx)
 
     comp_suffix = _stream_comprehension_suffix(state.loops)
     if collector.kind == "to_set":
@@ -218,6 +233,7 @@ def _translate_grouping_collector(
 def _translate_to_map_collector(
     node: JavaNode,
     source: str,
+    source_node: JavaNode,
     state: StreamPipelineState,
     terminal_arg: JavaNode | None,
     ctx: TranslationContext,
@@ -241,35 +257,193 @@ def _translate_to_map_collector(
         )
         return None
 
-    key_mapper = state.item_name
-    value_mapper = state.current_expr
-    if terminal_arg is not None and len(terminal_arg.named_children) >= 2:
-        key_arg = terminal_arg.named_children[0]
-        val_arg = terminal_arg.named_children[1]
-        k = _stream_map_expression(key_arg, state.item_name, ctx)
-        if k:
-            key_mapper = k
-        v = _stream_map_expression(val_arg, state.item_name, ctx)
-        if v:
-            value_mapper = v
+    # Arity was checked on the argument list, which also excludes comments.
+    key_arg, value_arg = _collector_invocation_arguments(terminal_arg)
+    element_type = java_element_type_from_java_container(
+        java_expression_type(source_node, ctx) or ""
+    )
+    key_mapper = _to_map_mapper(key_arg, state.item_name, element_type, ctx)
+    value_mapper = _to_map_mapper(value_arg, state.item_name, element_type, ctx)
+    if key_mapper is None or value_mapper is None:
+        for role, arg, mapper in (("key", key_arg, key_mapper), ("value", value_arg, value_mapper)):
+            if mapper is None:
+                ctx.diagnostics.record(
+                    arg,
+                    supported=False,
+                    reason=f"Collectors.toMap {role} mapper requires manual translation",
+                )
+        # Re-translating a statement-valued lambda as a call argument can emit invalid Python.
+        ctx.diagnostics.imports.need_todo_sentinel()
+        return f"__j2py_todo__({node.text!r})"
+
+    # The helper closes over the filters and both mappers. Its locals must not
+    # hide their captures or the loop variable (for example, 'result' in 'results').
+    items = state.unused_name("source")
+    result = state.unused_name("result")
+    key = state.unused_name("key")
+    value = state.unused_name("value")
+    null_error = implicit_exception_type(node, "NullPointerException", ctx)
+    duplicate_error = implicit_exception_type(node, "IllegalStateException", ctx)
     filter_conds = " and ".join(state.loops[0].filters)
     helper_id = len(ctx.pending_local_helpers) + 1
-    helper_name = f"_j2py_to_map_{helper_id}"
+    outer_names = {
+        translate_field_name(name, snake_case=ctx.cfg.snake_case_fields)
+        for name in ctx.param_names | ctx.local_names
+    }
+    helper_name = _unused_name(
+        f"_j2py_to_map_{helper_id}", state.reserved | outer_names | {state.item_name}
+    )
+    parameter, returns = items, ""
+    if ctx.cfg.emit_type_hints:
+        element = translate_type_annotation(element_type, ctx) if element_type else "Any"
+        parameter = f"{items}: Iterable[{element}]"
+        output = _to_map_output_type(node, ctx)
+        returns = f" -> {output}"
+        ctx.diagnostics.imports.need_line("from collections.abc import Iterable")
+        ctx.diagnostics.imports.need_type_annotation(element)
+        ctx.diagnostics.imports.need_type_annotation(output)
     helper_lines = [
-        f"        def {helper_name}(source):",
-        "            result = {}",
-        f"            for {state.item_name} in source:",
+        f"        def {helper_name}({parameter}){returns}:",
+        f"            {result} = {{}}",
+        f"            for {state.item_name} in {items}:",
     ]
     if filter_conds:
-        helper_lines.append(f"                if not ({filter_conds}): continue")
-    if state.current_expr != state.item_name:
-        helper_lines.append(f"                mapped = {state.current_expr}")
-        # value_mapper may reference the original item_name; use translated expression.
-    helper_lines.append(f"                key = {key_mapper}")
-    helper_lines.append(f"                result[key] = {value_mapper}")
-    helper_lines.append("            return result")
+        helper_lines.append(f"                if not ({filter_conds}):")
+        helper_lines.append("                    continue")
+    helper_lines.extend(
+        [
+            f"                {key} = {key_mapper}",
+            f"                {value} = {value_mapper}",
+            f"                if {value} is None:",
+            f'                    raise {null_error}("null value in Collectors.toMap")',
+            f"                if {key} in {result}:",
+            f'                    raise {duplicate_error}("duplicate key in Collectors.toMap")',
+            f"                {result}[{key}] = {value}",
+            f"            return {result}",
+        ]
+    )
     ctx.pending_local_helpers.append(helper_lines)
     return f"{helper_name}({source})"
+
+
+def _to_map_output_type(node: JavaNode, ctx: TranslationContext) -> str:
+    """Use the declared map type only when this collector supplies the whole value."""
+    target = node.node.parent
+    while target is not None and target.type == "parenthesized_expression":
+        target = target.parent
+    if target is not None and target.type == "return_statement":
+        while target is not None and target.type not in {"method_declaration", "lambda_expression"}:
+            target = target.parent
+    elif target is not None and target.type == "variable_declarator":
+        target = target.parent
+    if target is not None and target.type in {"method_declaration", "local_variable_declaration"}:
+        type_node = JavaNode(target, node.source).child_by_field("type")
+        if type_node is not None:
+            annotation = translate_type_annotation(type_node.text, ctx)
+            if annotation.startswith("dict["):
+                return annotation
+    return "dict[Any, Any]"
+
+
+def _to_map_mapper(
+    arg: JavaNode, item: str, element_type: str | None, ctx: TranslationContext
+) -> str | None:
+    arg = unwrap_parens(arg)
+    if arg.type == "method_invocation" and _is_function_identity(arg):
+        return item
+    if arg.type == "lambda_expression":
+        if any(arg.find_all("assignment_expression", "update_expression")):
+            return None
+        params = arg.child_by_field("parameters")
+        names = _lambda_parameters(params, ctx) if params is not None else []
+        if len(names) == 1 and element_type:
+            # Let the normal arithmetic and UTF-16 rules see the lambda's Java type.
+            raw = names[0][0]
+            ctx = replace(
+                ctx,
+                expression_aliases=ctx.expression_aliases.copy(),
+                variable_java_types={**ctx.variable_java_types, raw: element_type},
+                variable_types={**ctx.variable_types, raw: translate_type(element_type, ctx.cfg)},
+            )
+    if arg.type == "method_reference" and arg.named_children:
+        return _to_map_method_reference(arg, item, element_type, ctx)
+    return _stream_map_expression(arg, item, ctx)
+
+
+def _to_map_method_reference(
+    arg: JavaNode, item: str, element_type: str | None, ctx: TranslationContext
+) -> str | None:
+    owner = arg.named_children[0]
+    method = arg.children[-1].text
+    # Binding computed receivers once (even for an empty stream) requires
+    # an additional temporary outside the loop.
+    if method == "new" or any(
+        owner.find_all("method_invocation", "object_creation_expression", "array_access")
+    ):
+        return None
+    if is_class_literal_reference(arg):
+        return _stream_map_expression(arg, item, ctx)
+
+    # A qualified type such as java.lang.String is not a bound expression.
+    package, _, simple = owner.text.rpartition(".")
+    qualified_jdk = package == "java.lang" or owner.text == "java.util.Objects"
+    if not qualified_jdk and not owner.text[:1].isupper():
+        if package:
+            return None
+        return _stream_map_expression(arg, item, ctx)
+
+    bindings = ctx.name_resolver.bindings
+    target = bindings.concrete_type_paths.get(owner.text, owner.text)
+    declaration = bindings.declared_classes.get(target)
+    if declaration is not None:
+        if declaration.is_record:
+            return record_component_read(arg, declaration, method, item, ctx)
+        methods = [m for m in declaration.methods if m.name == method]
+        if any(m.is_static and len(m.param_types) == 1 for m in methods):
+            if any(not m.is_static and not m.param_types for m in methods):
+                return None
+            name = translate_method_name(method, snake_case=ctx.cfg.snake_case_methods)
+            aliases = ctx.module_static_instance_static_aliases.get(declaration.name, {})
+            return f"{target}.{aliases.get(name, name)}({item})"
+    elif (not package or qualified_jdk) and simple in {
+        "String",
+        "Integer",
+        "Long",
+        "Double",
+        "Math",
+        "Objects",
+    }:
+        # A JDK reference can be a one-argument static (String::valueOf)
+        # or a zero-argument instance method (String::length).
+        if simple != "String" or method == "valueOf":
+            return translate_known_static_method_invocation(
+                arg, raw_receiver=owner.text, method_name=method, arg_nodes=[], args=[item], ctx=ctx
+            )
+        if method in {"length", "isEmpty"}:
+            length = _checked_read(arg, "_j2py_utf16_length", [item], ctx)
+            return length if method == "length" else f"{length} == 0"
+        # str(None) would accept a null receiver, and strip() removes
+        # different characters from Java trim(). Leave both for review.
+        if method not in {"toUpperCase", "toLowerCase"}:
+            return None
+        return translate_jdk_instance_method_invocation(
+            arg,
+            method_name=method,
+            receiver=item,
+            raw_receiver=owner.text,
+            receiver_nodes=[],
+            arg_nodes=[],
+            arg_expressions=[],
+            args="",
+            ctx=ctx,
+        )
+    if qualified_jdk or (
+        element_type and java_type_simple_name(element_type) != java_type_simple_name(owner.text)
+    ):
+        # An unrelated type may declare a static mapper, not an instance
+        # method on the element.
+        return None
+    return _stream_map_expression(arg, item, ctx)
 
 
 def _is_collectors_to_list(node: JavaNode | None) -> bool:
@@ -326,7 +500,7 @@ def _is_function_identity(arg: JavaNode) -> bool:
         name = arg.child_by_field("name")
         return (
             receiver is not None
-            and receiver.text == "Function"
+            and receiver.text in {"Function", "java.util.function.Function"}
             and name is not None
             and name.text == "identity"
             and _method_invocation_arg_count(arg) == 0

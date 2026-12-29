@@ -34,6 +34,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `groupingBy` and `toMap` after `flatMap` looped over the unflattened source;
   they are now reported as a gap. A generated stream loop name no longer hides
   a captured variable or the item of an enclosing stream (#946).
+- Two-argument `Collectors.toMap` applies the key and value mappers in
+  order. Duplicate keys and null values now raise the mapped Java exceptions.
+  Unsupported mappers are reported instead of silently using the element
+  as both key and value (#951).
 
 ## 0.11.0 - candidate
 

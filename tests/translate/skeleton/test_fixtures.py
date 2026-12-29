@@ -40,6 +40,7 @@ from tests.translate.skeleton.helpers import (
         ("ClassicForMultipleInitUpdate", 1.0),
         ("ClassLiteralReferences", None),
         ("ChainedStreamMaps", 1.0),
+        ("StreamToMap", 1.0),
     ],
 )
 def test_translate_fixture_with_rule_layer(
@@ -57,6 +58,12 @@ def test_translate_fixture_with_rule_layer(
     else:
         assert coverage == expected_coverage
     assert_valid_python(python_source)
+
+
+def test_stream_to_map_validates_with_the_cli_defaults() -> None:
+    path = FIXTURES / "python/StreamToMap.py"
+    validation = validate_source(path.read_text(), path)
+    assert validation.ok, validation.ruff_errors + validation.mypy_errors
 
 
 def test_utf16_overload_validates_with_the_cli_defaults() -> None:

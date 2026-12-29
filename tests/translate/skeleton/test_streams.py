@@ -389,9 +389,10 @@ def test_stream_pipeline_grouping_by_non_identity_mapping_falls_back() -> None:
 
 
 def test_stream_pipeline_to_map_basic() -> None:
-    """Phase 3: basic toMap produces helper with dict accumulation."""
-    python_source, coverage = translate_source(
+    """Filter the input before calling both method references."""
+    result = translate_source_with_diagnostics(
         """
+        import java.util.List;
         import java.util.Map;
         import java.util.stream.Collectors;
 
@@ -405,11 +406,326 @@ def test_stream_pipeline_to_map_basic() -> None:
         """,
     )
 
-    assert "def _j2py_to_map_" in python_source
-    assert "result = {}" in python_source
-    assert "result[key] = " in python_source
-    assert "__j2py_todo__" not in python_source
-    assert_valid_python(python_source)
+    class Item:
+        def __init__(self, key: str, value: int) -> None:
+            self.key = key
+            self.value = value
+
+        def get_key(self) -> str:
+            return self.key
+
+        def get_value(self) -> int:
+            return self.value
+
+    assert result.diagnostics.unhandled == []
+    streams = assert_module_executes(result.source)["Streams"]()
+    items = [Item("a", 3), Item("b", 0), Item("c", 5)]
+    assert streams.to_map(items) == {"a": 3, "c": 5}
+
+
+@pytest.mark.parametrize(
+    ("mappers", "expected"),
+    [
+        ("k -> k, v -> v * 10", {2: 20, 3: 30}),
+        ("/* key */ k -> k % 2, /* value */ v -> v * 10", {0: 20, 1: 30}),
+        ("k -> k + 1, Function.identity()", {3: 2, 4: 3}),
+        ("Function.identity(), String::valueOf", {2: "2", 3: "3"}),
+        ("k -> k, java.lang.String::valueOf", {2: "2", 3: "3"}),
+        ("java.util.function.Function.identity(), v -> v * 2", {2: 4, 3: 6}),
+        ("C::timesTwo, v -> v", {4: 2, 6: 3}),
+    ],
+)
+def test_to_map_applies_both_mappers(mappers: str, expected: dict[int, object]) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+        import java.util.Map;
+        import java.util.function.Function;
+        import java.util.stream.Collectors;
+
+        class C {
+            static int timesTwo(int value) { return value * 2; }
+
+            static Map<Integer, ?> run(List<Integer> xs) {
+                return xs.stream().collect(Collectors.toMap(MAPPERS));
+            }
+        }
+        """.replace("MAPPERS", mappers),
+    )
+    assert result.diagnostics.unhandled == []
+    run = assert_module_executes(result.source)["C"].run
+    assert run([2, 3]) == expected
+    assert run([]) == {}
+
+
+@pytest.mark.parametrize("owner", ["String", "java.lang.String"])
+def test_to_map_string_references_use_java_lengths(owner: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Map<Integer, String> run(List<String> values) {
+                return values.stream()
+                    .collect(Collectors.toMap(OWNER::length, OWNER::toUpperCase));
+            }
+        }
+        """.replace("OWNER", owner),
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run(["a", "😀"]) == {1: "A", 2: "😀"}
+
+
+def test_to_map_string_reference_rejects_a_null_receiver() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Map<Boolean, String> run(List<String> xs) {
+                return xs.stream().collect(Collectors.toMap(String::isEmpty, String::valueOf));
+            }
+        }
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run(["", "😀"]) == {True: "", False: "😀"}
+    with pytest.raises(AttributeError):
+        run([None])
+
+
+def test_to_map_record_references_read_fields_and_static_references_call_methods() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            record Row(int rowId, String name) {}
+
+            static class Labels {
+                static String label(Row row) { return "label"; }
+            }
+
+            static Map<Integer, String> run(List<Row> rows) {
+                return rows.stream().collect(Collectors.toMap(Row::rowId, Row::name));
+            }
+
+            static Map<Integer, String> components(List<Row> rows) {
+                return rows.stream().collect(Collectors.toMap(k -> k.rowId() + 1, v -> v.name()));
+            }
+
+            static Map<Integer, String> labels(List<Row> rows) {
+                return rows.stream().collect(Collectors.toMap(Row::rowId, Labels::label));
+            }
+        }
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    cls = assert_module_executes(result.source)["C"]
+    rows = [cls.Row(1, "first"), cls.Row(3, "last")]
+    assert cls.run(rows) == {1: "first", 3: "last"}
+    assert cls.labels(rows) == {1: "label", 3: "label"}
+    assert cls.components(rows) == {2: "first", 4: "last"}
+
+
+@pytest.mark.parametrize("mapper", ["Row::id", "r -> r.id()"])
+def test_to_map_custom_record_accessor_is_a_gap(mapper: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            record Row(int id) {
+                public int id() { return id + 1; }
+            }
+
+            static Object run(List<Row> rows) {
+                return rows.stream().collect(Collectors.toMap(MAPPER, v -> v));
+            }
+        }
+        """.replace("MAPPER", mapper),
+    )
+    assert result.diagnostics.unhandled
+    assert_valid_python(result.source)
+
+
+def test_to_map_value_type_survives_a_nullable_branch() -> None:
+    from j2py.validate.checks import validate_source
+
+    source, coverage = translate_source(
+        """
+        import java.util.List;
+        import java.util.Map;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Map<Integer, Integer> run(List<Integer> xs) {
+                return xs.stream().filter(x -> x > 0)
+                    .collect(Collectors.toMap(k -> 0, v -> v == 2 ? null : v));
+            }
+        }
+        """,
+    )
+    assert coverage == 1.0
+    run = assert_module_executes(source)["C"].run
+    assert run([-1, 1]) == {0: 1}
+    with pytest.raises(AttributeError):
+        run([1, 2])
+    validation = validate_source(source)
+    assert validation.ok, validation.ruff_errors + validation.mypy_errors
+
+
+def test_to_map_honors_exception_mappings_and_allows_a_null_key() -> None:
+    cfg = CFG.model_copy(deep=True)
+    cfg.exception_map["java.lang.NullPointerException"] = "TypeError"
+    cfg.exception_map["IllegalStateException"] = "ValueError"
+    source, coverage = translate_source(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Map<Integer, Integer> run(List<Integer> keys) {
+                return keys.stream().collect(Collectors.toMap(k -> k == 0 ? null : k, v -> v));
+            }
+        }
+        """,
+        cfg,
+    )
+    assert coverage == 1.0
+    run = assert_module_executes(source)["C"].run
+    assert run([0, 1]) == {None: 0, 1: 1}
+    with pytest.raises(ValueError):
+        run([0, 0])
+    with pytest.raises(TypeError):
+        run([None])
+
+
+def test_to_map_checks_the_value_before_rejecting_a_duplicate_key() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Map<Integer, Integer> run(List<Integer> xs, Mapper f) {
+                return xs.stream().collect(Collectors.toMap(f::key, f::value));
+            }
+        }
+        """,
+    )
+    assert result.diagnostics.unhandled == []
+    run = assert_module_executes(result.source)["C"].run
+    calls: list[tuple[str, int]] = []
+
+    class Mapper:
+        def key(self, x: int) -> int:
+            calls.append(("key", x))
+            return x % 2
+
+        def value(self, x: int) -> int | None:
+            calls.append(("value", x))
+            return None if x == 5 else x
+
+    with pytest.raises(RuntimeError):  # IllegalStateException
+        run([1, 3, 4], Mapper())
+    assert calls == [("key", 1), ("value", 1), ("key", 3), ("value", 3)]
+    with pytest.raises(AttributeError):  # NullPointerException, even on a duplicate key
+        run([1, 5], Mapper())
+
+
+def test_to_map_helper_keeps_captured_variables_and_stream_item_distinct() -> None:
+    source, coverage = translate_source(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Map<Integer, Integer> run(
+                    List<Integer> results, int source, int key, int value) {
+                return results.stream().filter(i -> i > source)
+                    .collect(Collectors.toMap(k -> k + key, v -> v * value));
+            }
+        }
+        """,
+    )
+    assert coverage == 1.0
+    run = assert_module_executes(source)["C"].run
+    assert run([1, 2, 3], 1, 10, 4) == {12: 8, 13: 12}
+
+
+@pytest.mark.parametrize(
+    ("mappers", "role"),
+    [
+        ("keyFunction, v -> v", "key"),
+        ("k -> k, v -> { return v * 10; }", "value"),
+        ("k -> k, v -> a[0] = v", "value"),
+        ("k -> k, getMapper()::apply", "value"),
+        ("Unknown::encode, v -> v", "key"),
+        ("custom.Mappers::encode, v -> v", "key"),
+    ],
+)
+def test_to_map_unsupported_mapper_is_a_gap(mappers: str, role: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.function.Function;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static Object run(List<Integer> xs, Function<Integer, Integer> keyFunction, int[] a) {{
+                return xs.stream().collect(Collectors.toMap({mappers}));
+            }}
+        }}
+        """,
+    )
+    assert result.coverage < 1.0
+    assert any(f"Collectors.toMap {role} mapper" in d.reason for d in result.diagnostics.unhandled)
+    assert "_j2py_to_map_" not in result.source
+    assert_valid_python(result.source)
+
+
+@pytest.mark.parametrize(
+    "mapper", ["String::new", "String::hashCode", "String::toString", "String::trim"]
+)
+def test_to_map_unsupported_string_reference_is_a_gap(mapper: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Object run(List<String> xs) {
+                return xs.stream().collect(Collectors.toMap(s -> s, MAPPER));
+            }
+        }
+        """.replace("MAPPER", mapper),
+    )
+    assert any("toMap value mapper" in gap.reason for gap in result.diagnostics.unhandled)
+    assert_valid_python(result.source)
+
+
+def test_to_map_helper_does_not_shadow_its_input() -> None:
+    source, coverage = translate_source(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Object run(List<Integer> _j2py_to_map_1) {
+                return _j2py_to_map_1.stream().collect(Collectors.toMap(k -> k, v -> v));
+            }
+        }
+        """,
+    )
+    assert coverage == 1.0
+    assert assert_module_executes(source)["C"].run([2]) == {2: 2}
 
 
 def test_to_map_with_merge_function_falls_back() -> None:
@@ -950,11 +1266,13 @@ def test_stream_helper_names_are_stable_with_multiple_collectors() -> None:
     assert coverage == 1.0
     assert "def _j2py_groupby_1(source):" in python_source
     assert "return _j2py_groupby_1(items)" in python_source
-    assert "def _j2py_to_map_1(source):" in python_source
+    assert "def _j2py_to_map_1(source: Iterable[Streams.Item])" in python_source
     assert "return _j2py_to_map_1(items)" in python_source
     assert "_j2py_groupby_2" not in python_source
     assert "_j2py_to_map_2" not in python_source
-    assert_valid_python(python_source)
+    streams = assert_module_executes(python_source)["Streams"]
+    example = streams.Item("x")
+    assert streams().mapped([example]) == {"x": example}
 
 
 def test_stream_item_name_falls_back_for_non_identifier_source() -> None:
