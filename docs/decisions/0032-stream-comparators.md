@@ -13,9 +13,13 @@ that checked for a call to `sorted` missed a reversed result.
 
 Use Python's `functools.cmp_to_key` for supported comparators. Translate
 the lambda's two parameters in their own scope. Retain the element type
-for signed arithmetic, remainder and string operations. Keep equal items
-in encounter order. Preserve a plain `sorted()` call when there was no
-argument. Record a gap with the original comparator for unsupported forms.
+for signed arithmetic, remainder and string operations. Read an upper
+bound such as `? extends Integer` as its declared type. For a nested sort,
+bind the enclosing lambda values when creating the sort key so the
+comparator sees the current outer element and uses its Java type for
+arithmetic. Keep equal items in encounter order. Preserve a plain
+`sorted()` call when there was no argument. Record a gap with the
+original comparator for unsupported forms.
 
 For `String::compareTo` and direct string comparisons in comparator lambdas,
 use the vendored runtime's UTF-16 encoding from

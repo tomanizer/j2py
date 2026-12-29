@@ -9,4 +9,11 @@ public class StreamSorted {
     public static List<String> byText(List<String> words) {
         return words.stream().sorted(String::compareTo).collect(Collectors.toList());
     }
+
+    public static List<List<Integer>> nested(List<Integer> xs, List<Integer> ys) {
+        return xs.stream().map(x -> ys.stream()
+                .sorted((a, b) -> x > 0 ? a - b : b - a)
+                .collect(Collectors.toList()))
+                .collect(Collectors.toList());
+    }
 }

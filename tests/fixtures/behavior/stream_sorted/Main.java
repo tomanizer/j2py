@@ -15,7 +15,15 @@ public class Main {
         return words.stream().sorted(String::compareTo).collect(Collectors.joining("|"));
     }
 
+    static List<List<Integer>> nested(List<Integer> xs, List<Integer> ys) {
+        return xs.stream().map(x -> ys.stream()
+                .sorted((a, b) -> x + 1 > 0 ? a - b : b - a)
+                .collect(Collectors.toList()))
+                .collect(Collectors.toList());
+    }
+
     public static void main(String[] args) {
+        System.out.println(nested(Arrays.asList(-1, 1, 2147483647), Arrays.asList(1, 2)));
         System.out.println(descending(Arrays.asList(1, 2, 3)));
         System.out.println(descending(Arrays.asList(-2147483648, 1)));
         System.out.println(byRemainder(Arrays.asList(3, 2, 4, -1, 1)));

@@ -237,6 +237,50 @@ def test_stream_pipeline_sorted_order(
         assert "cmp_to_key" not in result.source
 
 
+@pytest.mark.parametrize("local", ["", "int item = 1;"])
+@pytest.mark.parametrize("hints", [True, False])
+def test_nested_sort_captures_outer_stream_element(local: str, hints: bool) -> None:
+    cfg = CFG.model_copy(deep=True)
+    cfg.emit_type_hints = hints
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static List<List<Integer>> run(List<Integer> xs, List<Integer> ys) {
+                LOCAL
+                return xs.stream().map(x -> ys.stream()
+                        .sorted((a, b) -> x > 0 ? a - b : b - a).toList()).toList();
+            }
+        }
+        """.replace("LOCAL", local),
+        cfg,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([-1, 1], [1, 2]) == [[2, 1], [1, 2]]
+
+
+def test_nested_sort_preserves_outer_integer_width() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static List<List<Integer>> run(List<? extends Integer> xs, List<Integer> ys) {
+                return xs.stream().map(x -> ys.stream()
+                        .sorted((a, b) -> x + 1 < 0 ? b - a : a - b).toList()).toList();
+            }
+        }
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([2147483647], [1, 2]) == [[2, 1]]
+
+
 def test_stream_sorted_bounded_integers_preserve_comparator_overflow() -> None:
     result = translate_source_with_diagnostics(
         """
@@ -1453,8 +1497,7 @@ def test_stream_loop_names_do_not_hide_values_in_scope(
         }}
         """,
     )
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<translated>", "exec"), namespace)
+    namespace = assert_module_executes(result.source)
     assert namespace["C"].run(*args) == expected, result.source
 
 

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from functools import cmp_to_key as _j2py_cmp_to_key
+from typing import Any
 
 from j2py_runtime import _j2py_signed, _j2py_utf16_compare
 
@@ -20,3 +22,12 @@ class StreamSorted:
         def _j2py_compare_1(a: str, b: str) -> int:
             return _j2py_utf16_compare(a, b)
         return sorted(words, key=_j2py_cmp_to_key(_j2py_compare_1))
+
+    @staticmethod
+    def nested(xs: list[int], ys: list[int]) -> list[list[int]]:
+
+        def _j2py_compare_1(item: int) -> Callable[[int], Any]:
+            def compare(a: int, b: int) -> int:
+                return _j2py_signed(a - b, 32) if item > 0 else _j2py_signed(b - a, 32)
+            return _j2py_cmp_to_key(compare)
+        return [sorted(ys, key=_j2py_compare_1(item)) for item in xs]
