@@ -478,6 +478,24 @@ def test_to_map_string_references_use_java_lengths(owner: str) -> None:
     assert run(["a", "😀"]) == {1: "A", 2: "😀"}
 
 
+def test_to_map_bounded_integers_preserve_overflow_in_both_mappers() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Map<Integer, Integer> run(List<? extends Integer> xs) {
+                return xs.stream().collect(Collectors.toMap(k -> k + 1, v -> v * 10));
+            }
+        }
+        """,
+    )
+    run = assert_module_executes(result.source)["C"].run
+    assert run([2147483647]) == {-2147483648: -10}
+    assert not result.diagnostics.unhandled
+
+
 def test_to_map_string_reference_rejects_a_null_receiver() -> None:
     result = translate_source_with_diagnostics(
         """

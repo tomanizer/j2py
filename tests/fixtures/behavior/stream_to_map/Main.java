@@ -4,7 +4,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 public class Main {
-    static Map<Integer, Integer> index(List<Integer> rows) {
+    static Map<Integer, Integer> index(List<? extends Integer> rows) {
         return rows.stream().collect(Collectors.toMap(k -> k % 2, v -> v * 10));
     }
 
