@@ -9,7 +9,7 @@ from typing import TypeAlias
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_types import translate_type_annotation
-from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.diagnostics import ImportSet, TranslationContext
 from j2py.translate.expr.access import _checked_read
 from j2py.translate.expr.facade import translate_expression
 from j2py.translate.expr.lambdas import (
@@ -428,14 +428,21 @@ def _stream_comparator(
         local_names=ctx.local_names | set(aliases),
         variable_types=ctx.variable_types.copy(),
         variable_java_types=ctx.variable_java_types.copy(),
+        # A helper emitted at method scope cannot see comparator parameters.
+        # Keep generated code and its imports local until the body is accepted.
+        diagnostics=replace(ctx.diagnostics, imports=ImportSet()),
+        body_local_imports=set(),
+        pending_local_helpers=[],
         hoisted_pre_stmts=[],
     )
     for raw in aliases:
         scope.variable_java_types[raw] = element
         scope.variable_types[raw] = translate_type(element, ctx.cfg)
     comparison = translate_expression(body, scope)
-    if scope.hoisted_pre_stmts:
+    if scope.hoisted_pre_stmts or scope.pending_local_helpers:
         return None
+    ctx.diagnostics.imports.update(scope.diagnostics.imports)
+    ctx.body_local_imports.update(scope.body_local_imports)
     return left, right, element, comparison
 
 

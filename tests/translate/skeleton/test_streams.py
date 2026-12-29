@@ -388,6 +388,29 @@ def test_untranslated_stream_comparator_is_a_gap(comparator: str) -> None:
     assert_valid_python(result.source)
 
 
+def test_comparator_needing_a_local_switch_helper_is_a_gap() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+
+        class C {
+            static List<String> run(List<String> xs) {
+                return xs.stream().sorted((a, b) -> switch (a) {
+                    case String s when !s.isEmpty() -> s.length() - b.length();
+                    default -> -b.length();
+                }).toList();
+            }
+        }
+        """,
+    )
+    run = assert_module_executes(result.source)["C"].run
+    with pytest.raises(NotImplementedError, match="switch"):
+        run(["ab", "a"])
+    assert any("sorted comparator" in d.reason for d in result.diagnostics.unhandled)
+    assert "_j2py_switch_" not in result.source
+    assert "_j2py_utf16_length" not in result.source
+
+
 def test_untranslated_string_comparison_is_a_gap() -> None:
     result = translate_source_with_diagnostics(
         """

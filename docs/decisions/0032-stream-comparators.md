@@ -32,7 +32,9 @@ basic multilingual plane. The Jackson example compares U+1F600 with U+E000.
 
 The comparator remains visible in the generated call. Sorting can invoke it
 many times. As in Java, comparators should be stateless and obey the comparator
-contract. Compound comparator factories and block lambdas require review.
+contract. Compound comparator factories, block lambdas and expressions
+that require a separate local helper need review. For example, a pattern
+switch helper emitted outside the comparator cannot read its operands.
 This decision covers explicit stream comparators. It leaves general
 `String.compareTo` calls and the existing natural-order path unchanged.
 
