@@ -20,6 +20,7 @@ from tests.translate.skeleton.helpers import (
     ("fixture_name", "expected_coverage"),
     [
         ("HelloWorld", 1.0),
+        ("StreamFilters", 1.0),
         ("Fields", 1.0),
         ("FrameworkAnnotationVisibility", 1.0),
         ("PydanticValidation", 1.0),
@@ -100,6 +101,12 @@ def test_abstract_class_with_superclass_keeps_superclass_and_abc() -> None:
     assert "class Base:" in result.source
     assert "class Specialized(Base, ABC):" in result.source
     assert_valid_python(result.source)
+
+
+def test_stream_filters_validate_with_the_cli_defaults() -> None:
+    path = FIXTURES / "python/StreamFilters.py"
+    validation = validate_source(path.read_text(), path)
+    assert validation.ok, validation.ruff_errors + validation.mypy_errors
 
 
 def test_import_tracking_ignores_coincidental_strings_and_comments() -> None:

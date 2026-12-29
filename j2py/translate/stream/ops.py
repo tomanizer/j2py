@@ -33,7 +33,17 @@ class StreamLoop:
 
     item_name: str
     iterable: str
-    filters: tuple[str, ...] = ()
+    raw_filters: tuple[str, ...] = ()
+
+    @property
+    def filters(self) -> tuple[str, ...]:
+        """Group each predicate for the join used by comprehensions and collectors."""
+        from j2py.translate.expr.switch import conditional_operand
+
+        return tuple(
+            conditional_operand(predicate, joined_by_and=len(self.raw_filters) > 1)
+            for predicate in self.raw_filters
+        )
 
 
 @dataclass(frozen=True)
@@ -67,7 +77,7 @@ class StreamPipelineState:
         last = self.loops[-1]
         return replace(
             self,
-            loops=(*self.loops[:-1], replace(last, filters=(*last.filters, predicate))),
+            loops=(*self.loops[:-1], replace(last, raw_filters=(*last.raw_filters, predicate))),
         )
 
 
@@ -340,8 +350,8 @@ def _stream_comprehension_suffix(loops: tuple[StreamLoop, ...]) -> str:
     clauses: list[str] = []
     for loop in loops:
         clauses.append(f"for {loop.item_name} in {loop.iterable}")
-        if loop.filters:
-            clauses.append(f"if {' and '.join(loop.filters)}")
+        if filters := loop.filters:
+            clauses.append(f"if {' and '.join(filters)}")
     return " ".join(clauses)
 
 

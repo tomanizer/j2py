@@ -997,6 +997,108 @@ def _run_int_stream(pipeline: str, values: list[int | None]) -> tuple[object, li
 
 
 @pytest.mark.parametrize(
+    ("filters", "expected"),
+    [
+        (".filter(x -> x == 1 || x == 2).filter(y -> y > 1)", [2]),
+        (".filter(x -> x > 1).filter(y -> y == 2 || y == 1)", [2]),
+        (".filter(x -> x == 1 || x == 2).filter(y -> y > 1 || y == 3).filter(z -> z < 3)", [2]),
+        (".map(x -> x + 1).filter(y -> y == 2 || y == 3).filter(z -> z > 2)", [3]),
+    ],
+)
+def test_stream_filters_preserve_disjunctions(filters: str, expected: list[int]) -> None:
+    output, _ = _run_int_stream(f"{filters}.toList()", [1, 2, 3])
+    assert output == expected
+
+
+def test_stream_filters_short_circuit_in_encounter_order() -> None:
+    output, calls = _run_int_stream(
+        ".filter(x -> x == 1 || x == 2).filter(y -> f.apply(y) > 2).toList()", [1, 2, 3]
+    )
+    assert calls == [1, 2]
+    assert output == [2]
+
+
+@pytest.mark.parametrize(
+    ("filters", "strict_result", "loose_result"),
+    [
+        (".filter(x -> strict ? x > 2 : x > 0)", [3, 4], [1, 2, 3, 4]),
+        (".filter(x -> strict ? x > 2 : x > 0).filter(y -> y < 4)", [3], [1, 2, 3]),
+        (".filter(y -> y < 4).filter(x -> strict ? x > 2 : x > 0)", [3], [1, 2, 3]),
+    ],
+)
+def test_stream_filter_conditional(
+    filters: str, strict_result: list[int], loose_result: list[int]
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.List;
+
+        class C {{
+            static List<Integer> run(List<Integer> xs, boolean strict) {{
+                return xs.stream(){filters}.toList();
+            }}
+        }}
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([0, 1, 2, 3, 4], True) == strict_result
+    assert run([0, 1, 2, 3, 4], False) == loose_result
+
+
+@pytest.mark.parametrize(
+    ("collector", "expected"),
+    [
+        ("groupingBy(x -> x)", {2: [2]}),
+        ("toMap(k -> k, v -> v)", {2: 2}),
+        ("toSet()", {2}),
+    ],
+)
+@pytest.mark.parametrize("first", ["x == 1 || x == 2", "x > 0 ? x < 3 : false"])
+def test_stream_filters_before_collectors(first: str, collector: str, expected: object) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static Object run(List<Integer> xs) {{
+                return xs.stream().filter(x -> {first}).filter(y -> y > 1)
+                    .collect(Collectors.{collector});
+            }}
+        }}
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([1, 2, 3]) == expected
+
+
+def test_stream_filters_keep_simple_predicates_readable() -> None:
+    source, coverage = translate_source(
+        """
+        import java.util.List;
+
+        class C {
+            static List<Integer> run(List<Integer> xs) {
+                return xs.stream().filter(x -> x > 0).filter(y -> y < 3).toList();
+            }
+
+            static List<Integer> either(List<Integer> xs) {
+                return xs.stream().filter(x -> x == 1 || x == 2).toList();
+            }
+        }
+        """,
+    )
+    assert coverage == 1.0
+    assert "if item > 0 and item < 3]" in source
+    assert "if item == 1 or item == 2]" in source
+    cls = assert_module_executes(source)["C"]
+    assert cls.run([0, 1, 2, 3]) == [1, 2]
+    assert cls.either([0, 1, 2, 3]) == [1, 2]
+
+
+@pytest.mark.parametrize(
     ("pipeline", "expected"),
     [
         (".map(x -> x + 1).map(y -> y * 2)", [4, 6, 8]),
