@@ -478,6 +478,51 @@ def test_to_map_string_references_use_java_lengths(owner: str) -> None:
     assert run(["a", "😀"]) == {1: "A", 2: "😀"}
 
 
+@pytest.mark.parametrize("local", ["", "int item = 1;"])
+@pytest.mark.parametrize("hints", [True, False])
+def test_nested_map_captures_outer_stream_element(local: str, hints: bool) -> None:
+    cfg = CFG.model_copy(deep=True)
+    cfg.emit_type_hints = hints
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static List<Map<Integer, Integer>> run(List<Integer> xs, List<Integer> ys) {
+                LOCAL
+                return xs.stream().map(x -> ys.stream()
+                        .filter(y -> y > x)
+                        .collect(Collectors.toMap(k -> k, v -> x))).toList();
+            }
+        }
+        """.replace("LOCAL", local),
+        cfg,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([-1, 1], [1, 2]) == [{1: -1, 2: -1}, {2: 1}]
+
+
+def test_nested_map_preserves_outer_integer_width() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static List<Map<Integer, Integer>> run(List<? extends Integer> xs, List<Integer> ys) {
+                return xs.stream().map(x -> ys.stream()
+                        .collect(Collectors.toMap(k -> k, v -> x + v))).toList();
+            }
+        }
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([2147483647], [1, 2]) == [{1: -2147483648, 2: -2147483647}]
+
+
 def test_to_map_bounded_integers_preserve_overflow_in_both_mappers() -> None:
     result = translate_source_with_diagnostics(
         """
@@ -1657,8 +1702,7 @@ def test_stream_loop_names_do_not_hide_values_in_scope(
         }}
         """,
     )
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<translated>", "exec"), namespace)
+    namespace = assert_module_executes(result.source)
     assert namespace["C"].run(*args) == expected, result.source
 
 

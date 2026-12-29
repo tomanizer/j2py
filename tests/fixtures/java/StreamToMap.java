@@ -6,4 +6,11 @@ public class StreamToMap {
     public static Map<Integer, Integer> index(List<? extends Integer> rows) {
         return rows.stream().collect(Collectors.toMap(k -> k + 1, v -> v * 10));
     }
+
+    public static List<Map<Integer, Integer>> nested(List<Integer> xs, List<Integer> ys) {
+        return xs.stream().map(x -> ys.stream()
+                .filter(y -> y > x)
+                .collect(Collectors.toMap(k -> k, v -> x)))
+                .collect(Collectors.toList());
+    }
 }

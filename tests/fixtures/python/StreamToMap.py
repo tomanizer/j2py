@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Any
 
 from j2py_runtime import _j2py_signed
 
@@ -22,3 +23,21 @@ class StreamToMap:
                 result[key] = value
             return result
         return _j2py_to_map_1(rows)
+
+    @staticmethod
+    def nested(xs: list[int], ys: list[int]) -> list[dict[int, int]]:
+
+        def _j2py_to_map_1(source: Iterable[int], item: int) -> dict[Any, Any]:
+            result = {}
+            for item_2 in source:
+                if not (item_2 > item):
+                    continue
+                key = item_2
+                value = item
+                if value is None:
+                    raise AttributeError("null value in Collectors.toMap")
+                if key in result:
+                    raise RuntimeError("duplicate key in Collectors.toMap")
+                result[key] = value
+            return result
+        return [_j2py_to_map_1(ys, item) for item in xs]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Literal
 
 from j2py.parse.java_ast import JavaNode
@@ -17,17 +17,16 @@ from j2py.translate.expr.jdk_calls import (
 )
 from j2py.translate.expr.lambdas import (
     _lambda_body_expression,
-    _lambda_parameters,
     is_class_literal_reference,
 )
-from j2py.translate.java_types import java_expression_type, java_type_simple_name
+from j2py.translate.java_types import java_type_simple_name
 from j2py.translate.node_utils import first_child_by_type, unwrap_parens
 from j2py.translate.rules.naming import translate_field_name, translate_method_name
-from j2py.translate.rules.types import java_element_type_from_java_container, translate_type
 from j2py.translate.stream.ops import (
     StreamPipelineState,
     _apply_stream_post_ops,
     _stream_comprehension_suffix,
+    _stream_helper_captures,
     _stream_map_expression,
     _unused_name,
 )
@@ -61,7 +60,6 @@ def translate_stream_terminal(
     node: JavaNode,
     *,
     source: str,
-    source_node: JavaNode,
     state: StreamPipelineState,
     collector: StreamCollector,
     terminal_arg: JavaNode | None,
@@ -79,7 +77,7 @@ def translate_stream_terminal(
         return _translate_grouping_collector(node, source, state, terminal_arg, collector, ctx)
 
     if collector.kind == "to_map":
-        return _translate_to_map_collector(node, source, source_node, state, terminal_arg, ctx)
+        return _translate_to_map_collector(node, source, state, terminal_arg, ctx)
 
     comp_suffix = _stream_comprehension_suffix(state.loops)
     if collector.kind == "to_set":
@@ -233,7 +231,6 @@ def _translate_grouping_collector(
 def _translate_to_map_collector(
     node: JavaNode,
     source: str,
-    source_node: JavaNode,
     state: StreamPipelineState,
     terminal_arg: JavaNode | None,
     ctx: TranslationContext,
@@ -259,9 +256,7 @@ def _translate_to_map_collector(
 
     # Arity was checked on the argument list, which also excludes comments.
     key_arg, value_arg = _collector_invocation_arguments(terminal_arg)
-    element_type = java_element_type_from_java_container(
-        java_expression_type(source_node, ctx) or ""
-    )
+    element_type = state.element_java_type
     key_mapper = _to_map_mapper(key_arg, state.item_name, element_type, ctx)
     value_mapper = _to_map_mapper(value_arg, state.item_name, element_type, ctx)
     if key_mapper is None or value_mapper is None:
@@ -302,6 +297,10 @@ def _translate_to_map_collector(
         ctx.diagnostics.imports.need_line("from collections.abc import Iterable")
         ctx.diagnostics.imports.need_type_annotation(element)
         ctx.diagnostics.imports.need_type_annotation(output)
+    captures, arguments = _stream_helper_captures(node, ctx)
+    if captures:
+        parameter = f"{parameter}, {captures}"
+        source = f"{source}, {arguments}"
     helper_lines = [
         f"        def {helper_name}({parameter}){returns}:",
         f"            {result} = {{}}",
@@ -351,23 +350,13 @@ def _to_map_mapper(
     arg = unwrap_parens(arg)
     if arg.type == "method_invocation" and _is_function_identity(arg):
         return item
-    if arg.type == "lambda_expression":
-        if any(arg.find_all("assignment_expression", "update_expression")):
-            return None
-        params = arg.child_by_field("parameters")
-        names = _lambda_parameters(params, ctx) if params is not None else []
-        if len(names) == 1 and element_type:
-            # Let the normal arithmetic and UTF-16 rules see the lambda's Java type.
-            raw = names[0][0]
-            ctx = replace(
-                ctx,
-                expression_aliases=ctx.expression_aliases.copy(),
-                variable_java_types={**ctx.variable_java_types, raw: element_type},
-                variable_types={**ctx.variable_types, raw: translate_type(element_type, ctx.cfg)},
-            )
+    if arg.type == "lambda_expression" and any(
+        arg.find_all("assignment_expression", "update_expression")
+    ):
+        return None
     if arg.type == "method_reference" and arg.named_children:
         return _to_map_method_reference(arg, item, element_type, ctx)
-    return _stream_map_expression(arg, item, ctx)
+    return _stream_map_expression(arg, item, ctx, element_type)
 
 
 def _to_map_method_reference(

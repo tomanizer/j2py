@@ -24,6 +24,10 @@ Read the mappers from the argument list. Use the stream element's declared
 type where available, so existing integer and UTF-16 rules apply. Report an
 unsupported mapper at its source location and emit a TODO for the collector.
 Only an explicit identity mapping may discard the mapping operation.
+For a source such as `List<? extends Integer>`, use the upper bound for
+arithmetic. Pass enclosing lambda values to the helper at the call site,
+where the corresponding comprehension variables are in scope. Retain
+their declared element types for arithmetic in the nested mappers.
 
 ## Consequences
 
