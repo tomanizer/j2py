@@ -16,6 +16,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   when an expectation changed (#932).
 
 ### Fixed
+- `j2py translate --json` keeps directory results readable when verification
+  fails. Diagnostics stay in the JSON and the command still exits 1, including
+  on unchanged incremental runs (#913).
 - Building the 0.11.0 candidate from a checkout with a shared uv cache now
   excludes cached sources and unrelated nested projects. The distribution
   check rejects unexpected roots and nested `.uv-cache` directories (#940).

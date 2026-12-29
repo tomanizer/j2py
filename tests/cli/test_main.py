@@ -943,6 +943,12 @@ def test_cli_translate_exits_nonzero_on_structural_failure(
     assert "Structural verification issues:" in result.output
     assert "Missing method in class Sample: run" in result.output
 
+    result = runner.invoke(app, ["translate", str(source), "--no-validate", "--dry-run", "--json"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["structural_verification"]["errors"] == [
+        "Missing method in class Sample: run"
+    ]
+
 
 def test_cli_translate_directory_exits_nonzero_on_structural_failure(
     tmp_path: Path,
@@ -995,6 +1001,12 @@ def test_cli_translate_directory_exits_nonzero_on_structural_failure(
     assert "Translation verification failures:" in result.output
     assert "Structural verification issues:" in result.output
     assert "Missing method in class Sample: run" in result.output
+
+    result = runner.invoke(app, ["translate", str(source), "--output", str(output), "--json"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["files"][0]["structural_verification"]["errors"] == [
+        "Missing method in class Sample: run"
+    ]
 
 
 def test_cli_translate_emits_vendored_dispatch_runtime(tmp_path: Path) -> None:
@@ -1178,8 +1190,9 @@ def test_cli_translate_json_output_is_machine_readable(tmp_path: Path) -> None:
     )
 
     assert result.exit_code == 0
-    assert '"confidence": 1.0' in result.output
-    assert '"todos": []' in result.output
+    payload = json.loads(result.stdout)
+    assert payload["confidence"] == 1.0
+    assert payload["todos"] == []
     assert "Translating" not in result.output
 
 
@@ -1268,6 +1281,40 @@ def test_cli_translate_json_clamps_confidence_for_validation_failure(
     payload = json.loads(result.output)
     assert payload["confidence"] == pipeline.REVIEW_REQUIRED_CONFIDENCE_CAP
     assert payload["validation"]["ok"] is False
+    assert payload["validation"]["errors"] == ["Broken.py:1:1: simulated ruff failure"]
+
+
+def test_cli_translate_directory_json_preserves_incremental_validation_failure(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "Broken.java").write_text("public class Broken {}")
+    output = tmp_path / "out"
+    failure = ValidationResult(
+        path=output / "Broken.py",
+        syntax_ok=True,
+        ruff_ok=False,
+        mypy_ok=True,
+        ruff_errors=["Broken.py:1:1: simulated ruff failure"],
+    )
+
+    def fake_validate_directory(
+        files: dict[Path, str], **kwargs: object
+    ) -> dict[Path, ValidationResult]:
+        return {path: failure for path in files}
+
+    monkeypatch.setattr(pipeline, "validate_directory", fake_validate_directory)
+    runner = CliRunner()
+    args = ["translate", str(source), "--output", str(output), "--no-llm", "--incremental"]
+
+    for skipped in (False, True):
+        result = runner.invoke(app, [*args, "--json"])
+        assert result.exit_code == 1
+        translated = json.loads(result.stdout)["files"][0]
+        assert translated["skipped"] is skipped
+        assert translated["validation"]["ok"] is False
+        assert translated["validation"]["errors"] == failure.ruff_errors
 
 
 def test_cli_translate_incremental_reports_skipped_files(tmp_path: Path) -> None:

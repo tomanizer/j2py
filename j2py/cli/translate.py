@@ -533,7 +533,7 @@ def _translate_dir(
     failures = [
         result for result in batch.files if result_has_blocking_issues(result, validate=validate)
     ]
-    if failures:
+    if failures and not json_output:
         console.print("[yellow]Translation verification failures:[/yellow]")
         for result in failures:
             console.print(f"  {result.source_path}")
@@ -541,4 +541,5 @@ def _translate_dir(
                 print_validation(result.validation)
             if result.structural_verification is not None:
                 print_structural_verification(result.structural_verification)
+    if failures:
         raise typer.Exit(code=1)

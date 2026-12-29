@@ -49,7 +49,14 @@ j2py translate SomeClass.java --llm-provider openai --llm-base-url https://provi
 j2py translate src/main/java --output translated_py --no-llm --llm-review --review-report review.json
 ```
 
-Exit status is non-zero when validation or structural verification finds blocking issues.
+With `--json`, translation results go to stdout as one JSON object. For a single file,
+read `validation` and `structural_verification` on that object. For a directory,
+read them on each entry in `files`. Each failed check includes its `errors`.
+An unchanged file skipped by `--incremental` retains its previous diagnostics.
+
+The command exits with status 1 when validation or structural verification finds
+blocking issues, including on a skipped file. The JSON still contains the failure
+details, with no text summary after the object.
 Rule-layer TODOs and semantic warnings are surfaced in diagnostics, but they are not the
 same as Python validation failures.
 
