@@ -12,6 +12,7 @@ from collections import deque
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import Literal, TypeVar, cast
 
@@ -585,6 +586,7 @@ def translate_directory(
     # Only persist a digest. Configuration may include private endpoint details.
     inputs = (
         __version__,
+        _translator_fingerprint(Path(__file__).parent),
         _config_fingerprint(cfg),
         use_llm,
         effective_model,
@@ -1046,6 +1048,25 @@ def _structural_summary(verification: StructuralVerificationResult | None) -> st
     if verification.ok:
         return "Structural verification passed."
     return "\n".join(verification.errors)
+
+
+@cache
+def _translator_fingerprint(root: Path) -> str:
+    """Identify the loaded build's rules once per process, including editable installs."""
+    from j2py.state import sha256_file
+
+    sources = [root / "pipeline.py", root / "framework.py"]
+    for package in ("analyze", "config", "framework_plugins", "parse", "translate"):
+        sources.extend((root / package).rglob("*.py"))
+    # The vendored helper has its own edit guard. A helper-only update need
+    # not regenerate a caller whose source and translation rules are unchanged.
+    runtime = root / "translate" / "runtime"
+    entries = sorted(
+        (source.relative_to(root).as_posix(), sha256_file(source))
+        for source in sources
+        if runtime not in source.parents and not source.is_symlink() and source.is_file()
+    )
+    return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
 
 
 def _config_fingerprint(cfg: TranslationConfig) -> str:

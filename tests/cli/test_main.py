@@ -2760,6 +2760,45 @@ def _output_tree(root: Path) -> dict[Path, bytes]:
     return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
+@pytest.mark.parametrize("mode", ["json", "watch"])
+@pytest.mark.parametrize("edited", [False, True])
+def test_incremental_runtime_same_version_rule_change(
+    runtime_project, monkeypatch, mode: str, edited: bool
+) -> None:
+    from j2py.translate.runtime import runtime_module_source
+
+    _, output, args = runtime_project
+    caller = output / "Probe.py"
+    if edited:
+        caller.write_text(caller.read_text() + "# reviewed caller\n")
+    before = _output_tree(output)
+    # Two builds can have the same package version but different built-in rules.
+    monkeypatch.setattr(pipeline, "_translator_fingerprint", lambda _root: "a" * 64)
+    translated = Mock(wraps=pipeline._translate_parsed_file)
+    monkeypatch.setattr(pipeline, "_translate_parsed_file", translated)
+    preview = CliRunner().invoke(app, ["translate", *args, "--incremental", "--dry-run", "--json"])
+    assert preview.exit_code == 0, preview.output
+    assert _output_tree(output) == before
+    if not edited:
+        assert json.loads(preview.output)["translated"] == 1
+        assert json.loads(preview.output)["skipped"] == 0
+
+    translated.reset_mock()
+    result = _runtime_upgrade(args, mode, monkeypatch)
+    if edited:
+        assert result.exit_code == 1, result.output
+        assert "Probe.py" in result.output
+        assert _output_tree(output) == before
+        return
+    assert result.exit_code == 0, result.output
+    translated.assert_called_once()
+    assert caller.read_text() == (FIXTURES / "python" / "Probe.py").read_text()
+    assert (output / "j2py_runtime.py").read_text() == runtime_module_source()
+    repeat = _runtime_upgrade(args, "json", monkeypatch)
+    assert repeat.exit_code == 0, repeat.output
+    assert json.loads(repeat.output)["skipped"] == 1
+
+
 @pytest.mark.parametrize("mode", ["text", "json", "watch"])
 def test_incremental_runtime_upgrade(runtime_project, monkeypatch, mode: str) -> None:
     from j2py.translate.runtime import runtime_module_source

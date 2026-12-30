@@ -453,10 +453,17 @@ the same path. A scheduled wiring sidecar cannot be a link to another file.
 Sidecars themselves can be regenerated without an edit check. Use the same
 care with single-file commands and ordinary full translations.
 
-Incremental state stores a digest of the j2py version, configuration (including
-plugin names), model, review and validation options. A changed digest or a legacy
-entry without one triggers regeneration subject to the edit guard. State stores
-the digest only. Use a fresh output directory after changing a custom plugin's
+Incremental state stores a digest of the j2py version, built-in translation
+rules, configuration (including plugin names), model, review and validation
+options. Even if two builds report the same version, a change to those rules
+schedules callers for regeneration. Moving an identical installation does
+not. The runtime has a separate digest, so a helper-only upgrade can leave
+unchanged callers in place.
+
+The first run after upgrading from state without the rule digest also
+schedules regeneration. In all these cases the edit guard still applies.
+Restart watch after upgrading j2py. It checks the built-in rules once per
+process. Use a fresh output directory after changing a custom plugin's
 implementation without changing its name.
 
 Skipped files reuse previous rule diagnostics, including warning excerpts. The
