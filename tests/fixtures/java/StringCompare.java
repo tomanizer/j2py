@@ -1,4 +1,10 @@
 public final class StringCompare {
+    private String label;
+
+    public int compareLabel(StringCompare other) {
+        return label.compareTo(other.label);
+    }
+
     public static int compare(String left, java.lang.String right) {
         return left.compareTo(right);
     }

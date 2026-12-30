@@ -8,6 +8,7 @@ from dataclasses import replace
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.jdk_calls import translate_known_static_method_invocation
+from j2py.translate.java_types import java_expression_type
 from j2py.translate.member_resolution import (
     JavaMemberBinding,
     configured_member_binding_for_receiver,
@@ -109,6 +110,13 @@ def translate_static_method_invocation(
                 ctx.cfg,
             )
         owner = raw_receiver.rsplit(".", 1)[-1]
+        qualified_owner = ctx.name_resolver.bindings.file_type_paths.get(owner)
+        if qualified_owner is not None and ctx.in_method:
+            # A value can shadow a nested type. Check the full receiver so a
+            # local named String does not also hide an explicit Outer.String.
+            target = node.child_by_field("object")
+            if target is not None and java_expression_type(target, ctx) is not None:
+                return None
         aliases = ctx.module_static_instance_static_aliases.get(owner)
         if aliases:
             py_method = translate_method_name(method_name, snake_case=ctx.cfg.snake_case_methods)
@@ -135,7 +143,6 @@ def translate_static_method_invocation(
                 return forwarded or f"{callable_expr}({', '.join(args)})"
         if not _is_type_receiver_segment(owner):
             return None
-        qualified_owner = ctx.name_resolver.bindings.file_type_paths.get(owner)
         if qualified_owner is not None and ctx.in_method:
             py_method = translate_method_name(method_name, snake_case=ctx.cfg.snake_case_methods)
             callable_expr = f"{qualified_owner}.{py_method}"
@@ -186,7 +193,6 @@ def _render_forwarded_varargs_static_call(
         return _render_spread_identifier_forward(callable_expr, arg_nodes, args, ctx)
 
     from j2py.translate.classes.model import ParameterInfo
-    from j2py.translate.java_types import java_expression_type
 
     for index, (arg_node, arg_expression) in enumerate(zip(arg_nodes, args, strict=True)):
         inner = unwrap_parens(arg_node)

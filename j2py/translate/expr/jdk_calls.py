@@ -646,16 +646,23 @@ def _translate_to_upper_case_call(
 
 
 def _is_compare_to_operand(node: JavaNode) -> bool:
-    """Keep the checked toString conversion local to direct comparison operands."""
+    """Check toString within the selected branch of a comparison operand."""
     parent = node.node.parent
-    while parent is not None and parent.type == "parenthesized_expression":
+    while parent is not None:
+        if parent.type == "method_invocation":
+            name = JavaNode(parent, node.source).child_by_field("name")
+            if name is not None and name.text == "compareTo":
+                return True
+        elif parent.type not in {
+            "argument_list",
+            "binary_expression",
+            "cast_expression",
+            "parenthesized_expression",
+            "ternary_expression",
+        }:
+            break
         parent = parent.parent
-    if parent is not None and parent.type == "argument_list":
-        parent = parent.parent
-    if parent is None or parent.type != "method_invocation":
-        return False
-    name = JavaNode(parent, node.source).child_by_field("name")
-    return name is not None and name.text == "compareTo"
+    return False
 
 
 def _erased_comparable(target: JavaNode, java_type: str, ctx: TranslationContext) -> bool:

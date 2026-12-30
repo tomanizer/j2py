@@ -207,8 +207,9 @@ def field_access_java_type(node: JavaNode, ctx: TranslationContext) -> str | Non
     return type_fields.get(field_name)
 
 
-_BOXED_NAMES = frozenset(
-    {"Byte", "Short", "Integer", "Long", "Float", "Double", "Boolean", "Character"}
+BOXED_JAVA_TYPES = frozenset(
+    f"java.lang.{name}"
+    for name in ("Byte", "Short", "Integer", "Long", "Float", "Double", "Boolean", "Character")
 )
 
 
@@ -256,8 +257,9 @@ def reference_type_name(
             return imported
         if imported.rpartition(".")[0] not in bindings.declared_classes:
             return None
-    if name in {"String", "Comparable"} or name in _BOXED_NAMES:
-        return f"java.lang.{name}"
+    qualified = f"java.lang.{name}"
+    if name in {"String", "Comparable"} or qualified in BOXED_JAVA_TYPES:
+        return qualified
     return name
 
 
@@ -334,11 +336,7 @@ def resolved_reference_type(node: JavaNode, ctx: TranslationContext) -> str | No
         "toUpperCase",
     }:
         return owner
-    if (
-        name.text == "valueOf"
-        and owner.startswith("java.lang.")
-        and owner.removeprefix("java.lang.") in _BOXED_NAMES
-    ):
+    if name.text == "valueOf" and owner in BOXED_JAVA_TYPES:
         return owner
     bindings = ctx.name_resolver.bindings
     if owner not in bindings.declared_classes:

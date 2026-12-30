@@ -1677,6 +1677,11 @@ def test_string_compare_to_matches_java(left: str, right: str, expected: int) ->
     assert subject.compare(left, right) == expected
     assert subject.compare(right, left) == -expected
     assert subject.suffix("x" + left, right) == expected
+    a, b = subject(), subject()
+    with pytest.raises(AttributeError):
+        a.compare_label(b)
+    a.label, b.label = left, right
+    assert a.compare_label(b) == expected
 
 
 @pytest.mark.parametrize(
@@ -1787,6 +1792,50 @@ def test_compare_to_keeps_project_value_named_string() -> None:
     )
     subject = assert_module_executes(result.source)["C"]
     assert subject.compare(subject.Factory(), subject.Factory()) == 17
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_value_shadows_a_nested_type_but_keeps_qualified_calls() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static class String {
+                static java.lang.String format(java.lang.String spec, java.lang.String text) {
+                    return "z";
+                }
+            }
+            static class Factory {
+                java.lang.String format(java.lang.String spec, java.lang.String text) {
+                    return text;
+                }
+            }
+            static class Reader {
+                Factory String;
+                Reader(Factory factory) { this.String = factory; }
+                int field() { return String.format("%s", "a").compareTo("b"); }
+                int explicit() { return this.String.format("%s", "a").compareTo("b"); }
+            }
+            static int parameter(Factory String) {
+                return String.format("%s", "a").compareTo("b");
+            }
+            static int local(Factory factory) {
+                Factory String = factory;
+                return String.format("%s", "a").compareTo("b");
+            }
+            static int qualified(Factory String) {
+                return C.String.format("%s", "a").compareTo("b");
+            }
+        }
+        """
+    )
+    subject = assert_module_executes(result.source)["C"]
+    factory = subject.Factory()
+    reader = subject.Reader(factory)
+    assert subject.qualified(factory) == 24
+    assert subject.parameter(factory) == -1
+    assert subject.local(factory) == -1
+    assert reader.field() == -1
+    assert reader.explicit() == -1
     assert not result.diagnostics.unhandled
 
 
@@ -1927,6 +1976,31 @@ def test_compare_to_object_to_string_checks_null_before_the_next_operand(custom:
     assert not result.diagnostics.unhandled
 
 
+@pytest.mark.parametrize(
+    "expression",
+    [
+        '(use ? value.toString() : "ok").compareTo("ok")',
+        '("pre" + (use ? value.toString() : "ok")).compareTo("preok")',
+        '-"ok".compareTo(use ? value.toString() : "ok")',
+    ],
+)
+def test_compare_to_checks_to_string_in_the_selected_operand(expression: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class Check {{
+            static int compare(boolean use, Object value) {{ return {expression}; }}
+        }}
+        """,
+        CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}}),
+    )
+    assert not result.diagnostics.unhandled
+    compare = assert_module_executes(result.source)["Check"].compare
+    assert compare(False, None) == 0
+    assert compare(True, True) == 5
+    with pytest.raises(ValueError):
+        compare(True, None)
+
+
 def test_compare_to_boolean_object_uses_java_spelling() -> None:
     result = translate_source_with_diagnostics(
         """
@@ -1956,6 +2030,33 @@ def test_compare_to_inferred_string_local() -> None:
     )
     subject = assert_module_executes(result.source)["C"]
     assert subject.compare("zeta") == -25
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize(
+    ("wrapper", "primitive", "left", "right", "expected"),
+    [
+        ("Character", "char", "a", "z", -25),
+        ("java.lang.Character", "char", "\uffff", "\x00", 65535),
+        ("Integer", "int", 10, 30, -1),
+        ("Long", "long", 50, 2, 1),
+    ],
+)
+def test_compare_to_inferred_boxed_local(
+    wrapper: str, primitive: str, left: str | int, right: str | int, expected: int
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class C {{
+            static int compare({primitive} left, {primitive} right) {{
+                var boxed = {wrapper}.valueOf(left);
+                return boxed.compareTo(right);
+            }}
+        }}
+        """
+    )
+    compare = assert_module_executes(result.source)["C"].compare
+    assert compare(left, right) == expected
     assert not result.diagnostics.unhandled
 
 

@@ -12,6 +12,12 @@ from j2py_runtime import (
 class StringCompare:
     # final
 
+    def __init__(self) -> None:
+        self.label: str | None = None
+
+    def compare_label(self, other: StringCompare) -> int:
+        return _j2py_utf16_compare(self.label, other.label)
+
     @staticmethod
     def compare(left: str, right: str) -> int:
         return _j2py_utf16_compare(left, right)

@@ -29,15 +29,21 @@ to preserve the exact difference, including for an isolated surrogate.
 An explicit no-argument `toString()` returns a Java string. When it forms
 either operand, check its receiver as part of the conversion. A null object
 on the left must throw before evaluating the expression on the right.
-Use Java's lowercase spelling for boxed booleans.
+Use Java's lowercase spelling for boxed booleans. Keep these conversions
+inside the selected branch of a conditional or a concatenation.
 
 Reuse the UTF-16 encoding from [ADR 0028](0028-java-boundary-operations.md),
 including isolated surrogates. Subtract the first unequal unsigned code
 units. If one string is a prefix of the other, subtract their code-unit
 lengths. Equal sequences yield zero.
 
-Resolve a field or return type in its declaring class. A lexical type
-parameter named `String` and a statically imported nested type can shadow
+Resolve a field or return type in its declaring class. A field may be
+nullable in the generated Python. Both helper arguments accept this
+annotation and check for null at runtime. Preserve the Java wrapper
+type inferred for a `var` local. A local, field or parameter can shadow
+a nested type name while the explicit qualified name still names the type.
+
+A lexical type parameter named `String` and a statically imported nested type can shadow
 the JDK class. Preserve the Java type in pattern bindings and report
 unresolved imports or ambiguous generic members as gaps.
 

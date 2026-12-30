@@ -370,7 +370,7 @@ class EnumSet(MutableSet[Any]):
         return cls(enum_cls=enum_cls, initial=members[low : high + 1])
 
 
-def _utf16_bytes(value: str, null_error: type[Exception]) -> bytes:
+def _utf16_bytes(value: str | None, null_error: type[Exception]) -> bytes:
     if value is None:
         raise null_error("null string")
     return str(value).encode("utf-16-le", errors="surrogatepass")
@@ -387,7 +387,7 @@ def _j2py_utf16_length(value: str, *, null_error: type[Exception] = AttributeErr
 
 
 def _j2py_utf16_compare(
-    left: str, right: str, *, null_error: type[Exception] = AttributeError
+    left: str | None, right: str | None, *, null_error: type[Exception] = AttributeError
 ) -> int:
     """Compare Java strings by UTF-16 code units, including unpaired surrogates."""
     a = _utf16_bytes(left, null_error)
