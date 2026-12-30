@@ -277,8 +277,10 @@ def _translate_to_map_collector(
     # Keep those helpers inside the collector, where the variable is bound.
     start = len(ctx.pending_local_helpers)
     bindings: dict[str, tuple[str, str]] = {}
-    key_mapper = _to_map_mapper(key_arg, state, ctx, bindings, "key_mapper")
-    value_mapper = _to_map_mapper(value_arg, state, ctx, bindings, "value_mapper")
+    before_key: list[str] = []
+    before_value: list[str] = []
+    key_mapper = _to_map_mapper(key_arg, state, ctx, bindings, "key_mapper", before_key)
+    value_mapper = _to_map_mapper(value_arg, state, ctx, bindings, "value_mapper", before_value)
     nested_helpers = ctx.pending_local_helpers[start:]
     del ctx.pending_local_helpers[start:]
     if key_mapper is None or value_mapper is None:
@@ -350,7 +352,9 @@ def _translate_to_map_collector(
         helper_lines.append("                    continue")
     helper_lines.extend(
         [
+            *(f"                {line}" for line in before_key),
             f"                {key} = {key_mapper}",
+            *(f"                {line}" for line in before_value),
             f"                {value} = {value_mapper}",
             f"                if {value} is None:",
             f'                    raise {null_error}("null value in Collectors.toMap")',
@@ -423,6 +427,7 @@ def _to_map_mapper(
     ctx: TranslationContext,
     bindings: dict[str, tuple[str, str]],
     role: str,
+    before: list[str],
 ) -> str | None:
     arg = unwrap_parens(arg)
     item = state.item_name
@@ -437,7 +442,7 @@ def _to_map_mapper(
         forwarded = _forwarding_mapper_call(arg, ctx)
         if forwarded is not None:
             receiver, method_name = forwarded
-            return _to_map_forwarding_call(arg, receiver, method_name, state, ctx)
+            return _to_map_forwarding_call(arg, receiver, method_name, state, ctx, before)
     if arg.type == "method_reference" and arg.named_children:
         owner = unwrap_parens(arg.named_children[0])
         receiver_type = (
@@ -509,12 +514,34 @@ def _to_map_forwarding_call(
     method: str,
     state: StreamPipelineState,
     ctx: TranslationContext,
+    before: list[str],
 ) -> str | None:
     """Use the reference rules, but evaluate a lambda's receiver on each call."""
     types = ctx.name_resolver.bindings
+    owner = unwrap_parens(owner) if owner else None
     raw = owner.text if owner else ""
     current = ctx.containing_class_name or ""
     receiver_type = java_expression_type(owner, ctx) if owner else None
+    if owner and owner.type == "method_invocation" and receiver_type is None:
+        # A declared factory can return null. A static method still resolves
+        # against its declared return type, without dereferencing the result.
+        factory = owner.child_by_field("name")
+        qualifier = owner.child_by_field("object")
+        declared = current
+        if qualifier and qualifier.type != "this":
+            declared = java_expression_type(qualifier, ctx) or qualifier.text
+        declared = types.concrete_type_paths.get(declared, declared)
+        if factory and declared in types.declared_classes:
+            arity = len(_collector_invocation_arguments(owner))
+            returns = {
+                m.return_type
+                for m in types.declared_classes[declared].methods
+                if m.name == factory.text and len(m.param_types) == arity
+            }
+            if len(returns) > 1:
+                return None
+            if returns:
+                receiver_type = returns.pop()
     target = (receiver_type or raw).split("<", 1)[0] if raw not in {"", "this"} else current
     target = types.concrete_type_paths.get(target, target)
     if target in types.declared_classes:
@@ -532,6 +559,14 @@ def _to_map_forwarding_call(
             receiver = target
             if not is_static:
                 receiver = translate_expression(owner, ctx) if owner is not None else "self"
+            elif owner is not None and receiver_type is not None:
+                # Evaluate the expression after the filter and before unboxing
+                # this argument. Java discards even a null qualifier here.
+                start = len(ctx.hoisted_pre_stmts)
+                expression = translate_expression(owner, ctx)
+                before.extend(ctx.hoisted_pre_stmts[start:])
+                del ctx.hoisted_pre_stmts[start:]
+                before.append(f"{state.unused_name('_receiver')} = {expression}")
             return f"{receiver}.{name}({argument})"
     elif receiver_type is None and raw.removeprefix("java.lang.") in {
         "Math",

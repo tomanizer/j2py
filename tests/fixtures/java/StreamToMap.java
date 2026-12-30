@@ -31,6 +31,12 @@ public class StreamToMap {
         return rows.stream().collect(Collectors.toMap(k -> 1, String::valueOf));
     }
 
+    static int pick(int n) { return n; }
+
+    static Map<Integer, Integer> observed(List<Integer> rows) {
+        return rows.stream().collect(Collectors.toMap(k -> k, v -> new StreamToMap().pick(v)));
+    }
+
     public static List<Map<Integer, Integer>> nested(List<Integer> xs, List<Integer> ys) {
         return xs.stream().map(x -> ys.stream()
                 .filter(y -> y > x)

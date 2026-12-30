@@ -62,7 +62,11 @@ its unsigned 32-bit representation.
 
 Apply the same parameter, width and parsing checks to a forwarding lambda
 such as `x -> Math.abs(x)`. Evaluate a lambda receiver inside the loop so
-an empty stream never reads it. Recognise `Function.identity()` only when
+an empty stream never reads it. In `v -> new C().pick(v)` Java runs the
+constructor before converting the argument, even if `pick` is static.
+Keep that evaluation on a separate line before the class call. A factory
+returning null still permits the static call.
+Recognise `Function.identity()` only when
 no local declaration or conflicting import shadows the JDK type.
 
 ## Consequences

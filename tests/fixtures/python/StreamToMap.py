@@ -112,6 +112,27 @@ class StreamToMap:
         return _j2py_to_map_1(rows)
 
     @staticmethod
+    def pick(n: int) -> int:
+        return n
+
+    @staticmethod
+    def observed(rows: list[int]) -> dict[int, int]:
+
+        def _j2py_to_map_1(source: Iterable[int]) -> dict[int, int]:
+            result = {}
+            for row in source:
+                key = row
+                _receiver = StreamToMap()
+                value = StreamToMap.pick(_j2py_unbox(row))
+                if value is None:
+                    raise AttributeError("null value in Collectors.toMap")
+                if key in result:
+                    raise RuntimeError("duplicate key in Collectors.toMap")
+                result[key] = value
+            return result
+        return _j2py_to_map_1(rows)
+
+    @staticmethod
     def nested(xs: list[int], ys: list[int]) -> list[dict[int, int]]:
 
         def _j2py_to_map_1(source: Iterable[int], item: int) -> dict[Any, Any]:

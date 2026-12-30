@@ -70,7 +70,20 @@ public class Main {
         return rows.stream().collect(Collectors.toMap(k -> 1, String::valueOf));
     }
 
+    static int visits = 0;
+
+    Main() { Main.visits = Main.visits + 1; }
+
+    static Map<Integer, String> observed(List<Integer> rows) {
+        return rows.stream().filter(x -> x > 0)
+                .collect(Collectors.toMap(k -> k, v -> new Main().pick(v)));
+    }
+
     public static void main(String[] args) {
+        System.out.println(observed(Arrays.asList(0, -1)).size());
+        System.out.println(Main.visits);
+        System.out.println(observed(Arrays.asList(1, -1, 2)).get(2));
+        System.out.println(Main.visits);
         System.out.println(characterArrays(Arrays.asList(new char[] {'o', 'k'})).get(1));
         try {
             characterArrays(Arrays.asList(new char[] {'a'}, null));

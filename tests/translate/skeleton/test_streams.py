@@ -492,6 +492,58 @@ def test_to_map_resolves_erased_static_overloads(
     assert not result.diagnostics.unhandled
 
 
+@pytest.mark.parametrize("hints", [True, False])
+@pytest.mark.parametrize("expression", ["new C()", "(new C())", "obtain()", "C.obtain()"])
+def test_to_map_static_forwarder_evaluates_qualifier_at_each_call(
+    expression: str, hints: bool
+) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+        class C {
+            static int visits = 0;
+            C() { C.visits = C.visits + 1; }
+            static C obtain() { C.visits = C.visits + 1; return null; }
+            static int pick(int n) { return n + C.visits; }
+            static Map<Integer, Integer> run(List<Integer> values) {
+                return values.stream().filter(x -> x > 0)
+                    .collect(Collectors.toMap(k -> EXPR.pick(k), v -> EXPR.pick(v)));
+            }
+        }
+        """.replace("EXPR", expression),
+        CFG.model_copy(update={"emit_type_hints": hints}),
+    )
+    assert not result.diagnostics.unhandled
+    cls = assert_module_executes(result.source)["C"]
+    assert cls.run([]) == cls.run([0, -1]) == {}
+    assert cls.visits == 0
+    assert cls.run([1, -1, 2]) == {2: 3, 5: 6}
+    assert cls.visits == 4
+
+
+def test_to_map_static_forwarder_propagates_qualifier_failure_before_argument() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+        class C {
+            C() { throw new IllegalArgumentException("construct"); }
+            static int pick(int n) { return n; }
+            static Map<Integer, Integer> run(List<Integer> values) {
+                return values.stream().collect(Collectors.toMap(k -> k, v -> new C().pick(v)));
+            }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([]) == {}
+    for value in (None, 1):
+        with pytest.raises(ValueError, match="construct"):
+            run([value])
+
+
 @pytest.mark.parametrize(
     ("element", "method", "ordinary", "overflow"),
     [
