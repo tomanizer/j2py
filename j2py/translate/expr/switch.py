@@ -257,7 +257,7 @@ def _type_pattern_case(
     type_node, name_node = children
     py_type = translate_type(type_node.text, ctx.cfg)
     py_name = translate_field_name(name_node.text, snake_case=ctx.cfg.snake_case_fields)
-    binding = (name_node.text, py_name, py_type)
+    binding = (name_node.text, py_name, type_node.text)
     return f"case {py_type}() as {py_name}", [binding]
 
 
@@ -293,10 +293,10 @@ def _translate_with_pattern_bindings(
     previous_java_types = dict(ctx.variable_java_types)
     previous_aliases = dict(ctx.expression_aliases)
     try:
-        for raw_name, py_name, py_type in bindings:
+        for raw_name, py_name, java_type in bindings:
             ctx.local_names.add(raw_name)
-            ctx.variable_types[raw_name] = py_type
-            ctx.variable_java_types[raw_name] = py_type
+            ctx.variable_types[raw_name] = translate_type(java_type, ctx.cfg)
+            ctx.variable_java_types[raw_name] = java_type
             ctx.expression_aliases[raw_name] = py_name
         return translate_expression(node, ctx)
     finally:

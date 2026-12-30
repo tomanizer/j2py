@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 from j2py.parse.java_ast import JavaNode
+from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.node_utils import (
+    ternary_expression_operands,
+    type_parameter_names,
+    unwrap_parens,
+)
 
 INTEGRAL_JAVA_TYPES: frozenset[str] = frozenset(
     {
@@ -199,6 +205,154 @@ def field_access_java_type(node: JavaNode, ctx: TranslationContext) -> str | Non
     if type_fields is None:
         return None
     return type_fields.get(field_name)
+
+
+_BOXED_NAMES = frozenset({"Byte", "Short", "Integer", "Long", "Float", "Double", "Boolean"})
+
+
+def is_type_parameter(target: JavaNode, raw: str) -> bool:
+    """A lexical type parameter takes precedence over the implicit java.lang import."""
+    if "." in raw:
+        return False
+    declaration = target.node.parent
+    while declaration is not None:
+        if declaration.type.endswith("_declaration") and raw in type_parameter_names(
+            JavaNode(declaration, target.source)
+        ):
+            return True
+        declaration = declaration.parent
+    return False
+
+
+def reference_type_name(
+    name: str, ctx: TranslationContext, *, scope: str | None = None
+) -> str | None:
+    """Distinguish implicit java.lang names from imports and lexically visible classes."""
+    if "." in name:
+        return name
+    bindings = ctx.name_resolver.bindings
+    owner = scope or ctx.containing_class_name
+    if owner:
+        if owner not in bindings.declared_classes:
+            owner = bindings.file_type_paths.get(owner, owner)
+        while owner:
+            if name in bindings.type_parameters.get((owner, ""), set()):
+                return None
+            nested = f"{owner}.{name}"
+            if nested in bindings.declared_classes:
+                return nested
+            owner = owner.rpartition(".")[0]
+    if name in bindings.compilation_unit_types:
+        return name
+    if name in bindings.java_type_imports:
+        return bindings.java_type_imports[name]
+    # An explicit static import of an unknown member is registered as both
+    # a field and a method. It may instead name a nested type.
+    if name in bindings.static_field_aliases and name in bindings.static_method_imports:
+        imported = bindings.static_method_imports[name].removeprefix(f"{bindings.package_name}.")
+        if imported in bindings.declared_classes:
+            return imported
+        if imported.rpartition(".")[0] not in bindings.declared_classes:
+            return None
+    if name in {"String", "Comparable"} or name in _BOXED_NAMES:
+        return f"java.lang.{name}"
+    return name
+
+
+def resolved_reference_type(node: JavaNode, ctx: TranslationContext) -> str | None:
+    """Resolve a Java comparison receiver before Python collapses types such as char and String."""
+    node = unwrap_parens(node)
+    if node.type == "string_literal":
+        return "java.lang.String"
+    if node.type == "binary_expression":
+        op = node.child_by_field("operator")
+        if op and op.text == "+":
+            for side in ("left", "right"):
+                operand = node.child_by_field(side)
+                if operand and resolved_reference_type(operand, ctx) == "java.lang.String":
+                    return "java.lang.String"
+        return None
+    if node.type == "ternary_expression":
+        parts = ternary_expression_operands(node)
+        if parts is None:
+            return None
+        choices = {
+            resolved_reference_type(branch, ctx)
+            for branch in parts[1:]
+            if unwrap_parens(branch).type != "null_literal"
+        }
+        return choices.pop() if len(choices) == 1 else None
+    java_type = java_expression_type(node, ctx)
+    if java_type is not None:
+        # Array indexing and List.get retain the declaration scope of their
+        # element type. A nested String belongs to the field's owner, not the caller.
+        source = node
+        while source.type in {"array_access", "method_invocation"}:
+            container = source.child_by_field(
+                "array" if source.type == "array_access" else "object"
+            )
+            if container is None:
+                break
+            source = unwrap_parens(container)
+        if source.type == "field_access":
+            target = source.child_by_field("object")
+            if target is not None and target.type != "this":
+                scope = resolved_reference_type(target, ctx)
+                if not scope:
+                    return None
+                return reference_type_name(java_type, ctx, scope=scope.partition("<")[0])
+        if is_type_parameter(node, java_type):
+            return java_type
+        return reference_type_name(java_type, ctx)
+    if node.type != "method_invocation":
+        return None
+
+    name = node.child_by_field("name")
+    args = node.child_by_field("arguments")
+    if name is None or args is None:
+        return None
+    arity = sum(not is_comment(arg) for arg in args.named_children)
+    if name.text == "toString" and arity == 0:
+        return "java.lang.String"
+    receiver = node.child_by_field("object")
+    owner = ctx.containing_class_name
+    if receiver is not None and receiver.type != "this":
+        owner = resolved_reference_type(receiver, ctx)
+        if owner is None and receiver.type in {"identifier", "field_access"}:
+            owner = reference_type_name(receiver.text, ctx)
+    if not owner:
+        return None
+    if owner == "java.lang.String" and name.text in {
+        "valueOf",
+        "substring",
+        "trim",
+        "toLowerCase",
+        "toUpperCase",
+    }:
+        return owner
+    if (
+        name.text == "valueOf"
+        and owner.startswith("java.lang.")
+        and owner.removeprefix("java.lang.") in _BOXED_NAMES
+    ):
+        return owner
+    bindings = ctx.name_resolver.bindings
+    if owner not in bindings.declared_classes:
+        owner = bindings.file_type_paths.get(owner, owner)
+    symbol = bindings.declared_classes.get(owner)
+    if symbol is None:
+        return None
+    returns = {
+        method.return_type
+        for method in symbol.methods
+        if method.name == name.text and len(method.param_types) == arity
+    }
+    if len(returns) == 1:
+        result = returns.pop()
+        if result in bindings.type_parameters.get((owner, name.text), set()):
+            return None
+        return reference_type_name(result, ctx, scope=owner)
+    return None
 
 
 def java_type_simple_name(java_type: str) -> str:

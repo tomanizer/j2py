@@ -33,6 +33,7 @@ from tests.translate.skeleton.helpers import (
         ("LazyReads", 1.0),
         ("QualifiedException", 1.0),
         ("Utf16Overload", 1.0),
+        ("StringCompare", 1.0),
         ("JavadocConversion", 1.0),
         ("OuterThisCapture", 1.0),
         ("PatternMatchSwitch", 1.0),
@@ -61,6 +62,12 @@ def test_translate_fixture_with_rule_layer(
 
 def test_utf16_overload_validates_with_the_cli_defaults() -> None:
     path = FIXTURES / "python/Utf16Overload.py"
+    validation = validate_source(path.read_text(), path)
+    assert validation.ok, validation.ruff_errors + validation.mypy_errors
+
+
+def test_string_compare_validates_with_the_cli_defaults() -> None:
+    path = FIXTURES / "python/StringCompare.py"
     validation = validate_source(path.read_text(), path)
     assert validation.ok, validation.ruff_errors + validation.mypy_errors
 

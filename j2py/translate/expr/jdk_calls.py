@@ -12,9 +12,12 @@ from j2py.translate.expr.access import _checked_read
 from j2py.translate.expr.types import infer_expression_py_type
 from j2py.translate.java_types import (
     is_integral_java_type,
+    is_type_parameter,
     java_expression_type,
     java_integral_width,
     java_type_simple_name,
+    reference_type_name,
+    resolved_reference_type,
 )
 from j2py.translate.rules.literals import normalize_java_format_literal_expr
 from j2py.translate.rules.naming import _receiver_simple_name
@@ -49,6 +52,8 @@ def translate_known_static_method_invocation(
     ctx: TranslationContext,
 ) -> str | None:
     receiver = _receiver_simple_name(raw_receiver)
+    if receiver == "String" and reference_type_name(raw_receiver, ctx) != "java.lang.String":
+        return None
     translator = _STATIC_CALL_TRANSLATORS.get(receiver)
     if translator is None:
         return None
@@ -75,6 +80,8 @@ def translate_jdk_instance_method_invocation(
     args: str,
     ctx: TranslationContext,
 ) -> str | None:
+    if method_name == "toString" and not arg_nodes and _is_compare_to_operand(node):
+        return _checked_read(node, "_j2py_to_string", [receiver], ctx)
     if receiver_nodes and method_name in _UTF16_CALLS:
         helper, arities = _UTF16_CALLS[method_name]
         if len(arg_nodes) in arities:
@@ -620,6 +627,27 @@ def _translate_to_upper_case_call(
     return _translate_case_conversion_call(node, receiver, "upper", arg_nodes, ctx)
 
 
+def _is_compare_to_operand(node: JavaNode) -> bool:
+    """Keep the checked toString conversion local to direct comparison operands."""
+    parent = node.node.parent
+    while parent is not None and parent.type == "parenthesized_expression":
+        parent = parent.parent
+    if parent is not None and parent.type == "argument_list":
+        parent = parent.parent
+    if parent is None or parent.type != "method_invocation":
+        return False
+    name = JavaNode(parent, node.source).child_by_field("name")
+    return name is not None and name.text == "compareTo"
+
+
+def _erased_comparable(target: JavaNode, java_type: str, ctx: TranslationContext) -> bool:
+    """A Comparable parameter can hold either a Java string or a project instance."""
+    raw = java_type.partition("<")[0].strip()
+    if reference_type_name(raw, ctx) == "java.lang.Comparable":
+        return True
+    return is_type_parameter(target, raw)
+
+
 def _translate_compare_to_call(
     node: JavaNode,
     receiver: str,
@@ -630,8 +658,36 @@ def _translate_compare_to_call(
     args: str,
     ctx: TranslationContext,
 ) -> str | None:
-    if args:
-        return f"({receiver} > {args}) - ({receiver} < {args})"
+    if len(arg_expressions) != 1 or not receiver_nodes:
+        return None
+    target = receiver_nodes[0]
+    java_type = resolved_reference_type(target, ctx)
+    if java_type == "java.lang.String":
+        return _checked_read(node, "_j2py_utf16_compare", [receiver, *arg_expressions], ctx)
+    if java_type in {
+        "java.lang.Byte",
+        "java.lang.Short",
+        "java.lang.Integer",
+        "java.lang.Long",
+        "java.lang.Float",
+        "java.lang.Double",
+        "java.lang.Boolean",
+        "java.math.BigDecimal",
+        "java.math.BigInteger",
+    }:
+        # Preserve the numeric comparison while evaluating computed operands once.
+        return f"(lambda a, b: (a > b) - (a < b))({receiver}, {args})"
+    if java_type and _erased_comparable(target, java_type, ctx):
+        ctx.diagnostics.warn(
+            node, reason="verify erased Comparable dispatch and numeric wrapper width"
+        )
+        operands = [receiver, *arg_expressions]
+        if not ctx.cfg.snake_case_methods:
+            operands.append("snake_case=False")
+        return _checked_read(node, "_j2py_compare_to", operands, ctx)
+    if java_type in {None, "var"} and target.type not in {"this", "super"}:
+        ctx.diagnostics.record(node, supported=False, reason="unresolved compareTo receiver type")
+    # A project class may define any ordering. Use its translated method.
     return None
 
 

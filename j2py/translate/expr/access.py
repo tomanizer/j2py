@@ -388,6 +388,9 @@ def _translate_cast_expression(node: JavaNode, ctx: TranslationContext) -> str:
 def _runtime_safe_cast_target(type_node: JavaNode, py_type: str, ctx: TranslationContext) -> str:
     if "[" not in py_type:
         return py_type
+    if py_type.startswith("object["):
+        # A generic interface such as Comparable<T> can erase to the unsubscriptable object.
+        return "object"
     scope = NameScope(
         containing_class_name=ctx.containing_class_name,
         nested_class_names=ctx.nested_class_names,

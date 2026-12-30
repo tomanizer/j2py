@@ -35,6 +35,11 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   they are now reported as a gap. A generated stream loop name no longer hides
   a captured variable or the item of an enclosing stream (#946).
 
+### Changed
+- `String.compareTo` now returns the first unequal UTF-16 unit difference
+  or the exact length difference for equal prefixes. This fixes the reversed
+  order of U+1F600 and U+E000 in Jackson version qualifiers (#922).
+
 ## 0.11.0 - candidate
 
 ### Added

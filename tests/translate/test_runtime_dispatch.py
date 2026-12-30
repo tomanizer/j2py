@@ -25,7 +25,17 @@ from j2py.translate.runtime import (
     _j2py_string_value,
     overloaded,
 )
-from j2py.translate.runtime.j2py_runtime import _j2py_monitor_registry
+from j2py.translate.runtime.j2py_runtime import _j2py_monitor_registry, _j2py_utf16_compare
+
+
+def test_utf16_comparator_uses_first_different_unit_then_length() -> None:
+    assert _j2py_utf16_compare("😀", "\ue000") == -1987
+    assert _j2py_utf16_compare("alpha", "zeta") == -25
+    assert _j2py_utf16_compare("prefix😀", "prefix") == 2
+    assert _j2py_utf16_compare("\ud83d\ude00", "😀") == 0
+    assert _j2py_utf16_compare("\ud800", "\ud801") == -1
+    with pytest.raises(ValueError):
+        _j2py_utf16_compare("text", None, null_error=ValueError)
 
 
 def test_idiv_truncates_toward_zero() -> None:
