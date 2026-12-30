@@ -11,6 +11,8 @@ from j2py.translate.node_utils import (
     unwrap_parens,
 )
 
+FLOATING_MATH_METHODS = frozenset({"round", "floor", "ceil", "sqrt", "log"})
+
 INTEGRAL_JAVA_TYPES: frozenset[str] = frozenset(
     {
         "Byte",
@@ -25,6 +27,16 @@ INTEGRAL_JAVA_TYPES: frozenset[str] = frozenset(
         "short",
     },
 )
+
+
+def math_round_return_type(source: str) -> str | None:
+    """Only a double selects round(double). Integers widen to float first."""
+    name = source.removeprefix("java.lang.")
+    if name in {"double", "Double"}:
+        return "long"
+    if name in {"float", "Float"} or name in INTEGRAL_JAVA_TYPES:
+        return "int"
+    return None
 
 
 def java_type_of_value(node: JavaNode, ctx: TranslationContext) -> str | None:
@@ -139,11 +151,41 @@ def _method_invocation_java_return_type(node: JavaNode, ctx: TranslationContext)
     )
 
     name = node.child_by_field("name")
-    if name is None or name.text != "get":
+    arguments = node.child_by_field("arguments")
+    if name is None or arguments is None:
         return None
+    method_name = name.text
     receiver = node.child_by_field("object")
-    args = node.child_by_field("arguments")
-    if receiver is None or args is None or sum(not is_comment(a) for a in args.named_children) != 1:
+    if ctx.expression_aliases and method_name in FLOATING_MATH_METHODS:
+        # The mapper can compare the result with a long or use it in signed arithmetic.
+        if receiver is None:
+            if ctx.static_method_imports.get(method_name) != f"java.lang.Math.{method_name}":
+                return None
+        elif receiver.text == "Math":
+            bindings = ctx.name_resolver.bindings
+            if (
+                "Math" in bindings.file_type_paths
+                or bindings.java_type_imports.get("Math", "java.lang.Math") != "java.lang.Math"
+                or java_type_of_value(receiver, ctx)
+            ):
+                return None
+        elif receiver.text != "java.lang.Math":
+            return None
+        if method_name != "round":
+            return "double"
+        args = [arg for arg in arguments.named_children if not is_comment(arg)]
+        if len(args) != 1:
+            return None
+        arg = unwrap_parens(args[0])
+        source = java_expression_type(arg, ctx)
+        if source:
+            return math_round_return_type(source)
+        if arg.type in {"binary_expression", "field_access"} and java_integral_width(arg, ctx):
+            return "int"
+        return None
+    if method_name != "get" or receiver is None:
+        return None
+    if sum(not is_comment(a) for a in arguments.named_children) != 1:
         return None
     java_receiver_type = java_expression_type(receiver, ctx)
     if java_receiver_type is None:
@@ -250,6 +292,10 @@ def reference_type_name(
     name: str, ctx: TranslationContext, *, scope: str | None = None
 ) -> str | None:
     """Distinguish implicit java.lang names from imports and lexically visible classes."""
+    element = java_type_strip_one_array_dimension(name)
+    if element is not None:
+        resolved = reference_type_name(element, ctx, scope=scope)
+        return f"{resolved}[]" if resolved else None
     if "." in name:
         return name
     bindings = ctx.name_resolver.bindings
@@ -260,14 +306,35 @@ def reference_type_name(
         while owner:
             if name in bindings.type_parameters.get((owner, ""), set()):
                 return None
-            nested = f"{owner}.{name}"
-            if nested in bindings.declared_classes:
-                return nested
+            for current in bindings.type_hierarchy(owner):
+                nested = f"{current}.{name}"
+                if nested in bindings.declared_classes:
+                    return nested
             owner = owner.rpartition(".")[0]
     if name in bindings.compilation_unit_types:
         return name
     if name in bindings.java_type_imports:
         return bindings.java_type_imports[name]
+    if "java.util" in bindings.wildcard_packages and name in {
+        "Map",
+        "HashMap",
+        "LinkedHashMap",
+        "TreeMap",
+        "SortedMap",
+        "NavigableMap",
+        "WeakHashMap",
+        "IdentityHashMap",
+        "EnumMap",
+        "Hashtable",
+    }:
+        return f"java.util.{name}"
+    if "java.util.concurrent" in bindings.wildcard_packages and name in {
+        "ConcurrentMap",
+        "ConcurrentHashMap",
+        "ConcurrentNavigableMap",
+        "ConcurrentSkipListMap",
+    }:
+        return f"java.util.concurrent.{name}"
     # An explicit static import of an unknown member is registered as both
     # a field and a method. It may instead name a nested type.
     if name in bindings.static_field_aliases and name in bindings.static_method_imports:
@@ -292,6 +359,22 @@ def _reference_in_declaration_scope(
         if container is None:
             break
         source = unwrap_parens(container)
+    if (
+        source.type == "identifier"
+        and ctx.containing_class_name
+        and source.text in ctx.class_field_java_types
+        and source.text not in ctx.param_names | ctx.local_names
+        and source.text not in ctx.expression_aliases
+    ):
+        bindings = ctx.name_resolver.bindings
+        field = bindings.lexical_field(ctx.containing_class_name, source.text)
+        if field:
+            owner, member, _ = field
+            if node.type == "identifier":
+                java_type = member.java_type
+            if java_type in bindings.type_parameters.get((owner, ""), set()):
+                return java_type
+            return reference_type_name(java_type, ctx, scope=owner)
     if source.type == "field_access":
         target = source.child_by_field("object")
         if target is not None and target.type != "this":
@@ -309,6 +392,19 @@ def resolved_reference_type(node: JavaNode, ctx: TranslationContext) -> str | No
     node = unwrap_parens(node)
     if node.type == "string_literal":
         return "java.lang.String"
+    if node.type == "array_creation_expression":
+        base = node.child_by_field("type")
+        if base:
+            dims = sum(
+                len(part.children_by_type("["))
+                for part in node.children_by_type("dimensions", "dimensions_expr")
+            )
+            return reference_type_name(base.text + "[]" * dims, ctx)
+    if node.type == "array_access":
+        array = node.child_by_field("array")
+        array_type = resolved_reference_type(array, ctx) if array else None
+        if array_type and array_type.endswith("[]"):
+            return java_type_strip_one_array_dimension(array_type)
     if node.type == "binary_expression":
         op = node.child_by_field("operator")
         if op and op.text == "+":
@@ -329,6 +425,10 @@ def resolved_reference_type(node: JavaNode, ctx: TranslationContext) -> str | No
         return choices.pop() if len(choices) == 1 else None
     java_type = java_expression_type(node, ctx)
     if java_type is not None:
+        # A spread parameter stores its element type for overload selection.
+        # Within the method body it denotes the array, including a null array.
+        if node.type == "identifier" and node.text in ctx.spread_param_names:
+            java_type += "[]"
         return _reference_in_declaration_scope(node, java_type, ctx)
     if node.type != "method_invocation":
         return None

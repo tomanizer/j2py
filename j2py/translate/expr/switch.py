@@ -79,17 +79,22 @@ def _translate_switch_expression(node: JavaNode, ctx: TranslationContext) -> str
     return expression
 
 
-def conditional_operand(expression: str) -> str:
-    """Parenthesize an operand of ``x if c else y`` that would absorb what follows it.
+def conditional_operand(expression: str, *, joined_by_and: bool = False) -> str:
+    """Parenthesize a conditional operand that would absorb what follows it.
 
     A lambda or another conditional before ``if`` or ``else`` takes in the rest of the
-    expression, which silently changes the result. The final operand needs no parentheses.
+    expression, which silently changes the result. A comprehension filter also
+    needs parentheses around a conditional, and around a disjunction when
+    combining multiple predicates with ``and``.
     """
     try:
         parsed = ast.parse(expression, mode="eval").body
     except SyntaxError:
         return expression
-    if isinstance(parsed, (ast.Lambda, ast.IfExp)) and parsed.col_offset == 0:
+    disjunction = isinstance(parsed, ast.BoolOp) and isinstance(parsed.op, ast.Or)
+    if parsed.col_offset == 0 and (
+        isinstance(parsed, (ast.Lambda, ast.IfExp)) or (joined_by_and and disjunction)
+    ):
         return f"({expression})"
     return expression
 

@@ -25,6 +25,10 @@ public class OuterThisCapture {
         public String owner() {
             return OuterThisCapture.this.name;
         }
+
+        public int compareOwner(String other) {
+            return name.compareTo(other);
+        }
     }
 
     public InnerTask createInner() {

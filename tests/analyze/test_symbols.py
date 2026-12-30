@@ -31,6 +31,12 @@ def test_extract_hello_world_symbols():
     assert "count" in field_names
 
 
+def test_field_symbols_keep_separate_modifiers() -> None:
+    parsed = parse_source('class Outer { private static final String label = "text"; }')
+    label = extract_symbols(parsed).classes[0].fields[0]
+    assert label.is_static and label.is_final
+
+
 def test_nested_declarations_are_inner_class_symbols() -> None:
     parsed = parse_source(
         """

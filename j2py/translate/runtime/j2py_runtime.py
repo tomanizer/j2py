@@ -28,6 +28,7 @@ from __future__ import annotations
 import builtins
 import inspect
 import math
+import struct
 import threading
 import weakref
 from collections.abc import Callable, Iterable, Iterator, MutableSet, Sequence
@@ -56,17 +57,27 @@ __all__ = [
     "_j2py_arraycopy",
     "_j2py_decode_int",
     "_j2py_signed",
+    "_j2py_int_to_float",
+    "_j2py_float32",
+    "_j2py_round",
+    "_j2py_floor",
+    "_j2py_ceil",
+    "_j2py_log",
+    "_j2py_sqrt",
+    "_j2py_unbox",
     "_j2py_is_char",
     "_j2py_utf16_length",
     "_j2py_utf16_char",
     "_j2py_compare_to",
     "_j2py_utf16_compare",
+    "_j2py_index_of",
     "_j2py_utf16_point",
     "_j2py_utf16_slice",
     "_j2py_index",
     "_j2py_idiv",
     "_j2py_irem",
     "_j2py_int_text",
+    "_j2py_integer_compare",
     "_j2py_long_hash_code",
     "_j2py_monitor",
     "_j2py_null_varargs",
@@ -430,6 +441,32 @@ def _j2py_compare_to(
     return int(left.compare_to(right) if snake_case else left.compareTo(right))
 
 
+def _j2py_index_of(
+    value: str,
+    needle: str | int,
+    start: int | str = 0,
+    *,
+    null_error: type[Exception] = AttributeError,
+) -> int:
+    """Find a Java substring or code point at a UTF-16 unit boundary."""
+    if start is None:
+        raise null_error("cannot unbox null")
+    if isinstance(start, str):
+        start = ord(start)
+    data = _utf16_bytes(value, null_error)
+    if isinstance(needle, int):
+        if not 0 <= needle <= 0x10FFFF:
+            return -1
+        needle = chr(needle)
+    target = _utf16_bytes(needle, null_error)
+    offset = min(max(0, start) * 2, len(data))
+    position = data.find(target, offset)
+    while position >= 0 and position % 2:
+        # A byte match spanning two adjacent code units is not a Java match.
+        position = data.find(target, position + 1)
+    return position // 2
+
+
 def _j2py_utf16_slice(
     value: str, start: int, end: int | None = None, *, null_error: type[Exception] = AttributeError
 ) -> str:
@@ -455,6 +492,72 @@ def _j2py_utf16_point(
         raise IndexError("string index out of range")
     # Decode at most two units so a valid pair combines, even next to a lone surrogate.
     return ord(data[index * 2 : index * 2 + 4].decode("utf-16-le", errors="surrogatepass")[0])
+
+
+def _j2py_unbox(value: _T | None, *, null_error: type[Exception] = AttributeError) -> _T:
+    """Java rejects null before invoking a method with a primitive argument."""
+    if value is None:
+        raise null_error("cannot unbox null")
+    return value
+
+
+def _j2py_int_to_float(value: int) -> float:
+    """Widen an integral Java argument to binary32, rounding once to nearest even."""
+    shift = value.bit_length() - 24
+    if shift <= 0:
+        return float(value)
+    step = 1 << shift
+    significand, remainder = divmod(value, step)
+    if 2 * remainder > step or (2 * remainder == step and significand % 2 == 1):
+        significand += 1
+    return float(significand * step)
+
+
+def _j2py_float32(value: float) -> float:
+    """Cast a computed number to Java float without a double rounding step."""
+    if isinstance(value, int):
+        return _j2py_int_to_float(value)
+    try:
+        return float(struct.unpack(">f", struct.pack(">f", value))[0])
+    except OverflowError:
+        return math.copysign(math.inf, value)
+
+
+def _j2py_round(value: float, bits: int) -> int:
+    """Math.round(float) returns int, Math.round(double) returns long."""
+    if math.isnan(value):
+        return 0
+    limit = 1 << (bits - 1)
+    if value >= limit:
+        return limit - 1
+    if value <= -limit:
+        return -limit
+    # Adding 0.5 first loses the distinction between 0.5 and its predecessor.
+    numerator, denominator = value.as_integer_ratio()
+    whole, remainder = divmod(numerator, denominator)
+    return whole + int(2 * remainder >= denominator)
+
+
+def _j2py_floor(value: float) -> float:
+    """Keep the double return type, negative zero, infinity and NaN."""
+    if not math.isfinite(value) or value == 0:
+        return float(value)
+    return float(math.floor(value))
+
+
+def _j2py_ceil(value: float) -> float:
+    """A negative fraction between -1 and 0 rounds up to negative zero."""
+    return -_j2py_floor(-value)
+
+
+def _j2py_log(value: float) -> float:
+    if value == 0:
+        return -math.inf
+    return math.nan if value < 0 else math.log(value)
+
+
+def _j2py_sqrt(value: float) -> float:
+    return math.nan if value < 0 else math.sqrt(value)
 
 
 def _j2py_signed(value: int, bits: int, *, checked: bool = False) -> int:
@@ -521,6 +624,17 @@ def _j2py_int_text(
     return format(number & ((1 << bits) - 1), spec)
 
 
+def _j2py_integer_compare(
+    left: int | str, right: int | str, *, null_error: type[Exception] = AttributeError
+) -> int:
+    """Compare promoted integer arguments, unboxing only when a comparison runs."""
+    if left is None or right is None:
+        raise null_error("cannot unbox null")
+    a = ord(left) if isinstance(left, str) else left
+    b = ord(right) if isinstance(right, str) else right
+    return (a > b) - (a < b)
+
+
 def _j2py_long_hash_code(value: int) -> int:
     """Return Java ``Long.hashCode(long)`` for a Python integer value."""
     value &= 0xFFFFFFFFFFFFFFFF
@@ -584,13 +698,24 @@ def _j2py_to_string(value: object, *, null_error: type[Exception] = AttributeErr
     return str(value)
 
 
-def _j2py_string_value(value: Any) -> str:
-    """Return Java ``String.valueOf(Object)`` null-safe string conversion."""
+def _j2py_string_value(value: Any, *, array_as_object: bool = False) -> str:
+    """Convert a Java value without mistaking an array passed as Object for char[]."""
+    if array_as_object and value is not None:
+        __j2py_todo__("String.valueOf(Object) needs JVM array identity")
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, list) and all(isinstance(item, str) for item in value):
         return "".join(value)
     return "null" if value is None else str(value)
+
+
+def _j2py_format_first(values: Sequence[str | None] | None) -> str:
+    """A literal %s consumes the first vararg. A null array supplies a null value."""
+    if values is None:
+        return "null"
+    if not values:
+        raise ValueError("missing argument for %s")
+    return _j2py_string_value(values[0])
 
 
 def _j2py_string_join(

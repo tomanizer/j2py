@@ -1,4 +1,4 @@
-import java.util.Map;
+import java.util.*;
 
 public final class StringCompare {
     private String label;
@@ -19,8 +19,16 @@ public final class StringCompare {
         return String.format("%s", value).compareTo(other);
     }
 
+    public static int formattedArray(String[] values, String other) {
+        return String.format("%s", values).compareTo(other);
+    }
+
     public static int joined(String[] values, String other) {
         return String.join(",", values).compareTo(other);
+    }
+
+    public static int joinedLookup(Map<String, String> m, String other) {
+        return String.join(",", m.get("k")).compareTo(other);
     }
 
     public static int fromMap(Map<String, String> values, String other) {

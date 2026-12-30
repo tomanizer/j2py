@@ -19,7 +19,10 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from j2py.config.loader import ConfigLoader
+from j2py.llm.harvest import harvest_records_path, load_harvest_records
 from j2py.pipeline import translate_file
 from tests.translate.skeleton.helpers import translate_source, translate_source_with_diagnostics
 
@@ -42,8 +45,15 @@ def _write_java(tmp_path: Path, source: str, filename: str = "Main.java") -> Pat
 # ---------------------------------------------------------------------------
 
 
-def test_pipeline_invokes_llm_for_unhandled_constructs(tmp_path: Path) -> None:
+def test_pipeline_invokes_llm_for_unhandled_constructs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """translate_file with use_llm=True calls translate_with_llm when coverage < 1.0."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("J2PY_LLM_HARVEST", "1")
+    log = harvest_records_path()
+    assert log.is_relative_to(tmp_path)
+
     java = """\
 public class Probe {
     public void value() {
@@ -66,6 +76,8 @@ public class Probe {
     assert result.used_llm, "LLM should have been invoked for labeled_statement"
     mock_llm.assert_called_once()
     assert result.python_source == cassette
+    assert not (tmp_path / ".j2py" / "harvest").exists()
+    assert [row["source_path"] for row in load_harvest_records(log)] == [str(path)]
 
 
 def test_pipeline_passes_skeleton_to_llm(tmp_path: Path) -> None:

@@ -179,9 +179,7 @@ def test_method_reference_static_field_dependency_is_deferred_in_order() -> None
         "Version.INCREMENT_ORDER = Comparator(Version.compare_to_ignore_build_metadata)",
     ) < python_source.index("Version.PRECEDENCE_ORDER = Version.INCREMENT_ORDER.reversed()")
     assert deferred.strip() == "Version.PRECEDENCE_ORDER = Version.INCREMENT_ORDER.reversed()"
-    assert_module_executes(python_source)
-    namespace: dict[str, object] = {}
-    exec(compile(python_source, "<translated>", "exec"), namespace)
+    namespace = assert_module_executes(python_source)
     version = namespace["Version"]()
     assert namespace["Version"].INCREMENT_ORDER.compare(version, version) == 0  # type: ignore[attr-defined]
     assert namespace["Version"].PRECEDENCE_ORDER.compare(version, version) == 0  # type: ignore[attr-defined]

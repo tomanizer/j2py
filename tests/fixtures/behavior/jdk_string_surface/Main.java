@@ -1,5 +1,4 @@
-import java.util.HashMap;
-import java.util.Map;
+import java.util.*;
 
 public class Main {
     String normalize(String raw) {
@@ -34,8 +33,20 @@ public class Main {
         return String.format("%s", value).compareTo(other);
     }
 
+    static int formattedArray(String[] values, String other) {
+        return String.format("%s", values).compareTo(other);
+    }
+
+    static int joinedValues(String other, String... values) {
+        return String.join(".", values).compareTo(other);
+    }
+
     static int joined(String[] values, String other) {
         return String.join(",", values).compareTo(other);
+    }
+
+    static int joinedLookup(Map<String, String> m, String other) {
+        return String.join(",", m.get("k")).compareTo(other);
     }
 
     static int fromMap(Map<String, String> values, String other) {
@@ -66,6 +77,11 @@ public class Main {
         System.out.println(formatted("\uD83D\uDE00", "\uE000"));
         System.out.println(joined(new String[] {"alpha", "zeta"}, "alpha,alpha"));
         System.out.println(formatted(null, "null"));
+        System.out.println(formattedArray(new String[]{"alpha", "1"}, "alpha"));
+        System.out.println(formattedArray(new String[]{null, "1"}, "null"));
+        System.out.println(formattedArray(null, "null"));
+        System.out.println(joinedValues("alpha.1", "alpha", "1"));
+        System.out.println(joinedValues("null", (String) null));
         System.out.println(joined(new String[] {"a", null, "b"}, "a,null,b"));
         try {
             joined(null, "other");
@@ -73,6 +89,7 @@ public class Main {
             System.out.println("null elements array");
         }
         Map<String, String> names = new HashMap<>();
+        System.out.println(joinedLookup(names, "null"));
         try {
             fromMap(names, "\uE000");
         } catch (NullPointerException expected) {

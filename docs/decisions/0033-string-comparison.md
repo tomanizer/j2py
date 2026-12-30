@@ -1,7 +1,7 @@
 # ADR 0033 — Exact UTF-16 differences for String.compareTo
 
 **Date:** 2026-12-30
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 
@@ -44,15 +44,21 @@ including isolated surrogates. Subtract the first unequal unsigned code
 units. If one string is a prefix of the other, subtract their code-unit
 lengths. Equal sequences yield zero.
 
-Resolve a field or return type in its declaring class. A field may be
-nullable in the generated Python. Both helper arguments accept this
+Resolve a field or return type in its declaring class. Check inherited
+member types before imports. An implicit outer field needs a captured
+enclosing instance. If none is available, report the comparison for
+review and stop only if that field is read. Keep existing constructor
+signatures. A field may be nullable in the generated Python. Both
+helper arguments accept this
 annotation and check for null at runtime. Preserve the Java wrapper
 type inferred for a `var` local. A local, field or parameter can shadow
 a nested type name while the explicit qualified name still names the type.
 
-A lexical type parameter named `String` and a statically imported nested type can shadow
-the JDK class. Preserve the Java type in pattern bindings and report
-unresolved imports or ambiguous generic members as gaps.
+A lexical type parameter named `String` and a statically imported nested
+type can shadow the JDK class. A local method takes precedence over an
+imported static factory of the same name. Preserve the Java type in
+pattern bindings and report unresolved imports or ambiguous generic
+members as gaps.
 
 Keep project method dispatch for user-defined comparisons, including a
 project class named `String`. Keep the existing sign comparison for known
@@ -72,10 +78,13 @@ allocates two temporary UTF-16 buffers. Receiver recognition depends on
 available declarations and known calls. The translator cannot infer every
 runtime implementation of `Comparable`.
 
-For the literal format `"%s"` with one String argument, render null as
-`"null"`. A null element of `String.join` also contributes `"null"`. A
-null delimiter or elements array throws. General Formatter patterns
-and locale-specific formatting retain their existing limitations.
+For the literal format `"%s"`, a String array supplies the first
+argument. A null argument or null array renders as `"null"`. An empty
+array raises `ValueError` for the missing argument. A null element
+of `String.join` also contributes `"null"`. A null delimiter or elements
+array throws. Keep varargs as arrays inside the method body. General
+Formatter patterns and locale-specific formatting retain their existing
+limitations.
 
 The guarded qualifier probe now runs in the regular suite. Exact-value
 checks on the original Jackson class supplement the upstream ordering tests.

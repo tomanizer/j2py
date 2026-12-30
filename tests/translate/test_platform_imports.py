@@ -237,7 +237,7 @@ def test_implicit_java_lang_type_does_not_become_same_package_import() -> None:
 
     ast.parse(result.source)
     assert "from com.example.Integer import Integer" not in result.source
-    assert "return (left > right) - (left < right)" in result.source
+    assert "return ((left > right) - (left < right))" in result.source
 
 
 def test_implicit_java_lang_jdk_calls_do_not_become_same_package_imports() -> None:
@@ -421,9 +421,13 @@ def test_anonymous_comparator_fixture_has_no_bogus_platform_imports() -> None:
     assert "class _J2pyAnonymous1:" in result.source
     assert "class _J2pyAnonymous1(Comparator):" not in result.source
     assert (
-        "return (_j2py_utf16_length(a) > _j2py_utf16_length(b)) - "
-        "(_j2py_utf16_length(a) < _j2py_utf16_length(b))"
-    ) in result.source
+        "return _j2py_integer_compare(_j2py_utf16_length(a), _j2py_utf16_length(b))"
+        in result.source
+    )
+    compare = assert_module_executes(result.source)["AnonymousComparator"]().by_length().compare
+    assert compare("😀", "ab") == 0
+    assert compare("😀", "a") == 1
+    assert compare("a", "abcd") == -1
 
 
 @pytest.mark.parametrize(
