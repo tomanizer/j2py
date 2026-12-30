@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from j2py_runtime import (
+    _j2py_int_text,
     _j2py_string_join,
     _j2py_string_value,
     _j2py_to_string,
@@ -33,6 +34,14 @@ class StringCompare:
     @staticmethod
     def joined(values: list[str], other: str) -> int:
         return _j2py_utf16_compare(_j2py_string_join(",", values), other)
+
+    @staticmethod
+    def from_map(values: dict[str, str], other: str) -> int:
+        return _j2py_utf16_compare(values.get("key"), other)
+
+    @staticmethod
+    def hex_difference(n: int, other: str) -> int:
+        return _j2py_utf16_compare(_j2py_int_text(n, 64, 'x'), other)
 
     @staticmethod
     def characters(left: str, right: str) -> int:

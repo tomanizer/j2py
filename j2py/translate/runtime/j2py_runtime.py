@@ -66,6 +66,7 @@ __all__ = [
     "_j2py_index",
     "_j2py_idiv",
     "_j2py_irem",
+    "_j2py_int_text",
     "_j2py_long_hash_code",
     "_j2py_monitor",
     "_j2py_null_varargs",
@@ -504,6 +505,20 @@ def _j2py_irem(left: int, right: int) -> int:
     """Integer remainder has the dividend's sign, including for long values."""
     magnitude = abs(left) % abs(right)
     return -magnitude if left < 0 else magnitude
+
+
+def _j2py_int_text(
+    value: int | str | None, bits: int, spec: str, *, null_error: type[Exception] = AttributeError
+) -> str:
+    """Unbox an integral argument before a JDK string conversion."""
+    if value is None:
+        raise null_error("null integral argument")
+    number = ord(value) if isinstance(value, str) else value
+    if spec == "c":
+        return chr(number)
+    if spec == "d":
+        return str(number)
+    return format(number & ((1 << bits) - 1), spec)
 
 
 def _j2py_long_hash_code(value: int) -> int:

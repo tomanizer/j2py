@@ -11,6 +11,7 @@ from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.access import _checked_read
 from j2py.translate.expr.types import infer_expression_py_type
 from j2py.translate.java_types import (
+    INTEGRAL_TEXT_FORMATS,
     is_integral_java_type,
     is_type_parameter,
     java_expression_type,
@@ -52,11 +53,20 @@ def translate_known_static_method_invocation(
     ctx: TranslationContext,
 ) -> str | None:
     receiver = _receiver_simple_name(raw_receiver)
-    if receiver in {"String", "Character"}:
+    conversion = INTEGRAL_TEXT_FORMATS.get((f"java.lang.{receiver}", method_name))
+    if receiver in {"String", "Character"} or conversion is not None:
         target = node.child_by_field("object")
         owner = resolved_reference_type(target, ctx) if target is not None else None
         if (owner or reference_type_name(raw_receiver, ctx)) != f"java.lang.{receiver}":
             return None
+    if conversion is not None and len(args) == 1:
+        bits, spec = conversion
+        primitive = java_expression_type(arg_nodes[0], ctx) if arg_nodes else None
+        if spec == "d" and primitive in {"byte", "short", "int", "long"}:
+            return f"str({args[0]})"
+        if spec == "c" and primitive == "char":
+            return f"str({args[0]})"
+        return _checked_read(node, "_j2py_int_text", [args[0], str(bits), repr(spec)], ctx)
     translator = _STATIC_CALL_TRANSLATORS.get(receiver)
     if translator is None:
         return None
@@ -186,8 +196,6 @@ def _translate_character_static_call(
 ) -> str | None:
     if method_name == "valueOf" and len(args) == 1:
         return args[0]
-    if method_name == "toString" and len(args) == 1:
-        return f"str({args[0]})"
     case_conversion = _translate_character_case_conversion(method_name, arg_nodes, args, ctx)
     if case_conversion is not None:
         return case_conversion
@@ -703,18 +711,20 @@ def _translate_compare_to_call(
     }:
         # Preserve the numeric comparison while evaluating computed operands once.
         return f"(lambda a, b: (a > b) - (a < b))({receiver}, {args})"
-    if java_type and _erased_comparable(target, java_type, ctx):
+    unresolved = java_type in {None, "var"} and target.type not in {"this", "super"}
+    if unresolved:
+        ctx.diagnostics.record(node, supported=False, reason="unresolved compareTo receiver type")
+    elif java_type and _erased_comparable(target, java_type, ctx):
         ctx.diagnostics.warn(
             node, reason="verify erased Comparable dispatch and numeric wrapper width"
         )
-        operands = [receiver, *arg_expressions]
-        if not ctx.cfg.snake_case_methods:
-            operands.append("snake_case=False")
-        return _checked_read(node, "_j2py_compare_to", operands, ctx)
-    if java_type in {None, "var"} and target.type not in {"this", "super"}:
-        ctx.diagnostics.record(node, supported=False, reason="unresolved compareTo receiver type")
-    # A project class may define any ordering. Use its translated method.
-    return None
+    else:
+        # A project class may define any ordering. Use its translated method.
+        return None
+    operands = [receiver, *arg_expressions]
+    if not ctx.cfg.snake_case_methods:
+        operands.append("snake_case=False")
+    return _checked_read(node, "_j2py_compare_to", operands, ctx)
 
 
 def _translate_math_call(
@@ -754,12 +764,6 @@ def _translate_integer_call(
     if method_name == "decode" and len(args) == 1:
         ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_decode_int")
         return f"_j2py_decode_int({args[0]})"
-    if method_name == "toString" and len(args) == 1:
-        return f"str({args[0]})"
-    if method_name == "toBinaryString" and len(args) == 1:
-        return f"format({args[0]}, 'b')"
-    if method_name == "toHexString" and len(args) == 1:
-        return f"format({args[0]}, 'x')"
     return None
 
 

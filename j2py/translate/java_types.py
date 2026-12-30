@@ -132,26 +132,33 @@ def java_expression_type(node: JavaNode, ctx: TranslationContext) -> str | None:
 
 
 def _method_invocation_java_return_type(node: JavaNode, ctx: TranslationContext) -> str | None:
-    from j2py.translate.node_utils import first_child_by_type
+    from j2py.translate.member_resolution import java_type_shape
     from j2py.translate.rules.types import (
         is_list_like_java_type,
         java_element_type_from_java_container,
     )
 
-    args_node = first_child_by_type(node, "argument_list")
-    named = node.named_children
-    if args_node is None or args_node not in named:
+    name = node.child_by_field("name")
+    if name is None or name.text != "get":
         return None
-    args_index = named.index(args_node)
-    method_name = named[args_index - 1].text
-    receiver_nodes = named[: args_index - 1]
-    if method_name != "get" or not receiver_nodes:
+    receiver = node.child_by_field("object")
+    args = node.child_by_field("arguments")
+    if receiver is None or args is None or sum(not is_comment(a) for a in args.named_children) != 1:
         return None
-    java_receiver_type = java_expression_type(receiver_nodes[0], ctx)
+    java_receiver_type = java_expression_type(receiver, ctx)
     if java_receiver_type is None:
         return None
     if is_list_like_java_type(java_receiver_type):
         return java_element_type_from_java_container(java_receiver_type) or java_receiver_type
+
+    # Only a JDK Map<K, V> establishes get(Object) -> V. A project map can
+    # have a different get signature even when its name and arity coincide.
+    raw = java_receiver_type.partition("<")[0].strip()
+    owner = _reference_in_declaration_scope(receiver, raw, ctx)
+    if owner and owner.rpartition(".")[0] in {"java.util", "java.util.concurrent"}:
+        shape = java_type_shape(java_receiver_type, ctx.cfg)
+        if shape.category == "map" and len(shape.type_args) == 2:
+            return shape.type_args[1].raw.removeprefix("? extends ")
     return None
 
 
@@ -205,6 +212,18 @@ def field_access_java_type(node: JavaNode, ctx: TranslationContext) -> str | Non
     if type_fields is None:
         return None
     return type_fields.get(field_name)
+
+
+# Single-argument JDK conversions. Binary and hex use the unsigned bit pattern.
+INTEGRAL_TEXT_FORMATS = {
+    ("java.lang.Integer", "toString"): (32, "d"),
+    ("java.lang.Integer", "toBinaryString"): (32, "b"),
+    ("java.lang.Integer", "toHexString"): (32, "x"),
+    ("java.lang.Long", "toString"): (64, "d"),
+    ("java.lang.Long", "toBinaryString"): (64, "b"),
+    ("java.lang.Long", "toHexString"): (64, "x"),
+    ("java.lang.Character", "toString"): (32, "c"),
+}
 
 
 BOXED_JAVA_TYPES = frozenset(
@@ -263,6 +282,28 @@ def reference_type_name(
     return name
 
 
+def _reference_in_declaration_scope(
+    node: JavaNode, java_type: str, ctx: TranslationContext
+) -> str | None:
+    """Resolve array and collection types in the scope that declared the container."""
+    source = unwrap_parens(node)
+    while source.type in {"array_access", "method_invocation"}:
+        container = source.child_by_field("array" if source.type == "array_access" else "object")
+        if container is None:
+            break
+        source = unwrap_parens(container)
+    if source.type == "field_access":
+        target = source.child_by_field("object")
+        if target is not None and target.type != "this":
+            scope = resolved_reference_type(target, ctx)
+            if not scope:
+                return None
+            return reference_type_name(java_type, ctx, scope=scope.partition("<")[0])
+    if is_type_parameter(node, java_type):
+        return java_type
+    return reference_type_name(java_type, ctx)
+
+
 def resolved_reference_type(node: JavaNode, ctx: TranslationContext) -> str | None:
     """Resolve a Java comparison receiver before Python collapses types such as char and String."""
     node = unwrap_parens(node)
@@ -288,26 +329,7 @@ def resolved_reference_type(node: JavaNode, ctx: TranslationContext) -> str | No
         return choices.pop() if len(choices) == 1 else None
     java_type = java_expression_type(node, ctx)
     if java_type is not None:
-        # Array indexing and List.get retain the declaration scope of their
-        # element type. A nested String belongs to the field's owner, not the caller.
-        source = node
-        while source.type in {"array_access", "method_invocation"}:
-            container = source.child_by_field(
-                "array" if source.type == "array_access" else "object"
-            )
-            if container is None:
-                break
-            source = unwrap_parens(container)
-        if source.type == "field_access":
-            target = source.child_by_field("object")
-            if target is not None and target.type != "this":
-                scope = resolved_reference_type(target, ctx)
-                if not scope:
-                    return None
-                return reference_type_name(java_type, ctx, scope=scope.partition("<")[0])
-        if is_type_parameter(node, java_type):
-            return java_type
-        return reference_type_name(java_type, ctx)
+        return _reference_in_declaration_scope(node, java_type, ctx)
     if node.type != "method_invocation":
         return None
 
@@ -336,6 +358,8 @@ def resolved_reference_type(node: JavaNode, ctx: TranslationContext) -> str | No
         "toUpperCase",
     }:
         return owner
+    if arity == 1 and (owner, name.text) in INTEGRAL_TEXT_FORMATS:
+        return "java.lang.String"
     if name.text == "valueOf" and owner in BOXED_JAVA_TYPES:
         return owner
     bindings = ctx.name_resolver.bindings

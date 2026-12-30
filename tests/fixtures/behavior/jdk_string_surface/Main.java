@@ -1,3 +1,6 @@
+import java.util.HashMap;
+import java.util.Map;
+
 public class Main {
     String normalize(String raw) {
         return raw.trim().toLowerCase().replace(" ", "-");
@@ -35,6 +38,14 @@ public class Main {
         return String.join(",", values).compareTo(other);
     }
 
+    static int fromMap(Map<String, String> values, String other) {
+        return values.get("key").compareTo(other);
+    }
+
+    static int hexDifference(long n, String other) {
+        return Long.toHexString(n).compareTo(other);
+    }
+
     static int characters(Character left, java.lang.Character right) {
         return left.compareTo(right);
     }
@@ -61,6 +72,17 @@ public class Main {
         } catch (NullPointerException expected) {
             System.out.println("null elements array");
         }
+        Map<String, String> names = new HashMap<>();
+        try {
+            fromMap(names, "\uE000");
+        } catch (NullPointerException expected) {
+            System.out.println("missing string value");
+        }
+        System.out.println(Integer.toString(10).compareTo("2"));
+        System.out.println(Long.toString(-20L).compareTo("-1"));
+        System.out.println(Integer.toBinaryString(-1).compareTo("1"));
+        System.out.println(hexDifference(-1L, "f"));
+        System.out.println(Character.toString(128512).compareTo("\uE000"));
         System.out.println(characters('a', 'z'));
         System.out.println(boxed("\uD803".charAt(0), "\uD800".charAt(0)));
         try {

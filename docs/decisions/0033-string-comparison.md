@@ -26,6 +26,13 @@ with the same name keep their own methods. A boxed `java.lang.Character`
 contains one UTF-16 code unit. Reuse the same helper for its `compareTo`
 to preserve the exact difference, including for an isolated surrogate.
 
+For a declared map, resolve the value type of a lookup, including nested
+generic types. A missing or null value is still a null receiver. Recognize
+the single-argument integer and long decimal, binary and hexadecimal string
+factories. Binary and hexadecimal use the unsigned Java bit pattern, even
+when the value is negative. Keep project classes with the same names on
+their own dispatch path.
+
 An explicit no-argument `toString()` returns a Java string. When it forms
 either operand, check its receiver as part of the conversion. A null object
 on the left must throw before evaluating the expression on the right.
@@ -54,8 +61,9 @@ or a project object. Use the same string comparison for a string at runtime
 and invoke the translated method for a project object. An erased numeric
 wrapper uses numeric ordering. Flag the lost width for review because Java
 byte and short comparisons can return a larger difference than their sign.
-Record an unsupported diagnostic for an unresolved receiver and retain the
-method call for review.
+For an unresolved receiver record an unsupported diagnostic. Use the
+same guarded dispatch as for an erased receiver so a runtime string
+still gets exact comparison and a project object keeps its method.
 
 ## Consequences
 

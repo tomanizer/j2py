@@ -1,3 +1,5 @@
+import java.util.Map;
+
 public final class StringCompare {
     private String label;
 
@@ -19,6 +21,14 @@ public final class StringCompare {
 
     public static int joined(String[] values, String other) {
         return String.join(",", values).compareTo(other);
+    }
+
+    public static int fromMap(Map<String, String> values, String other) {
+        return values.get("key").compareTo(other);
+    }
+
+    public static int hexDifference(long n, String other) {
+        return Long.toHexString(n).compareTo(other);
     }
 
     public static int characters(Character left, java.lang.Character right) {

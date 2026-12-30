@@ -414,11 +414,11 @@ def test_static_standard_library_methods_translate_to_python_equivalents() -> No
         "return int(value)",
         "return int(value, 16)",
         'return f"{_j2py_string_value(str(value))}'
-        "{_j2py_string_value(format(value, 'b'))}"
-        "{_j2py_string_value(format(value, 'x'))}\"",
+        "{_j2py_string_value(_j2py_int_text(value, 32, 'b'))}"
+        "{_j2py_string_value(_j2py_int_text(value, 32, 'x'))}\"",
         "return 2**31 - 1",
         "return float(value)",
-        "from j2py_runtime import _j2py_string_value",
+        "from j2py_runtime import _j2py_int_text, _j2py_string_value",
         "return _j2py_string_value(value)",
         'return "%s:%d" % (name, count)',
         "return [first, second]",
@@ -677,11 +677,11 @@ def test_character_case_apis_on_int_code_points_lower_to_chr_ord() -> None:
         ("return Integer.parseInt(text, 16);", "return int(text, 16)"),
         ("return Integer.valueOf(value);", "return int(value)"),
         ("return Integer.toString(left);", "return str(left)"),
-        ("return Integer.toBinaryString(left);", "return format(left, 'b')"),
-        ("return Integer.toHexString(left);", "return format(left, 'x')"),
+        ("return Integer.toBinaryString(left);", "return _j2py_int_text(left, 32, 'b')"),
+        ("return Integer.toHexString(left);", "return _j2py_int_text(left, 32, 'x')"),
         ("return Integer.MAX_VALUE;", "return 2**31 - 1"),
         ("return Character.valueOf(ch);", "return ch"),
-        ("return Character.toString(ch);", "return str(ch)"),
+        ("return Character.toString(ch);", "return _j2py_int_text(ch, 32, 'c')"),
         ("return Character.toLowerCase(left);", "return ord(chr(left).lower())"),
         ("return Long.parseLong(text);", "return int(text)"),
         ("return Double.parseDouble(text);", "return float(text)"),
@@ -2001,6 +2001,67 @@ def test_compare_to_checks_to_string_in_the_selected_operand(expression: str) ->
         compare(True, None)
 
 
+@pytest.mark.parametrize(
+    ("factory", "right", "expected"),
+    [
+        ("Integer.toString(10)", "2", -1),
+        ("java.lang.Integer.toString(10)", "9", -8),
+        ("Long.toString(-20L)", "-1", 1),
+        ("java.lang.Long.toString(10000000000L)", "1", 10),
+        ("Integer.toBinaryString(8)", "1", 3),
+        ("Integer.toHexString(255)", "a", 5),
+        ("Integer.toBinaryString(-1)", "1", 31),
+        ("Integer.toHexString(-1)", "f", 7),
+        ("Long.toBinaryString(-1L)", "1", 63),
+        ("Long.toHexString(-1L)", "f", 15),
+        ("Character.toString('a')", "z", -25),
+        ("Integer.toString('A')", "65", 0),
+        ("Character.toString(65)", "A", 0),
+        ("Character.toString(128512)", "\ue000", -1987),
+    ],
+)
+def test_compare_to_numeric_string_factory(factory: str, right: str, expected: int) -> None:
+    result = translate_source_with_diagnostics(
+        f"class C {{ static int compare(String right) {{ return {factory}.compareTo(right); }} }}"
+    )
+    compare = assert_module_executes(result.source)["C"].compare
+    assert compare(right) == expected
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize("owner", ["Integer", "Long"])
+def test_compare_to_keeps_project_numeric_string_factories(owner: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class C {{
+            static class {owner} {{
+                static String toHexString(int value) {{ return "z"; }}
+            }}
+            static int compare() {{ return {owner}.toHexString(10).compareTo("a"); }}
+        }}
+        """
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["C"].compare() == 25
+
+
+@pytest.mark.parametrize("method", ["toString", "toBinaryString", "toHexString"])
+def test_compare_to_numeric_string_factory_unboxes_the_argument(method: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class C {{
+            static int compare(Integer n) {{ return Integer.{method}(n).compareTo("0"); }}
+        }}
+        """,
+        CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}}),
+    )
+    compare = assert_module_executes(result.source)["C"].compare
+    with pytest.raises(ValueError):
+        compare(None)
+    assert compare(0) == 0
+    assert not result.diagnostics.unhandled
+
+
 def test_compare_to_boolean_object_uses_java_spelling() -> None:
     result = translate_source_with_diagnostics(
         """
@@ -2109,6 +2170,15 @@ def test_compare_to_reports_an_unknown_receiver_and_keeps_project_dispatch() -> 
     )
     subject = assert_module_executes(result.source)["C"]
     assert subject.compare(Factory()) == 17
+
+    class TextFactory:
+        def __init__(self):
+            self.values = iter(["😀", "\ue000"])
+
+        def rank(self):
+            return next(self.values)
+
+    assert subject.compare(TextFactory()) == -1987
 
 
 @pytest.mark.parametrize(
@@ -2820,6 +2890,128 @@ def test_index_of_lowers_to_find() -> None:
     assert "haystack.find(needle, from_)" in python_source
     assert "indexOf" not in python_source
     assert_valid_python(python_source)
+
+
+@pytest.mark.parametrize(
+    ("declaration", "lookup", "values", "expected"),
+    [
+        ("Map<String, String>", 'values.get("key")', {"key": "alpha"}, -1),
+        ("HashMap<Integer, String>", "values.get(1)", {1: "z"}, 24),
+        ("Map<Integer, ? extends String>", "values.get(1)", {1: "z"}, 24),
+        ("java.util.Map<Integer, java.lang.String>", "values.get(1)", {1: "a"}, -1),
+        ("Map<Map<Integer, String>, String>", "values.get(null)", {None: "z"}, 24),
+        ("Map<String, List<String>>", 'values.get("key").get(0)', {"key": ["z"]}, 24),
+        ("Map<String, Map<Integer, String>>", 'values.get("key").get(1)', {"key": {1: "z"}}, 24),
+    ],
+)
+def test_compare_to_map_get_uses_the_declared_value(
+    declaration: str, lookup: str, values: dict[object, object], expected: int
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.Map;
+        import java.util.HashMap;
+        import java.util.List;
+        class C {{
+            static int compare({declaration} values) {{ return {lookup}.compareTo("b"); }}
+        }}
+        """
+    )
+    compare = assert_module_executes(result.source)["C"].compare
+    assert compare(values) == expected
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_map_get_checks_missing_and_null_values() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.Map;
+        class C {
+            static int compare(Map<String, String> values) {
+                return values.get("key").compareTo("\\uE000");
+            }
+            static int number(Map<String, Integer> values) {
+                return values.get("key").compareTo(3);
+            }
+        }
+        """,
+        CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}}),
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare({"key": "😀"}) == -1987
+    assert subject.number({"key": 23}) == 1
+    for values in ({}, {"key": None}):
+        with pytest.raises(ValueError):
+            subject.compare(values)
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_map_get_resolves_the_value_in_its_declaring_class() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.Map;
+        class C {
+            static class Holder {
+                static class String { int compareTo(String other) { return 17; } }
+                Map<Integer, String> values;
+            }
+            static int compare(Holder h, Holder.String other) {
+                return h.values.get(0).compareTo(other);
+            }
+        }
+        """
+    )
+    subject = assert_module_executes(result.source)["C"]
+    holder = subject.Holder()
+    holder.values = {0: subject.Holder.String()}
+    assert subject.compare(holder, subject.Holder.String()) == 17
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_map_get_keeps_a_project_map_method() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.Map;
+        class C {
+            static class Rank { int compareTo(Rank other) { return 17; } }
+            static class Holder {
+                static class Map<K, V> {
+                    Rank value;
+                    Rank get(K key) { return value; }
+                }
+                Map<Integer, String> values;
+            }
+            static int compare(Holder h, Rank other) {
+                return h.values.get(0).compareTo(other);
+            }
+        }
+        """
+    )
+    subject = assert_module_executes(result.source)["C"]
+    holder = subject.Holder()
+    holder.values = subject.Holder.Map()
+    holder.values.value = subject.Rank()
+    assert subject.compare(holder, subject.Rank()) == 17
+
+
+def test_compare_to_map_get_does_not_guess_an_imported_project_value_type() -> None:
+    cfg = CFG.model_copy(deep=True)
+    cfg.import_map["example.Map"] = ""
+    result = translate_source_with_diagnostics(
+        """
+        import example.Map;
+        class C {
+            static class Rank { int compareTo(Rank other) { return 17; } }
+            static int compare(Map<Integer, String> values, Rank other) {
+                return values.get(0).compareTo(other);
+            }
+        }
+        """,
+        cfg,
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare({0: subject.Rank()}, subject.Rank()) == 17
+    assert any("unresolved compareTo" in gap.reason for gap in result.diagnostics.unhandled)
 
 
 def test_map_get_preserves_missing_key_semantics() -> None:
