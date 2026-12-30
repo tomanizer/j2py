@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 from j2py.cli.main import app
@@ -30,6 +31,11 @@ _needs_jdk = pytest.mark.skipif(
 
 def _run(*args: object, command: str = "verify"):
     return CliRunner().invoke(app, [command, *map(str, args)], env={"COLUMNS": "600"})
+
+
+def _visible(output: str) -> str:
+    # Rich may style the two dashes of one CLI option separately in a terminal.
+    return " ".join(Text.from_ansi(output).plain.split())
 
 
 def _preview(source: Path, before: Path, after: Path, *args: object):
@@ -175,7 +181,7 @@ def test_two_matching_revisions_show_two_changed_expectations(tmp_path: Path, mo
         *[c["origin"] for c in method_replay.boundaries(_SIGNATURE)[0][:1]],
     ]
 
-    output = " ".join(result.output.split())
+    output = _visible(result.output)
     assert "2 of 4 expected outcomes changed" in output
     assert "changed Gate.canWrite(boolean,boolean) with (true, false)" in output
     assert "Before: true" in output and "After: false" in output
@@ -227,7 +233,7 @@ def test_translation_defect_is_separate_from_a_changed_expectation(tmp_path: Pat
     assert result.exit_code == 1 and row["status"] == "unchanged"
     assert row["inputs"]["changed"] == 0 and row["after"]["state"] == "divergent"
     assert summary["totals"]["divergent"] == 1
-    assert "Expected outcomes changed: 0. Methods affected: 0." in " ".join(result.output.split())
+    assert "Expected outcomes changed: 0. Methods affected: 0." in _visible(result.output)
 
 
 def test_changed_exceptions_and_input_sets(tmp_path: Path) -> None:
@@ -547,7 +553,7 @@ def test_incremental_preview_shares_gate_record_without_writing_or_running(
 
     result = _preview(source, before, after, "-o", output, "--no-llm", "--no-validate")
     assert result.exit_code == 1, result.output
-    text = " ".join(result.output.split())
+    text = _visible(result.output)
     for item in (
         _SIGNATURE,
         "2 of 4 expected outcomes changed",
@@ -635,10 +641,15 @@ def test_incremental_preview_flags_partial_references_and_bounded_domains(
     assert _only(summary)["reason"] == "comparison-limit"
 
 
+@pytest.mark.parametrize("force_color", [False, True])
 def test_incremental_preview_rejects_incompatible_options_before_loading_or_writing(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, force_color: bool
 ) -> None:
     from j2py import pipeline
+
+    if force_color:
+        monkeypatch.setenv("FORCE_COLOR", "1")
+        monkeypatch.setenv("TERM", "xterm-256color")
 
     def unexpected(*args, **kwargs):
         pytest.fail("invalid options reached config execution, comparison or translation")
@@ -665,7 +676,7 @@ def test_incremental_preview_rejects_incompatible_options_before_loading_or_writ
         ([tmp_path, *preview, *both, "-o", source], "output"),
     ):
         result = _run(*args, command="translate")
-        assert result.exit_code == 2 and message in " ".join(result.output.split()), result.output
+        assert result.exit_code == 2 and message in _visible(result.output), result.output
     for options in (
         ("--llm",),
         ("--llm-provider", "gemini"),
@@ -678,7 +689,7 @@ def test_incremental_preview_rejects_incompatible_options_before_loading_or_writ
         ("--review-report", source),
     ):
         result = _run(tmp_path, *preview, *both, *options, command="translate")
-        assert result.exit_code == 2 and options[0] in result.output, result.output
+        assert result.exit_code == 2 and options[0] in _visible(result.output), result.output
     assert _tree(tmp_path) == original
 
 
@@ -783,7 +794,7 @@ def test_incremental_preview_checks_runtime_without_importing_it(tmp_path: Path)
         assert summary["runtime"] == {"output": str(helper), "status": status, "required": True}
         assert summary["review_reasons"] == ([] if status == "current" else [f"{status}-runtime"])
         result = _preview(source, after, after, "-o", output)
-        assert f"Python runtime ({status})" in result.output
+        assert f"Python runtime ({status})" in _visible(result.output)
         assert _tree(tmp_path) == original
 
 
@@ -1093,4 +1104,4 @@ def test_preview_surfaces_unparsed_files_without_inventing_method_rows(
         assert record["file_errors"] == [] and record["totals"] == summary["totals"]
         assert _only(record)["status"] == "unchanged"
         human = _preview(source, *roots)
-        assert f"Blocked {side}: Broken.java (java-parse-error)" in human.output
+        assert f"Blocked {side}: Broken.java (java-parse-error)" in _visible(human.output)
