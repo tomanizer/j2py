@@ -19,8 +19,9 @@ from j2py.translate.expr.lambdas import (
     is_class_literal_reference,
     translate_class_literal_reference,
 )
-from j2py.translate.name_resolution import scope_from_context
-from j2py.translate.node_utils import unwrap_parens
+from j2py.translate.java_types import FLOATING_MATH_METHODS
+from j2py.translate.name_resolution import has_local_type_before, scope_from_context
+from j2py.translate.node_utils import first_child_by_type, unwrap_parens
 from j2py.translate.rules.naming import translate_field_name, translate_method_name
 from j2py.translate.rules.types import translate_type
 
@@ -48,6 +49,9 @@ class StreamPipelineState:
     current_expr: str
     loops: tuple[StreamLoop, ...]
     post_ops: list[tuple[str, str | None]]
+    # The collector runs the step arguments inside its helper, but the caller
+    # evaluates the stream source before passing it to the helper.
+    step_arguments: tuple[JavaNode, ...]
     # Names a loop variable must not reuse, because a later step can refer to them.
     reserved: frozenset[str]
     element_java_type: str | None = None
@@ -58,12 +62,20 @@ class StreamPipelineState:
     def is_mapped(self) -> bool:
         return self.is_bound or self.current_expr != self.item_name
 
-    def capture_type(self, arg: JavaNode) -> str | None:
-        """Retain the outer element's width when a nested lambda can capture it."""
+    def mapper_type(self, arg: JavaNode) -> str | None:
+        """Keep the source type for captures and type-sensitive mapper calls."""
         body = arg.child_by_field("body")
-        if body is None or not any(body.find_all("lambda_expression")):
+        if body is None:
             return None
-        return self.element_java_type
+        if _stream_parameter_type(arg, None):
+            return self.element_java_type
+        for node in body.find_all("lambda_expression", "method_invocation"):
+            if node.type == "lambda_expression":
+                return self.element_java_type
+            name = node.child_by_field("name")
+            if name and (name.text in FLOATING_MATH_METHODS or name.text == "valueOf"):
+                return self.element_java_type
+        return None
 
     def unused_name(self, stem: str) -> str:
         return _unused_name(stem, self.reserved | {loop.item_name for loop in self.loops})
@@ -100,6 +112,7 @@ def initial_stream_state(
         current_expr=item_name,
         loops=(StreamLoop(item_name, source),),
         post_ops=[],
+        step_arguments=tuple(arg for _, arg in operations if arg is not None),
         reserved=reserved,
         element_java_type=element_java_type,
     )
@@ -236,7 +249,7 @@ def _translate_map_intermediate(
     if bound is None:
         return None
     state = bound
-    mapped = _stream_map_expression(arg, state.item_name, ctx, state.capture_type(arg))
+    mapped = _stream_map_expression(arg, state.item_name, ctx, state.mapper_type(arg))
     if mapped is None:
         return None
     return replace(state, current_expr=mapped)
@@ -366,11 +379,11 @@ def _translate_sorted_intermediate(
     return replace(state, post_ops=[*state.post_ops, ("sorted", key)])
 
 
-def _jdk_comparator_owner(name: str, ctx: TranslationContext) -> bool:
+def _jdk_comparator_owner(node: JavaNode, name: str, ctx: TranslationContext) -> bool:
     """Distinguish a java.lang type from a bound receiver with the same spelling."""
     if name in {"java.lang.Integer", "java.lang.String"}:
         return True
-    if name not in {"Integer", "String"}:
+    if name not in {"Integer", "String"} or has_local_type_before(node, name):
         return False
     resolved = ctx.name_resolver.resolve_identifier(name, scope_from_context(ctx))
     bindings = ctx.name_resolver.bindings
@@ -378,6 +391,8 @@ def _jdk_comparator_owner(name: str, ctx: TranslationContext) -> bool:
     return (
         resolved.kind == "imported_type"
         and name not in bindings.compilation_unit_types
+        and name not in bindings.file_type_paths
+        and bindings.java_type_imports.get(name, f"java.lang.{name}") == f"java.lang.{name}"
         and (imported is None or imported.java_name == f"java.lang.{name}")
     )
 
@@ -389,12 +404,12 @@ def _stream_comparator(
     if arg.type == "method_reference":
         target = arg.named_children[0].text
         method = arg.children[-1].text
-        if not _jdk_comparator_owner(target, ctx):
+        if not _jdk_comparator_owner(arg, target, ctx):
             return None
         if target in {"String", "java.lang.String"} and method == "compareTo":
             comparison = _checked_read(arg, "_j2py_utf16_compare", ["a", "b"], ctx)
         elif target in {"Integer", "java.lang.Integer"} and method == "compare":
-            comparison = "(a > b) - (a < b)"
+            comparison = _checked_read(arg, "_j2py_integer_compare", ["a", "b"], ctx)
         else:
             return None
         return "a", "b", target, comparison
@@ -416,10 +431,18 @@ def _stream_comparator(
     if len(aliases) != 2:
         return None
     left, right = aliases.values()
-    element = state.element_java_type
+    # Both Comparator<T> operands have the same type. An explicit
+    # Comparator<? super T> can select a different overloaded method.
+    element = _stream_parameter_type(arg, state.element_java_type)
     if element is None:
         return None
     body = unwrap_parens(body)
+    # Unbounded shifts and Java's signed shift results can reverse the order.
+    # Defer these keys until the operator rules preserve both width and distance.
+    for binary in body.find_all("binary_expression"):
+        op = binary.child_by_field("operator")
+        if op and op.text in {"<<", ">>", ">>>"}:
+            return None
     # General compareTo lowering uses Python order. Only lower a direct
     # String comparison here, where the operand types are known.
     for call in body.find_all("method_invocation"):
@@ -432,15 +455,28 @@ def _stream_comparator(
             method == "compare"
             and receiver is not None
             and receiver.text.rsplit(".", 1)[-1] == "Integer"
-            and (receiver.text in aliases or not _jdk_comparator_owner(receiver.text, ctx))
+            and (
+                receiver.text in aliases or not _jdk_comparator_owner(receiver, receiver.text, ctx)
+            )
         ):
             return None
+        if method == "indexOf":
+            arguments = call.child_by_field("arguments")
+            if (
+                receiver is None
+                or receiver.text not in aliases
+                or element not in {"String", "java.lang.String"}
+                or not _jdk_comparator_owner(arg, element, ctx)
+                or arguments is None
+                or len(arguments.named_children) not in {1, 2}
+            ):
+                return None
         if method == "compareTo":
             arguments = call.child_by_field("arguments")
             if (
                 call.node.id != body.node.id
                 or element not in {"String", "java.lang.String"}
-                or not _jdk_comparator_owner(element, ctx)
+                or not _jdk_comparator_owner(arg, element, ctx)
                 or receiver is None
                 or arguments is None
                 or len(arguments.named_children) != 1
@@ -453,7 +489,7 @@ def _stream_comparator(
                 body, "_j2py_utf16_compare", [aliases[receiver.text], aliases[other.text]], ctx
             )
             return left, right, element, comparison
-        if method == "compareToIgnoreCase":
+        if method in {"compareToIgnoreCase", "lastIndexOf"}:
             return None
 
     scope = replace(
@@ -628,19 +664,37 @@ def _apply_stream_post_ops(base: str, state: StreamPipelineState) -> str:
     return base
 
 
+def _stream_parameter_type(arg: JavaNode, inferred: str | None) -> str | None:
+    """A mapper or comparator may explicitly accept a supertype of the item."""
+    if arg.type != "lambda_expression":
+        return inferred
+    params = arg.child_by_field("parameters")
+    formal = first_child_by_type(params, "formal_parameter") if params else None
+    if formal is None:
+        return inferred
+    declared = formal.child_by_field("type")
+    if declared is None or declared.text == "var":
+        return inferred
+    # Java also permits array dimensions after the parameter name.
+    dims = formal.child_by_field("dimensions")
+    return declared.text + (dims.text if dims else "")
+
+
 def _stream_map_expression(
     arg: JavaNode, item_name: str, ctx: TranslationContext, element_type: str | None = None
 ) -> str | None:
     if arg.type == "lambda_expression":
         params = arg.child_by_field("parameters")
-        names = _lambda_parameters(params, ctx) if element_type and params is not None else []
-        if element_type and len(names) == 1:
+        parameter = _stream_parameter_type(arg, element_type)
+        names = _lambda_parameters(params, ctx) if parameter and params is not None else []
+        if parameter and len(names) == 1:
             raw = names[0][0]
             ctx = replace(
                 ctx,
                 expression_aliases=ctx.expression_aliases.copy(),
-                variable_java_types={**ctx.variable_java_types, raw: element_type},
-                variable_types={**ctx.variable_types, raw: translate_type(element_type, ctx.cfg)},
+                stream_element_types={**ctx.stream_element_types, raw: element_type},
+                variable_java_types={**ctx.variable_java_types, raw: parameter},
+                variable_types={**ctx.variable_types, raw: translate_type(parameter, ctx.cfg)},
             )
         return _lambda_body_expression(arg, ctx, default_alias=item_name)
     if arg.type == "method_reference":

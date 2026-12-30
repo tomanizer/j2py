@@ -237,7 +237,7 @@ def test_implicit_java_lang_type_does_not_become_same_package_import() -> None:
 
     ast.parse(result.source)
     assert "from com.example.Integer import Integer" not in result.source
-    assert "return (left > right) - (left < right)" in result.source
+    assert "return ((left > right) - (left < right))" in result.source
 
 
 def test_implicit_java_lang_jdk_calls_do_not_become_same_package_imports() -> None:
