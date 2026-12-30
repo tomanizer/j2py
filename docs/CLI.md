@@ -456,9 +456,11 @@ care with single-file commands and ordinary full translations.
 Incremental state stores a digest of the j2py version, built-in translation
 rules, configuration (including plugin names), model, review and validation
 options. Even if two builds report the same version, a change to those rules
-schedules callers for regeneration. Moving an identical installation does
-not. The runtime has a separate digest, so a helper-only upgrade can leave
-unchanged callers in place.
+or the imports generated in callers schedules regeneration. When wiring
+metadata is enabled, changing its schema version also schedules regeneration.
+Moving an identical installation leaves the digest unchanged. The copied
+runtime has a separate digest, so a helper-only upgrade can leave unchanged
+callers in place.
 
 The first run after upgrading from state without the rule digest also
 schedules regeneration. In all these cases the edit guard still applies.

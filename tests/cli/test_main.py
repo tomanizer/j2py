@@ -3094,6 +3094,37 @@ def test_incremental_runtime_rejects_linked_wiring_sidecar_before_writing(
         assert sidecar.name in result.output
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_incremental_runtime_same_version_wiring_schema_change(
+    runtime_project, cfg, monkeypatch, enabled: bool
+) -> None:
+    from tests.fixtures.framework.reference_plugin import ReferenceFrameworkPlugin
+
+    java, output, args = runtime_project
+    cfg = cfg.model_copy(
+        update={"framework_plugins": [ReferenceFrameworkPlugin()], "emit_wiring_metadata": enabled}
+    )
+    monkeypatch.setattr("j2py.cli.translate.load_config", lambda *_: cfg)
+    (java.parent / "Orders.java").write_text("@MappedController public class Orders {}")
+    assert _runtime_upgrade(args, "json", monkeypatch).exit_code == 0
+    sidecar = output / "Orders.wiring.json"
+    schema = pipeline.WIRING_METADATA_SCHEMA_VERSION
+    if enabled:
+        assert json.loads(sidecar.read_text())["schema_version"] == schema
+
+    monkeypatch.setattr(pipeline, "WIRING_METADATA_SCHEMA_VERSION", schema + 1)
+    result = _runtime_upgrade(args, "json", monkeypatch)
+    assert result.exit_code == 0, result.output
+    if enabled:
+        assert json.loads(sidecar.read_text())["schema_version"] == schema + 1
+    else:
+        assert not sidecar.exists()
+        assert json.loads(result.output)["skipped"] == 2
+    repeat = _runtime_upgrade(args, "json", monkeypatch)
+    assert repeat.exit_code == 0, repeat.output
+    assert json.loads(repeat.output)["skipped"] == 2
+
+
 def test_incremental_runtime_unused_never_adopts_edits(runtime_project) -> None:
     _, output, args = runtime_project
     helper = output / "j2py_runtime.py"

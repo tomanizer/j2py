@@ -588,6 +588,7 @@ def translate_directory(
         __version__,
         _translator_fingerprint(Path(__file__).parent),
         _config_fingerprint(cfg),
+        WIRING_METADATA_SCHEMA_VERSION if cfg.emit_wiring_metadata else None,
         use_llm,
         effective_model,
         effective_provider,
@@ -1058,13 +1059,13 @@ def _translator_fingerprint(root: Path) -> str:
     sources = [root / "pipeline.py", root / "framework.py"]
     for package in ("analyze", "config", "framework_plugins", "parse", "translate"):
         sources.extend((root / package).rglob("*.py"))
-    # The vendored helper has its own edit guard. A helper-only update need
-    # not regenerate a caller whose source and translation rules are unchanged.
-    runtime = root / "translate" / "runtime"
+    # Only the copied implementation has a separate digest. The package
+    # initializer also defines import lines that get written into callers.
+    helper = root / "translate" / "runtime" / "j2py_runtime.py"
     entries = sorted(
         (source.relative_to(root).as_posix(), sha256_file(source))
         for source in sources
-        if runtime not in source.parents and not source.is_symlink() and source.is_file()
+        if source != helper and not source.is_symlink() and source.is_file()
     )
     return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
 
