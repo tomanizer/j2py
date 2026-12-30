@@ -26,7 +26,7 @@ from j2py.translate.expr.lambdas import (
     is_class_literal_reference,
 )
 from j2py.translate.java_types import java_expression_type, java_type_simple_name
-from j2py.translate.member_resolution import source_overload_target
+from j2py.translate.member_resolution import java_type_shape, source_overload_target
 from j2py.translate.name_resolution import scope_from_context
 from j2py.translate.node_utils import first_child_by_type, unwrap_parens
 from j2py.translate.rules.naming import translate_field_name, translate_method_name
@@ -398,8 +398,10 @@ _JDK_MAPPER_TYPES = {
 }
 
 
-def _has_foreign_mapper_owner(arg: JavaNode, ctx: TranslationContext) -> bool:
-    """Check explicit imports before applying JDK shortcuts, including within lambdas."""
+def _unsupported_mapper_call(
+    arg: JavaNode, element_type: str | None, ctx: TranslationContext
+) -> bool:
+    """Check JDK owners and argument types before lowering a reference or lambda."""
     bindings = ctx.name_resolver.bindings
     for call in arg.find_all("method_reference", "method_invocation"):
         owner: JavaNode | None
@@ -418,6 +420,38 @@ def _has_foreign_mapper_owner(arg: JavaNode, ctx: TranslationContext) -> bool:
         actual = bindings.java_type_imports.get(raw, raw if "." in raw else expected)
         if actual != expected:
             return True
+        if actual not in {"java.lang.String", "java.lang.Math"}:
+            continue
+        conversion = "abs" if actual == "java.lang.Math" else "valueOf"
+        if call.type == "method_reference":
+            if call.node.id != arg.node.id or call.children[-1].text != conversion:
+                continue
+            value_type = element_type
+        else:
+            method = call.child_by_field("name")
+            args = _collector_invocation_arguments(call)
+            if method is None or method.text != conversion or len(args) != 1:
+                continue
+            value = unwrap_parens(args[0])
+            parameters = arg.child_by_field("parameters")
+            params = _lambda_parameters(parameters, ctx) if parameters else []
+            if not params or value.text != params[0][0]:
+                # A computed argument has its own type, independent of the
+                # stream's element type. Leave arithmetic to the expression rule.
+                value_type = java_expression_type(value, ctx)
+                if value_type is None:
+                    continue
+            else:
+                value_type = element_type
+        if value_type is None:
+            return True
+        # Lists and char[] both lower to Python lists. Only the latter
+        # selects the String.valueOf overload that joins characters.
+        if conversion == "valueOf" and java_type_shape(value_type, ctx.cfg).category in {
+            "collection",
+            "map",
+        }:
+            return True
     return False
 
 
@@ -432,7 +466,7 @@ def _to_map_mapper(
     arg = unwrap_parens(arg)
     item = state.item_name
     element_type = state.element_java_type
-    if _has_foreign_mapper_owner(arg, ctx):
+    if _unsupported_mapper_call(arg, element_type, ctx):
         return None
     if arg.type == "method_invocation" and _is_function_identity(arg, ctx):
         return item

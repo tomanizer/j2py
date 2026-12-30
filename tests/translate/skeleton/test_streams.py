@@ -588,6 +588,7 @@ def test_to_map_checked_math_reference(
         "Integer::valueOf",
         "Long::valueOf",
         "v -> Math.abs(v)",
+        "v -> Math.abs(v) < 0",
         "v -> C.pick(v)",
     ],
 )
@@ -631,6 +632,39 @@ def test_to_map_math_abs_preserves_minimum(element: str, minimum: int, mapper: s
     )
     run = assert_module_executes(result.source)["C"].run
     assert run([minimum, -2]) == {minimum: minimum, -2: 2}
+
+
+@pytest.mark.parametrize(
+    ("element", "minimum", "value", "overflows"),
+    [
+        ("Integer", -(2**31), "v", True),
+        ("Long", -(2**63), "v", True),
+        ("Integer", -(2**31), "v + 0", True),
+        ("Long", -(2**63), "v + 0", True),
+        ("Integer", -(2**31), "v + 0L", False),
+    ],
+)
+def test_to_map_composed_abs_preserves_minimum(
+    element: str, minimum: int, value: str, overflows: bool
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static Map<{element}, Boolean> run(List<{element}> xs) {{
+                return xs.stream().collect(Collectors.toMap(k -> k, v -> Math.abs({value}) < 0));
+            }}
+        }}
+        """
+    )
+    run = assert_module_executes(result.source)["C"].run
+    assert run([minimum, -2]) == {minimum: overflows, -2: False}
+    assert not result.diagnostics.unhandled
+    if value == "v":
+        with pytest.raises(AttributeError):
+            run([None])
 
 
 @pytest.mark.parametrize(
@@ -994,6 +1028,32 @@ def test_to_map_explicit_jdk_owner_wins_over_an_unrelated_import(mapper: str) ->
     )
     assert not result.diagnostics.unhandled
     assert assert_module_executes(result.source)["C"].run([-2]) == {-2: 2}
+
+
+@pytest.mark.parametrize(
+    "mapper", ["String::valueOf", "v -> String.valueOf(v)", "v -> String.valueOf(v).length()"]
+)
+@pytest.mark.parametrize("source", ["xs", "rows(xs)"])
+def test_to_map_collection_value_of_requires_review(mapper: str, source: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static List<List<String>> rows(List<List<String>> xs) {{ return xs; }}
+
+            static Map<Integer, ?> run(List<List<String>> xs) {{
+                return {source}.stream().collect(Collectors.toMap(k -> 1, {mapper}));
+            }}
+        }}
+        """
+    )
+    run = assert_module_executes(result.source)["C"].run
+    # Java renders the list as "[a, b]". Joining the characters would silently return "ab".
+    with pytest.raises(NotImplementedError, match="toMap"):
+        run([["a", "b"]])
+    assert any("toMap value mapper" in gap.reason for gap in result.diagnostics.unhandled)
 
 
 @pytest.mark.parametrize("mapper", ["String::valueOf", "v -> String.valueOf(v)"])

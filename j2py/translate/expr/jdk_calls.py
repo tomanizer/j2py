@@ -78,10 +78,6 @@ def translate_known_static_method_invocation(
             # ranges and exceptions. Do not treat it as primitive unboxing.
             return None
     if receiver == "Math":
-        if len(arg_nodes) == 1:
-            argument_type = java_expression_type(arg_nodes[0], ctx)
-            if argument_type in {"Character", "java.lang.Character"}:
-                args = [_unbox_argument(node, args[0], argument_type, ctx)]
         return _translate_math_static_call(
             node, method_name, arg_nodes, args, ctx, reference_arg_type
         )
@@ -180,10 +176,21 @@ def _translate_math_static_call(
         if method_name in {"incrementExact", "decrementExact", "negateExact"} and not width:
             return None
         args = [_unbox_argument(node, args[0], reference_arg_type, ctx)]
-        if method_name == "abs" and width:
-            # The minimum signed value has no positive counterpart.
-            ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_signed")
-            return f"_j2py_signed(abs({args[0]}), {width})"
+    elif len(arg_nodes) == 1:
+        argument = arg_nodes[0]
+        argument_type = java_expression_type(argument, ctx)
+        # A composed mapper still has an argument AST. Use its arithmetic
+        # width, which may differ from the element's after numeric promotion.
+        if method_name == "abs" and any(
+            name.text in ctx.expression_aliases for name in argument.find_all("identifier")
+        ):
+            width = java_integral_width(argument, ctx)
+        if width or argument_type in {"Character", "java.lang.Character"}:
+            args = [_unbox_argument(node, args[0], argument_type, ctx)]
+    if method_name == "abs" and width:
+        # The minimum signed value has no positive counterpart.
+        ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_signed")
+        return f"_j2py_signed(abs({args[0]}), {width})"
     exact = {"addExact": "+", "subtractExact": "-", "multiplyExact": "*"}
     expression = None
     if method_name in exact and len(args) == 2:

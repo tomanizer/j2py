@@ -36,10 +36,11 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   a captured variable or the item of an enclosing stream (#946).
 - Two-argument `Collectors.toMap` applies the key and value mappers in
   order. Duplicate keys and null values now raise the mapped Java exceptions.
-  Method references and lambdas such as `v -> Math.abs(v)` preserve the
-  minimum signed integer. `String.valueOf` renders booleans as `true` and
-  `false` and rejects a null `char[]`. Unsupported mappers, including imported
-  project types that shadow JDK names, are reported at the call site (#951).
+  Method references and expressions such as `v -> Math.abs(v) < 0` preserve
+  the signed minimum at the selected Java width. `String.valueOf` renders
+  booleans as `true` and `false` and rejects a null `char[]`. Converting a
+  collection to text or using an unresolved project type that shadows a JDK
+  name now reports a gap at the mapper (#951).
 
 ## 0.11.0 - candidate
 

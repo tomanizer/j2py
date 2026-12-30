@@ -47,6 +47,10 @@ public class Main {
         return rows.stream().collect(Collectors.toMap(k -> k, v -> Math.abs(v)));
     }
 
+    static Map<Integer, Boolean> overflowed(List<Integer> rows) {
+        return rows.stream().collect(Collectors.toMap(k -> k, v -> Math.abs(v) < 0));
+    }
+
     static Map<Boolean, String> flags(List<Boolean> rows) {
         return rows.stream().collect(Collectors.toMap(k -> k, String::valueOf));
     }
@@ -105,6 +109,9 @@ public class Main {
         System.out.println(chars(Arrays.asList('a'), bound).get('a'));
         System.out.println(forwarded(Arrays.asList('a'), bound).get('a'));
         System.out.println(magnitudes(Arrays.asList(-2147483648)).get(-2147483648));
+        Map<Integer, Boolean> checks = overflowed(Arrays.asList(-2147483648, -2));
+        System.out.println(checks.get(-2147483648) ? "minimum" : "ordinary");
+        System.out.println(checks.get(-2) ? "minimum" : "ordinary");
         Map<Boolean, String> names = flags(Arrays.asList(true, false, null));
         System.out.println(names.get(true));
         System.out.println(names.get(false));

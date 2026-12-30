@@ -1,7 +1,7 @@
 # ADR 0031 — Evaluate both mappers before inserting a stream element
 
 **Date:** 2026-12-29
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 
@@ -48,6 +48,11 @@ import. A project class named `Math` may give `abs` different semantics.
 Report an unsupported mapper when such a class would trigger a JDK rule.
 For `String.valueOf(char[])`, check the array for null before converting it.
 The `Object` overload still returns the string `"null"` for null.
+A collection of strings and a `char[]` can both become a Python list.
+Report a gap for collection rendering and for a direct `String.valueOf`
+mapper whose element type is unknown. In a larger expression such as
+`v -> Math.abs(v + 0L) < 0`, apply the signed minimum rule at the width
+of the promoted argument.
 
 Bind each simple receiver such as `f` in `f::key` once before iteration.
 Check receivers for null in argument order, including on empty streams.

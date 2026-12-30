@@ -27,6 +27,10 @@ public class StreamToMap {
         return rows.stream().collect(Collectors.toMap(k -> k, v -> Math.abs(v)));
     }
 
+    public static Map<Integer, Boolean> overflowed(List<Integer> rows) {
+        return rows.stream().collect(Collectors.toMap(k -> k, v -> Math.abs(v) < 0));
+    }
+
     public static Map<Integer, String> characterArrays(List<char[]> rows) {
         return rows.stream().collect(Collectors.toMap(k -> 1, String::valueOf));
     }

@@ -96,6 +96,22 @@ class StreamToMap:
         return _j2py_to_map_1(rows)
 
     @staticmethod
+    def overflowed(rows: list[int]) -> dict[int, bool]:
+
+        def _j2py_to_map_1(source: Iterable[int]) -> dict[int, bool]:
+            result = {}
+            for row in source:
+                key = row
+                value = _j2py_signed(abs(_j2py_unbox(row)), 32) < 0
+                if value is None:
+                    raise AttributeError("null value in Collectors.toMap")
+                if key in result:
+                    raise RuntimeError("duplicate key in Collectors.toMap")
+                result[key] = value
+            return result
+        return _j2py_to_map_1(rows)
+
+    @staticmethod
     def character_arrays(rows: list[list[str]]) -> dict[int, str]:
 
         def _j2py_to_map_1(source: Iterable[list[str]]) -> dict[int, str]:
