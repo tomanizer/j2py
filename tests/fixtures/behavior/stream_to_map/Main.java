@@ -74,6 +74,14 @@ public class Main {
         return rows.stream().collect(Collectors.toMap(k -> 1, String::valueOf));
     }
 
+    static Map<Integer, String> asObjects(List<char[]> rows) {
+        return rows.stream().collect(Collectors.toMap(k -> 1, (Object v) -> String.valueOf(v)));
+    }
+
+    static List<Integer> increment(List<Integer> rows) {
+        return rows.stream().map((Integer n) -> n + 1).collect(Collectors.toList());
+    }
+
     static List<Integer> mappedRound(List<Long> rows) {
         return rows.stream().map(v -> Math.round(v)).collect(Collectors.toList());
     }
@@ -145,6 +153,8 @@ public class Main {
         System.out.println(observed(Arrays.asList(1, -1, 2)).get(2));
         System.out.println(Main.visits);
         System.out.println(characterArrays(Arrays.asList(new char[] {'o', 'k'})).get(1));
+        System.out.println(asObjects(Arrays.asList((char[]) null)).get(1));
+        System.out.println(increment(Arrays.asList(Integer.MAX_VALUE)).get(0));
         try {
             characterArrays(Arrays.asList(new char[] {'a'}, null));
         } catch (NullPointerException missing) {

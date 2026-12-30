@@ -35,6 +35,10 @@ public class StreamToMap {
         return rows.stream().collect(Collectors.toMap(k -> 1, String::valueOf));
     }
 
+    static List<Integer> increment(List<Integer> rows) {
+        return rows.stream().map((Integer n) -> n + 1).collect(Collectors.toList());
+    }
+
     static List<Integer> mappedRound(List<Long> rows) {
         return rows.stream().map(v -> Math.round(v)).collect(Collectors.toList());
     }

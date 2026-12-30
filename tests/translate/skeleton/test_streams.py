@@ -1690,6 +1690,103 @@ def test_to_map_char_array_overload_rejects_null(
         cls.run([[], None])
 
 
+@pytest.mark.parametrize(
+    ("pipeline", "expected"),
+    [
+        ("collect(Collectors.toMap(k -> 1, (Object v) -> String.valueOf(v)))", {1: "null"}),
+        (
+            "collect(Collectors.toMap(k -> 1, "
+            "(final java.lang.Object v) -> String.valueOf(v).length()))",
+            {1: 4},
+        ),
+        ("collect(Collectors.toMap((Object k) -> String.valueOf(k), v -> 9))", {"null": 9}),
+        ("map((Object v) -> String.valueOf(v)).collect(Collectors.toList())", ["null"]),
+    ],
+)
+def test_stream_explicit_object_parameter_chooses_object_value_of(
+    pipeline: str, expected: object
+) -> None:
+    from j2py.validate.checks import validate_source
+
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static Object run(List<char[]> xs) {{
+                return xs.stream().{pipeline};
+            }}
+        }}
+        """
+    )
+    run = assert_module_executes(result.source)["C"].run
+    assert run([None]) == expected
+    # A non-null array passed as Object renders as [C@... with a JVM identity hash.
+    with pytest.raises(NotImplementedError):
+        run([["o", "k"]])
+    assert any("array identity" in gap.reason for gap in result.diagnostics.unhandled)
+    validation = validate_source(result.source)
+    assert validation.ok, validation.ruff_errors + validation.mypy_errors
+
+
+@pytest.mark.parametrize("parameter", ["v", "(var v)", "(char[] v)", "(char v[])"])
+def test_stream_char_array_parameter_keeps_array_overload(parameter: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static Map<Integer, String> run(List<char[]> xs) {{
+                return xs.stream().collect(Collectors.toMap(k -> 1,
+                        {parameter} -> String.valueOf(v)));
+            }}
+            static List<String> mapped(List<char[]> xs) {{
+                return xs.stream().map({parameter} -> String.valueOf(v))
+                        .collect(Collectors.toList());
+            }}
+        }}
+        """
+    )
+    cls = assert_module_executes(result.source)["C"]
+    assert cls.run([["o", "k"]]) == {1: "ok"}
+    assert cls.mapped([["o", "k"]]) == ["ok"]
+    with pytest.raises(AttributeError):
+        cls.run([None])
+    with pytest.raises(AttributeError):
+        cls.mapped([None])
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize(
+    ("parameter", "expected"),
+    [("(Object v)", "object"), ("(Integer v)", "integer"), ("(var v)", "integer")],
+)
+def test_to_map_explicit_parameter_selects_declared_overload(parameter: str, expected: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static String pick(Object x) {{ return "object"; }}
+            static String pick(Integer x) {{ return "integer"; }}
+            static String pick(Long x) {{ return "long"; }}
+
+            static Map<Integer, String> run(List<Integer> xs) {{
+                return xs.stream().collect(Collectors.toMap(k -> 1,
+                        {parameter} -> C.pick(v)));
+            }}
+        }}
+        """
+    )
+    run = assert_module_executes(result.source)["C"].run
+    assert run([1]) == {1: expected}
+    assert run([None]) == {1: expected}
+    assert not any("mapper" in gap.reason for gap in result.diagnostics.unhandled)
+
+
 @pytest.mark.parametrize("explicit_import", ["", "import java.util.function.Function;"])
 def test_to_map_does_not_erase_a_shadowed_identity_factory(explicit_import: str) -> None:
     result = translate_source_with_diagnostics(

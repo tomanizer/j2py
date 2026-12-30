@@ -19,6 +19,7 @@ from j2py.translate.java_types import (
     java_type_width,
     math_round_return_type,
 )
+from j2py.translate.node_utils import unwrap_parens
 from j2py.translate.rules.literals import normalize_java_format_literal_expr
 from j2py.translate.rules.naming import _receiver_simple_name
 from j2py.translate.rules.types import is_list_like_type
@@ -58,6 +59,18 @@ def translate_known_static_method_invocation(
         if argument_type is not None and "".join(argument_type.split()) == "char[]":
             # valueOf(char[]) rejects null. valueOf(Object) returns the four letters "null".
             args = [_checked_read(node, "_j2py_unbox", [args[0]], ctx)]
+        elif arg_nodes:
+            operand = unwrap_parens(arg_nodes[0])
+            source = ctx.stream_element_types.get(operand.text)
+            if source and "".join(source.split()).endswith("[]"):
+                # An array passed as Object uses identity, never its contents.
+                ctx.diagnostics.record(
+                    operand,
+                    supported=False,
+                    reason="String.valueOf(Object) needs JVM array identity",
+                )
+                ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_value")
+                return f"_j2py_string_value({args[0]}, array_as_object=True)"
     if len(args) == 1 and receiver in {"Integer", "Long", "Double"}:
         argument_type = java_expression_type(arg_nodes[0], ctx) if arg_nodes else reference_arg_type
         boxed = (argument_type or "").removeprefix("java.lang.")

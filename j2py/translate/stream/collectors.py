@@ -41,6 +41,7 @@ from j2py.translate.stream.ops import (
     _stream_comprehension_suffix,
     _stream_helper_captures,
     _stream_map_expression,
+    _stream_parameter_type,
     _unused_name,
 )
 
@@ -527,7 +528,9 @@ def _to_map_mapper(
     arg = unwrap_parens(arg)
     item = state.item_name
     element_type = state.element_java_type
-    if _unsupported_mapper_call(arg, element_type, ctx):
+    # Keep the pre-erasure item type for collection and array rendering checks.
+    source_type = element_type or _stream_parameter_type(arg, None)
+    if _unsupported_mapper_call(arg, source_type, ctx):
         return None
     if arg.type == "method_invocation" and _is_function_identity(arg, ctx):
         return item
@@ -679,7 +682,7 @@ def _to_map_forwarding_call(
             arg_nodes=[],
             args=[state.item_name],
             ctx=ctx,
-            reference_arg_type=state.element_java_type,
+            reference_arg_type=_stream_parameter_type(arg, state.element_java_type),
         )
     return _stream_map_expression(arg, state.item_name, ctx, state.element_java_type)
 
@@ -702,7 +705,7 @@ def _declared_mapper_binding(
     ]
     if not unary:
         return None
-    element_type = state.element_java_type
+    element_type = _stream_parameter_type(arg, state.element_java_type)
     targets = ctx.overload_call_targets.get(method) if target == ctx.containing_class_name else None
     parameter = ""
     if targets or len(unary) > 1:

@@ -588,8 +588,10 @@ def _j2py_string_from_value(value: Any, charset: Any | None = None) -> str:
     return str(value)
 
 
-def _j2py_string_value(value: Any) -> str:
-    """Return Java ``String.valueOf(Object)`` null-safe string conversion."""
+def _j2py_string_value(value: Any, *, array_as_object: bool = False) -> str:
+    """Convert a Java value without mistaking an array passed as Object for char[]."""
+    if array_as_object and value is not None:
+        __j2py_todo__("String.valueOf(Object) needs JVM array identity")
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, list) and all(isinstance(item, str) for item in value):

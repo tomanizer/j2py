@@ -135,6 +135,10 @@ class StreamToMap:
         return _j2py_to_map_1(rows)
 
     @staticmethod
+    def increment(rows: list[int]) -> list[int]:
+        return [_j2py_signed(row + 1, 32) for row in rows]
+
+    @staticmethod
     def mapped_round(rows: list[int]) -> list[int]:
         return [_j2py_round(_j2py_int_to_float(_j2py_unbox(row)), 32) for row in rows]
 

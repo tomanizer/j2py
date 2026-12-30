@@ -264,6 +264,8 @@ class TranslationContext:
     variable_types: dict[str, str] = field(default_factory=dict)
     variable_java_types: dict[str, str] = field(default_factory=dict)
     expression_aliases: dict[str, str] = field(default_factory=dict)
+    # The source item may be narrower than the lambda's formal parameter.
+    stream_element_types: dict[str, str | None] = field(default_factory=dict)
     map_like_receiver_names: set[str] = field(default_factory=set)
     static_field_aliases: dict[str, str] = field(default_factory=dict)
     static_method_imports: dict[str, str] = field(default_factory=dict)

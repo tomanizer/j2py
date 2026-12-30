@@ -82,6 +82,11 @@ including when a local class shadows a JDK name. An explicit
 `java.lang.Math` still selects the JDK implementation.
 For `String.valueOf(char[])`, check the array for null before converting it.
 The `Object` overload still returns the string `"null"` for null.
+Use the type written on a lambda parameter when selecting an overload.
+Only an inferred parameter, including `var`, takes its type from the
+stream. Keep the source type separately. For a `char[]` passed as
+`Object`, rendering a non-null array requires its JVM identity. Record
+that gap and fail explicitly if the non-null case is reached.
 A collection of strings and a `char[]` can both become a Python list.
 Report a gap for collection rendering and for a direct `String.valueOf`
 mapper whose element type is unknown. In a larger expression such as

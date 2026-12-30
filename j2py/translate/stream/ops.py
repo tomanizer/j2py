@@ -17,6 +17,7 @@ from j2py.translate.expr.lambdas import (
     translate_class_literal_reference,
 )
 from j2py.translate.java_types import FLOATING_MATH_METHODS
+from j2py.translate.node_utils import first_child_by_type
 from j2py.translate.rules.naming import translate_field_name, translate_method_name
 from j2py.translate.rules.types import translate_type
 
@@ -58,15 +59,17 @@ class StreamPipelineState:
         return self.is_bound or self.current_expr != self.item_name
 
     def mapper_type(self, arg: JavaNode) -> str | None:
-        """Keep the source type for captured values and numeric Math overloads."""
+        """Keep the source type for captures and type-sensitive mapper calls."""
         body = arg.child_by_field("body")
         if body is None:
             return None
+        if _stream_parameter_type(arg, None):
+            return self.element_java_type
         for node in body.find_all("lambda_expression", "method_invocation"):
             if node.type == "lambda_expression":
                 return self.element_java_type
             name = node.child_by_field("name")
-            if name and name.text in FLOATING_MATH_METHODS:
+            if name and (name.text in FLOATING_MATH_METHODS or name.text == "valueOf"):
                 return self.element_java_type
         return None
 
@@ -459,19 +462,37 @@ def _apply_stream_post_ops(
     return base
 
 
+def _stream_parameter_type(arg: JavaNode, inferred: str | None) -> str | None:
+    """A Function<? super T, ...> lambda may declare a supertype of the item."""
+    if arg.type != "lambda_expression":
+        return inferred
+    params = arg.child_by_field("parameters")
+    formal = first_child_by_type(params, "formal_parameter") if params else None
+    if formal is None:
+        return inferred
+    declared = formal.child_by_field("type")
+    if declared is None or declared.text == "var":
+        return inferred
+    # Java also permits array dimensions after the parameter name.
+    dims = formal.child_by_field("dimensions")
+    return declared.text + (dims.text if dims else "")
+
+
 def _stream_map_expression(
     arg: JavaNode, item_name: str, ctx: TranslationContext, element_type: str | None = None
 ) -> str | None:
     if arg.type == "lambda_expression":
         params = arg.child_by_field("parameters")
-        names = _lambda_parameters(params, ctx) if element_type and params is not None else []
-        if element_type and len(names) == 1:
+        parameter = _stream_parameter_type(arg, element_type)
+        names = _lambda_parameters(params, ctx) if parameter and params is not None else []
+        if parameter and len(names) == 1:
             raw = names[0][0]
             ctx = replace(
                 ctx,
                 expression_aliases=ctx.expression_aliases.copy(),
-                variable_java_types={**ctx.variable_java_types, raw: element_type},
-                variable_types={**ctx.variable_types, raw: translate_type(element_type, ctx.cfg)},
+                stream_element_types={**ctx.stream_element_types, raw: element_type},
+                variable_java_types={**ctx.variable_java_types, raw: parameter},
+                variable_types={**ctx.variable_types, raw: translate_type(parameter, ctx.cfg)},
             )
         return _lambda_body_expression(arg, ctx, default_alias=item_name)
     if arg.type == "method_reference":
