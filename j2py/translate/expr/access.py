@@ -395,6 +395,17 @@ def _translate_cast_expression(node: JavaNode, ctx: TranslationContext) -> str:
 
     if type_node.type == "floating_point_type":
         ctx.diagnostics.record(node, supported=True, reason="translated numeric cast")
+        if ctx.expression_aliases and java_integral_width(value_node, ctx):
+            source = java_expression_type(value_node, ctx)
+            value_expr = _unbox_argument(node, value_expr, source, ctx)
+            if source == "char":
+                value_expr = f"ord({value_expr})"
+            return _widen_integral(value_expr, type_node.text, ctx)
+        if ctx.expression_aliases and type_node.text == "float":
+            source = java_expression_type(value_node, ctx)
+            value_expr = _unbox_argument(node, value_expr, source, ctx)
+            ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_float32")
+            return f"_j2py_float32({value_expr})"
         src = java_type_of_value(value_node, ctx)
         if src in {"char", "Character"}:
             return f"float(ord({value_expr}))"

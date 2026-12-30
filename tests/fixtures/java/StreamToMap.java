@@ -35,6 +35,23 @@ public class StreamToMap {
         return rows.stream().collect(Collectors.toMap(k -> 1, String::valueOf));
     }
 
+    static List<Integer> mappedRound(List<Long> rows) {
+        return rows.stream().map(v -> Math.round(v)).collect(Collectors.toList());
+    }
+
+    static Map<Long, Integer> nearest(List<Long> rows) {
+        return rows.stream().collect(Collectors.<Long, Long, Integer>toMap(k -> k, Math::round));
+    }
+
+    static Map<Long, Double> floors(List<Long> rows) {
+        return rows.stream().collect(Collectors.<Long, Long, Double>toMap(k -> k, Math::floor));
+    }
+
+    static Map<Long, Boolean> sameFloor(List<Long> rows) {
+        return rows.stream().collect(Collectors.toMap(k -> k,
+                v -> Math.floor(v) == 9007199254740993L));
+    }
+
     static boolean roundedFloat(float n) { return n == 4611686568183201792d; }
     static boolean roundedDouble(double n) { return n == 9007199254740992d; }
 

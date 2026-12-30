@@ -42,6 +42,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   Comparing a primitive floating value with a known integral operand now
   rounds both sides to the Java comparison width. A high bit in a binary,
   octal or hexadecimal integer literal retains its Java sign before widening.
+  `Math::round` on integer streams selects the Java `float` overload and
+  clamps to the signed int range. Floor and ceiling return doubles.
+  A lambda such as `map(v -> Math.round(v))` uses the same overload.
   `String.valueOf` renders booleans as `true` and `false` and rejects a null
   `char[]`. Unsupported collection rendering, floating conversions inside
   larger expressions and ambiguous JDK names report a mapper gap. Generated

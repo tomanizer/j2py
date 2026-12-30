@@ -581,10 +581,264 @@ def test_to_map_checked_math_reference(
 
 
 @pytest.mark.parametrize(
+    ("static_import", "element", "expression", "value", "expected"),
+    [
+        ("round", "Long", "round(v)", 16_777_217, 16_777_216),
+        ("round", "Long", "round(v) == 16777216", 16_777_217, True),
+        ("floor", "Long", "floor(v)", 2**53 + 1, 9_007_199_254_740_992.0),
+        ("round", "Long", "Math.round(16777217L)", 1, 16_777_216),
+        ("round", "Long", "Math.round(bound)", 1, 16_777_216),
+        ("round", "String", "Math.round(v.charAt(0))", "A", 65),
+        ("round", "Long", "Math.floor((float) v)", 16_777_217, 16_777_216.0),
+        ("round", "Long", "Math.round((double) v)", 16_777_217, 16_777_217),
+        ("round", "Integer", "Math.log(v - 1.0d)", 1, -float("inf")),
+        ("round", "Integer", "Math.sqrt(v - 2.0d)", 1, float("nan")),
+    ],
+)
+def test_to_map_math_argument_uses_its_own_type(
+    static_import: str, element: str, expression: str, value: object, expected: object
+) -> None:
+    import math
+
+    result = translate_source_with_diagnostics(
+        f"""
+        import static java.lang.Math.{static_import};
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static Map<Integer, Object> run(List<{element}> xs, long bound) {{
+                return xs.stream().collect(Collectors.toMap(k -> 1, v -> {expression}));
+            }}
+        }}
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    actual = run([value], 16_777_217)[1]
+    assert type(actual) is type(expected)
+    if isinstance(expected, float) and math.isnan(expected):
+        assert math.isnan(actual)
+    else:
+        assert actual == expected
+
+
+@pytest.mark.parametrize(
+    ("imports", "member", "expression"),
+    [
+        ("", "", "Math.round(Math.abs(v))"),
+        ("", "", "Math.round(v << 0)"),
+        ("", "", "Math.round(v > 0 ? v : -v)"),
+        ("import static java.lang.Math.*;", "", "round(v)"),
+        (
+            "import static java.lang.Math.round;",
+            "static int round(Long n) { return 100; }",
+            "round(v) + 1",
+        ),
+    ],
+)
+def test_to_map_reports_uncertain_math_calls(imports: str, member: str, expression: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        {imports}
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            {member}
+            static Map<Long, Integer> run(List<Long> xs) {{
+                return xs.stream().collect(Collectors.toMap(k -> k, v -> {expression}));
+            }}
+        }}
+        """,
+    )
+    assert result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    with pytest.raises(NotImplementedError):
+        run([16_777_217])
+
+
+@pytest.mark.parametrize(
+    ("element", "expression", "value", "expected"),
+    [
+        ("Long", "Math.floor(v) == 9007199254740993L", 2**53 + 1, True),
+        ("Long", "Math.ceil(v) <= -9007199254740993L", -(2**53 + 1), True),
+        ("Long", "Math.round(v) + 1", 2**63 - 1, -(2**31)),
+        ("Double", "Math.round(v) + 1", float("inf"), -(2**63)),
+        ("Long", "round(v) + 1", 2**63 - 1, -(2**31)),
+        ("Double", "Math.round((float) (double) v)", 16_777_217.0, 16_777_216),
+        ("Long", "Math.round((v + 0L)) + 1", 2**63 - 1, -(2**31)),
+        ("Double", "Math.floor((float) (v + 0.0d))", 16_777_217.0, 16_777_216.0),
+    ],
+)
+def test_to_map_math_result_retains_the_java_return_type(
+    element: str, expression: str, value: int | float, expected: int | float | bool
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import static java.lang.Math.round;
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static Map<Integer, Object> run(List<{element}> xs) {{
+                return xs.stream().collect(Collectors.toMap(k -> 1, v -> {expression}));
+            }}
+        }}
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([value]) == {1: expected}
+
+
+@pytest.mark.parametrize(
+    ("element", "value", "expected"),
+    [("Double", 2.5, 3), ("Long", 16_777_217, 16_777_216)],
+)
+def test_stream_map_round_preserves_overload(
+    element: str, value: int | float, expected: int
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static List<? extends Number> run(List<{element}> xs) {{
+                return xs.stream().map(v -> Math.round(v)).collect(Collectors.toList());
+            }}
+        }}
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([value]) == [expected]
+
+
+def test_to_map_declared_mapper_precedes_wildcard_math_import() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import static java.lang.Math.*;
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static int round(Long n) { return 100; }
+            static Map<Long, Integer> run(List<Long> xs) {
+                return xs.stream().collect(Collectors.toMap(k -> k, v -> round(v)));
+            }
+        }
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([1]) == {1: 100}
+
+
+@pytest.mark.parametrize("mapper", ["Math::METHOD", "v -> Math.METHOD(v)"])
+@pytest.mark.parametrize(
+    ("element", "method", "value", "expected"),
+    [
+        ("Long", "round", 16_777_217, 16_777_216),
+        ("Integer", "round", -16_777_219, -16_777_220),
+        ("Long", "round", 2**63 - 1, 2**31 - 1),
+        ("Long", "round", -(2**63), -(2**31)),
+        ("Character", "round", "A", 65),
+        ("Long", "floor", 2**53 + 1, 9_007_199_254_740_992.0),
+        ("Long", "ceil", -(2**53 + 3), -9_007_199_254_740_996.0),
+        ("Character", "ceil", "A", 65.0),
+        ("Integer", "sqrt", -1, float("nan")),
+        ("Long", "log", 0, -float("inf")),
+        ("Double", "round", 0.49999999999999994, 0),
+        ("Double", "round", -1.5, -1),
+        ("Double", "round", 2.5, 3),
+        ("Double", "round", float("inf"), 2**63 - 1),
+        ("Double", "round", -float("inf"), -(2**63)),
+        ("Double", "round", float("nan"), 0),
+        ("Float", "round", float("inf"), 2**31 - 1),
+        ("Float", "round", -float("inf"), -(2**31)),
+        ("Double", "floor", -0.0, -0.0),
+        ("Double", "ceil", -0.25, -0.0),
+        ("Double", "floor", float("inf"), float("inf")),
+        ("Double", "floor", float("nan"), float("nan")),
+        ("Float", "ceil", -float("inf"), -float("inf")),
+        ("Double", "sqrt", -0.0, -0.0),
+        ("Double", "log", -0.5, float("nan")),
+    ],
+)
+def test_to_map_uses_the_numeric_math_overload(
+    mapper: str, element: str, method: str, value: object, expected: int | float
+) -> None:
+    import math
+
+    target = "Double"
+    if method == "round":
+        target = "Long" if element == "Double" else "Integer"
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static Map<Integer, {target}> run(List<{element}> xs) {{
+                return xs.stream().collect(
+                        Collectors.<{element}, Integer, {target}>toMap(k -> 1,
+                                {mapper.replace("METHOD", method)}));
+            }}
+        }}
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    actual = run([value])[1]
+    assert type(actual) is type(expected)
+    if math.isnan(expected):
+        assert math.isnan(actual)
+    else:
+        assert actual == expected
+        assert math.copysign(1, actual) == math.copysign(1, expected)
+    with pytest.raises(AttributeError):
+        run([None])
+
+
+@pytest.mark.parametrize(
+    ("method", "number", "expression", "expected"),
+    [
+        ("round", 16_777_217, "v", 16_777_216),
+        ("round", 16_777_217, "v + 0L", 16_777_216),
+        ("floor", 2**53 + 1, "v", 9_007_199_254_740_992.0),
+        ("ceil", -(2**53 + 3), "v + 0L", -9_007_199_254_740_996.0),
+    ],
+)
+def test_to_map_composed_math_keeps_the_promoted_argument(
+    method: str, number: int, expression: str, expected: int | float
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static Map<Long, Boolean> run(List<Long> xs) {{
+                return xs.stream().collect(Collectors.toMap(k -> k,
+                        v -> java.lang.Math.{method}({expression}) == {expected}));
+            }}
+        }}
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([number]) == {number: True}
+
+
+@pytest.mark.parametrize(
     "mapper",
     [
         "C::pick",
         "Math::incrementExact",
+        "Math::round",
+        "v -> Math.floor(v)",
         "Integer::valueOf",
         "Long::valueOf",
         "v -> Math.abs(v)",

@@ -4,7 +4,9 @@ from collections.abc import Iterable
 from typing import Any
 
 from j2py_runtime import (
+    _j2py_floor,
     _j2py_int_to_float,
+    _j2py_round,
     _j2py_signed,
     _j2py_string_value,
     _j2py_unbox,
@@ -124,6 +126,58 @@ class StreamToMap:
             for row in source:
                 key = 1
                 value = _j2py_string_value(_j2py_unbox(row))
+                if value is None:
+                    raise AttributeError("null value in Collectors.toMap")
+                if key in result:
+                    raise RuntimeError("duplicate key in Collectors.toMap")
+                result[key] = value
+            return result
+        return _j2py_to_map_1(rows)
+
+    @staticmethod
+    def mapped_round(rows: list[int]) -> list[int]:
+        return [_j2py_round(_j2py_int_to_float(_j2py_unbox(row)), 32) for row in rows]
+
+    @staticmethod
+    def nearest(rows: list[int]) -> dict[int, int]:
+
+        def _j2py_to_map_1(source: Iterable[int]) -> dict[int, int]:
+            result = {}
+            for row in source:
+                key = row
+                value = _j2py_round(_j2py_int_to_float(_j2py_unbox(row)), 32)
+                if value is None:
+                    raise AttributeError("null value in Collectors.toMap")
+                if key in result:
+                    raise RuntimeError("duplicate key in Collectors.toMap")
+                result[key] = value
+            return result
+        return _j2py_to_map_1(rows)
+
+    @staticmethod
+    def floors(rows: list[int]) -> dict[int, float]:
+
+        def _j2py_to_map_1(source: Iterable[int]) -> dict[int, float]:
+            result = {}
+            for row in source:
+                key = row
+                value = _j2py_floor(float(_j2py_unbox(row)))
+                if value is None:
+                    raise AttributeError("null value in Collectors.toMap")
+                if key in result:
+                    raise RuntimeError("duplicate key in Collectors.toMap")
+                result[key] = value
+            return result
+        return _j2py_to_map_1(rows)
+
+    @staticmethod
+    def same_floor(rows: list[int]) -> dict[int, bool]:
+
+        def _j2py_to_map_1(source: Iterable[int]) -> dict[int, bool]:
+            result = {}
+            for row in source:
+                key = row
+                value = _j2py_floor(float(_j2py_unbox(row))) == float(9007199254740993)
                 if value is None:
                     raise AttributeError("null value in Collectors.toMap")
                 if key in result:

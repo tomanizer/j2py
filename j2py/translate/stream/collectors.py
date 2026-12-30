@@ -26,7 +26,11 @@ from j2py.translate.expr.lambdas import (
     _lambda_parameters,
     is_class_literal_reference,
 )
-from j2py.translate.java_types import java_expression_type, java_type_simple_name
+from j2py.translate.java_types import (
+    FLOATING_MATH_METHODS,
+    java_expression_type,
+    java_type_simple_name,
+)
 from j2py.translate.member_resolution import java_type_shape, source_overload_target
 from j2py.translate.name_resolution import has_local_type_before, scope_from_context
 from j2py.translate.node_utils import first_child_by_type, unwrap_parens
@@ -429,16 +433,38 @@ def _unsupported_mapper_call(
         declaration = bindings.declared_classes.get(
             bindings.concrete_type_paths.get(target, target)
         )
-        if declaration is not None and call.node.id != direct.node.id:
-            # Only a direct call goes through the mapper's precision conversion.
-            method = call.child_by_field("name")
-            if method and any(
+        method = call.child_by_field("name")
+        if owner is None and method and method.text in FLOATING_MATH_METHODS:
+            imported = ctx.static_method_imports.get(method.text)
+            local = declaration is not None and any(
+                m.name == method.text and len(m.param_types) == 1 for m in declaration.methods
+            )
+            # A direct call goes through declared overload resolution below.
+            if (
+                not imported
+                and "java.lang.Math" in ctx.wildcard_static_imports.values()
+                and (not local or call.node.id != direct.node.id)
+            ):
+                return True
+            if (
+                local
+                and imported == f"java.lang.Math.{method.text}"
+                and call.node.id != direct.node.id
+            ):
+                return True
+        # Only a direct call goes through the mapper's precision conversion.
+        if (
+            declaration is not None
+            and call.node.id != direct.node.id
+            and method
+            and any(
                 m.name == method.text
                 and len(m.param_types) == 1
                 and m.param_types[0] in {"float", "double"}
                 for m in declaration.methods
-            ):
-                return True
+            )
+        ):
+            return True
         expected = _JDK_MAPPER_TYPES.get(raw.rsplit(".", 1)[-1])
         if not expected or owner is None:
             continue
@@ -466,7 +492,6 @@ def _unsupported_mapper_call(
                 continue
             value_type = element_type
         else:
-            method = call.child_by_field("name")
             args = _collector_invocation_arguments(call)
             if method is None or method.text != conversion or len(args) != 1:
                 continue

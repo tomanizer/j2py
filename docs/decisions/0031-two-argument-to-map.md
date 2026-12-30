@@ -61,6 +61,19 @@ width before promotion. For example, `0xffffffff + 0L` is -1 while
 minimum value. This does not change the general cast rules
 in [ADR 0008](0008-expression-narrowing-and-bitwise-translation.md).
 
+Choose the overload before lowering a numeric Math mapper. A long widens
+to float for `Math.round` and to double for `Math.floor` and `Math.ceil`.
+Rounding uses an exact fractional comparison, so a value just below 0.5
+cannot become 1 through an intermediate addition. A tie goes toward
+positive infinity. NaN becomes zero and overflow saturates at the return
+type's limits. Floor and ceiling preserve the sign of zero and special
+floating values. The unary square root and logarithm return Java's NaN or
+negative infinity on domain boundaries. Keep the result type when an
+enclosing expression compares or adds to the result. Report a gap if
+the rounding overload cannot be established. A `map` lambda that calls these methods
+also needs the current element type. Retain it until a map step changes
+the element. A declared mapper takes precedence over a wildcard import.
+
 Use explicit Java imports even if a project mapping suppresses the Python
 import. A project class named `Math` may give `abs` different semantics.
 Only use a declared mapper when its owner and method resolve. Report a

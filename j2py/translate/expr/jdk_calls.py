@@ -8,14 +8,16 @@ from typing import TypeAlias
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.diagnostics import TranslationContext
-from j2py.translate.expr.access import _checked_read, _unbox_argument
+from j2py.translate.expr.access import _checked_read, _unbox_argument, _widen_integral
 from j2py.translate.expr.types import infer_expression_py_type
 from j2py.translate.java_types import (
+    FLOATING_MATH_METHODS,
     is_integral_java_type,
     java_expression_type,
     java_integral_width,
     java_type_simple_name,
     java_type_width,
+    math_round_return_type,
 )
 from j2py.translate.rules.literals import normalize_java_format_literal_expr
 from j2py.translate.rules.naming import _receiver_simple_name
@@ -155,6 +157,35 @@ def _is_spread_parameter_arg(node: JavaNode, ctx: TranslationContext) -> bool:
     return node.type == "identifier" and node.text in ctx.spread_param_names
 
 
+def _floating_math_mapper(
+    node: JavaNode,
+    method: str,
+    argument: str,
+    java_type: str | None,
+    width: int | None,
+    ctx: TranslationContext,
+) -> str | None:
+    """Choose the Java overload before Python erases the argument width."""
+    source = (java_type or "").removeprefix("java.lang.")
+    if not width and source not in {"float", "Float", "double", "Double"}:
+        return None
+    if source in {"Byte", "Short", "Integer", "Long", "Float", "Double", "Character"}:
+        argument = _unbox_argument(node, argument, java_type, ctx)
+    elif source == "char":
+        argument = f"ord({argument})"
+    helper = f"_j2py_{method}"
+    ctx.diagnostics.imports.need_line(f"from j2py_runtime import {helper}")
+    if method == "round":
+        # Even a long selects round(float), which saturates at the int limits.
+        if width:
+            argument = _widen_integral(argument, "float", ctx)
+        bits = 64 if math_round_return_type(source) == "long" else 32
+        return f"{helper}({argument}, {bits})"
+    if width:
+        argument = _widen_integral(argument, "double", ctx)
+    return f"{helper}({argument})"
+
+
 def _translate_math_static_call(
     node: JavaNode,
     method_name: str,
@@ -166,6 +197,28 @@ def _translate_math_static_call(
     # Both method references and forwarding lambdas can supply the stream
     # element directly, without translating an argument AST.
     width = java_type_width(reference_arg_type) if reference_arg_type else None
+    if method_name in FLOATING_MATH_METHODS and len(args) == 1:
+        if not arg_nodes:
+            return _floating_math_mapper(node, method_name, args[0], reference_arg_type, width, ctx)
+        if ctx.expression_aliases:
+            # A lambda may pass an expression or a captured value, whose
+            # Java type is independent of the stream element's type.
+            value = arg_nodes[0]
+            source = java_expression_type(value, ctx)
+            width = java_integral_width(value, ctx)
+            if not source and not width and method_name != "round":
+                # These calls take double only, even after a preceding map
+                # has erased the element type. Unbox computed values too.
+                args = [_unbox_argument(node, args[0], source, ctx)]
+                source = "double"
+            mapped = _floating_math_mapper(node, method_name, args[0], source, width, ctx)
+            if mapped is not None:
+                return mapped
+            ctx.diagnostics.record(
+                value, supported=False, reason=f"Math.{method_name} mapper type unresolved"
+            )
+            ctx.diagnostics.imports.need_todo_sentinel()
+            return f"__j2py_todo__({node.text!r})"
     if not arg_nodes and len(args) == 1:
         if (
             method_name == "abs"

@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import builtins
 import inspect
+import math
+import struct
 import threading
 import weakref
 from collections.abc import Callable, Iterable, Iterator, MutableSet, Sequence
@@ -55,6 +57,12 @@ __all__ = [
     "_j2py_decode_int",
     "_j2py_signed",
     "_j2py_int_to_float",
+    "_j2py_float32",
+    "_j2py_round",
+    "_j2py_floor",
+    "_j2py_ceil",
+    "_j2py_log",
+    "_j2py_sqrt",
     "_j2py_unbox",
     "_j2py_is_char",
     "_j2py_utf16_length",
@@ -427,6 +435,53 @@ def _j2py_int_to_float(value: int) -> float:
     if 2 * remainder > step or (2 * remainder == step and significand % 2 == 1):
         significand += 1
     return float(significand * step)
+
+
+def _j2py_float32(value: float) -> float:
+    """Cast a computed number to Java float without a double rounding step."""
+    if isinstance(value, int):
+        return _j2py_int_to_float(value)
+    try:
+        return float(struct.unpack(">f", struct.pack(">f", value))[0])
+    except OverflowError:
+        return math.copysign(math.inf, value)
+
+
+def _j2py_round(value: float, bits: int) -> int:
+    """Math.round(float) returns int, Math.round(double) returns long."""
+    if math.isnan(value):
+        return 0
+    limit = 1 << (bits - 1)
+    if value >= limit:
+        return limit - 1
+    if value <= -limit:
+        return -limit
+    # Adding 0.5 first loses the distinction between 0.5 and its predecessor.
+    numerator, denominator = value.as_integer_ratio()
+    whole, remainder = divmod(numerator, denominator)
+    return whole + int(2 * remainder >= denominator)
+
+
+def _j2py_floor(value: float) -> float:
+    """Keep the double return type, negative zero, infinity and NaN."""
+    if not math.isfinite(value) or value == 0:
+        return float(value)
+    return float(math.floor(value))
+
+
+def _j2py_ceil(value: float) -> float:
+    """A negative fraction between -1 and 0 rounds up to negative zero."""
+    return -_j2py_floor(-value)
+
+
+def _j2py_log(value: float) -> float:
+    if value == 0:
+        return -math.inf
+    return math.nan if value < 0 else math.log(value)
+
+
+def _j2py_sqrt(value: float) -> float:
+    return math.nan if value < 0 else math.sqrt(value)
 
 
 def _j2py_signed(value: int, bits: int, *, checked: bool = False) -> int:

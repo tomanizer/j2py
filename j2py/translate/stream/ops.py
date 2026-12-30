@@ -16,6 +16,7 @@ from j2py.translate.expr.lambdas import (
     is_class_literal_reference,
     translate_class_literal_reference,
 )
+from j2py.translate.java_types import FLOATING_MATH_METHODS
 from j2py.translate.rules.naming import translate_field_name, translate_method_name
 from j2py.translate.rules.types import translate_type
 
@@ -56,12 +57,18 @@ class StreamPipelineState:
     def is_mapped(self) -> bool:
         return self.is_bound or self.current_expr != self.item_name
 
-    def capture_type(self, arg: JavaNode) -> str | None:
-        """Retain the outer element's width when a nested lambda can capture it."""
+    def mapper_type(self, arg: JavaNode) -> str | None:
+        """Keep the source type for captured values and numeric Math overloads."""
         body = arg.child_by_field("body")
-        if body is None or not any(body.find_all("lambda_expression")):
+        if body is None:
             return None
-        return self.element_java_type
+        for node in body.find_all("lambda_expression", "method_invocation"):
+            if node.type == "lambda_expression":
+                return self.element_java_type
+            name = node.child_by_field("name")
+            if name and name.text in FLOATING_MATH_METHODS:
+                return self.element_java_type
+        return None
 
     def unused_name(self, stem: str) -> str:
         return _unused_name(stem, self.reserved | {loop.item_name for loop in self.loops})
@@ -235,7 +242,7 @@ def _translate_map_intermediate(
     if bound is None:
         return None
     state = bound
-    mapped = _stream_map_expression(arg, state.item_name, ctx, state.capture_type(arg))
+    mapped = _stream_map_expression(arg, state.item_name, ctx, state.mapper_type(arg))
     if mapped is None:
         return None
     return replace(state, current_expr=mapped)
