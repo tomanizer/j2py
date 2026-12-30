@@ -2316,6 +2316,56 @@ def test_string_hash_code_null_char_array_is_not_a_null_object(method: str) -> N
         getattr(inputs, method)(*([None] if method == "chars" else []))
 
 
+@pytest.mark.parametrize(
+    "expression",
+    ["chars()", "use ? chars() : null", "use ? text : null", "(char[]) null"],
+)
+def test_string_hash_checks_nullable_array_expressions(expression: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class Check {{
+            static char[] chars() {{ return null; }}
+            static int read(boolean use, char[] text) {{
+                return String.valueOf({expression}).hashCode();
+            }}
+        }}
+        """,
+        CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}}),
+    )
+    assert not result.diagnostics.unhandled
+    read = assert_module_executes(result.source)["Check"].read
+    with pytest.raises(ValueError):
+        read(True, None)
+    with pytest.raises(ValueError):
+        read(False, ["a"])
+
+
+@pytest.mark.parametrize(
+    ("java_return", "expression", "selected", "fallback"),
+    [
+        ("int", '(use ? value.toString() : "ok").hashCode()', 3569038, 3548),
+        ("int", 'Objects.hashCode(use ? value.toString() : "ok")', 3569038, 3548),
+        ("int", '("" + (use ? value.toString() : "ok")).hashCode()', 3569038, 3548),
+        ("boolean", '(use ? value.toString() : "ok").getClass() == String.class', True, True),
+    ],
+)
+def test_string_hash_and_class_preserve_lazy_conversion(
+    java_return: str, expression: str, selected: object, fallback: object
+) -> None:
+    result = translate_source_with_diagnostics(
+        "import java.util.Objects; class Check {"
+        f"static {java_return} read(boolean use, Object value) {{ return {expression}; }}"
+        "}",
+        CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}}),
+    )
+    assert not result.diagnostics.unhandled
+    read = assert_module_executes(result.source)["Check"].read
+    assert read(False, None) == fallback
+    with pytest.raises(ValueError):
+        read(True, None)
+    assert read(True, True) == selected
+
+
 def test_string_hash_code_method_on_a_project_value_of_result() -> None:
     result = translate_source_with_diagnostics(
         """

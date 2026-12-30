@@ -76,16 +76,23 @@ _UTF16_CALLS = {
 
 
 def _is_value_operand(node: JavaNode) -> bool:
-    """Recognise calls directly supplying a hashCode or getClass operand."""
+    """Check conversions within a hashCode or getClass operand."""
     parent = node.node.parent
-    while parent is not None and parent.type == "parenthesized_expression":
+    while parent is not None:
+        if parent.type == "method_invocation":
+            name = JavaNode(parent, node.source).child_by_field("name")
+            if name is not None and name.text in {"hashCode", "getClass"}:
+                return True
+        elif parent.type not in {
+            "argument_list",
+            "binary_expression",
+            "cast_expression",
+            "parenthesized_expression",
+            "ternary_expression",
+        }:
+            break
         parent = parent.parent
-    if parent is not None and parent.type == "argument_list":
-        parent = parent.parent
-    if parent is None or parent.type != "method_invocation":
-        return False
-    name = JavaNode(parent, node.source).child_by_field("name")
-    return name is not None and name.text in {"hashCode", "getClass"}
+    return False
 
 
 def _translate_value_hash(
@@ -343,7 +350,7 @@ def _translate_string_static_call(
     if method_name == "valueOf" and len(args) == 1:
         if arg_nodes:
             arg = unwrap_parens(arg_nodes[0])
-            java_type = java_expression_type(arg, ctx) or ""
+            java_type = resolved_reference_type(arg, ctx) or java_expression_type(arg, ctx) or ""
             if arg.type == "null_literal" or "".join(java_type.split()) == "char[]":
                 # A bare null selects char[], the more specific overload.
                 return _checked_read(node, "_j2py_string_value", [args[0], "chars=True"], ctx)

@@ -39,7 +39,10 @@ or an adapter. For an unsupported static type, record a gap. An existing
 
 When hashing text from `String.valueOf`, preserve lowercase Java booleans.
 A bare null argument selects the more specific char array overload and
-throws. A null declared as Object becomes the string `"null"`. Resolve a
+throws. The same overload applies to a nullable char array returned by
+a method or selected by a conditional. A null declared as Object becomes
+the string `"null"`. An explicit `toString()` checks the receiver when
+its operand is evaluated, including inside a conditional. Resolve a
 class literal separately from a same-named parameter or local variable.
 
 Compare exact runtime classes using type identity after a checked read
