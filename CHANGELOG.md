@@ -38,7 +38,8 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   order. Duplicate keys and null values now raise the mapped Java exceptions.
   Method references and lambdas such as `v -> Math.abs(v)` preserve the
   minimum signed integer. `String.valueOf` renders booleans as `true` and
-  `false`. Unsupported mappers are reported at the call site (#951).
+  `false` and rejects a null `char[]`. Unsupported mappers, including imported
+  project types that shadow JDK names, are reported at the call site (#951).
 
 ## 0.11.0 - candidate
 

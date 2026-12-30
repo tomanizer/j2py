@@ -66,7 +66,17 @@ public class Main {
                 .collect(Collectors.toList());
     }
 
+    static Map<Integer, String> characterArrays(List<char[]> rows) {
+        return rows.stream().collect(Collectors.toMap(k -> 1, String::valueOf));
+    }
+
     public static void main(String[] args) {
+        System.out.println(characterArrays(Arrays.asList(new char[] {'o', 'k'})).get(1));
+        try {
+            characterArrays(Arrays.asList(new char[] {'a'}, null));
+        } catch (NullPointerException missing) {
+            System.out.println("null in String.valueOf(char[])");
+        }
         try {
             references(Arrays.asList(), null);
         } catch (NullPointerException missing) {

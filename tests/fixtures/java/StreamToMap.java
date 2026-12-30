@@ -27,6 +27,10 @@ public class StreamToMap {
         return rows.stream().collect(Collectors.toMap(k -> k, v -> Math.abs(v)));
     }
 
+    public static Map<Integer, String> characterArrays(List<char[]> rows) {
+        return rows.stream().collect(Collectors.toMap(k -> 1, String::valueOf));
+    }
+
     public static List<Map<Integer, Integer>> nested(List<Integer> xs, List<Integer> ys) {
         return xs.stream().map(x -> ys.stream()
                 .filter(y -> y > x)

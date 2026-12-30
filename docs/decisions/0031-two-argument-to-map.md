@@ -43,6 +43,12 @@ overload inside a lambda. A boxed `Character` becomes its unsigned UTF-16
 code unit for a numeric parameter. Keep the one-character Python string
 when Java expects a `char`.
 
+Use explicit Java imports even if a project mapping suppresses the Python
+import. A project class named `Math` may give `abs` different semantics.
+Report an unsupported mapper when such a class would trigger a JDK rule.
+For `String.valueOf(char[])`, check the array for null before converting it.
+The `Object` overload still returns the string `"null"` for null.
+
 Bind each simple receiver such as `f` in `f::key` once before iteration.
 Check receivers for null in argument order, including on empty streams.
 Use the same parameter and overload checks for methods declared in the

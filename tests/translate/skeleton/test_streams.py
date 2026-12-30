@@ -885,6 +885,99 @@ def test_to_map_boolean_string_values(mapper: str) -> None:
     assert not result.diagnostics.unhandled
 
 
+@pytest.mark.parametrize(
+    ("owner", "mapper"),
+    [
+        ("Function", "Function.identity()"),
+        ("Math", "v -> Math.abs(v) + 1"),
+        ("Math", "Math::abs"),
+        ("Math", "v -> Math.abs(v)"),
+        ("Integer", "Integer::valueOf"),
+        ("Long", "Long::valueOf"),
+        ("String", "String::valueOf"),
+        ("String", "v -> String.valueOf(v)"),
+        ("Objects", "Objects::nonNull"),
+    ],
+)
+@pytest.mark.parametrize("mapping", [None, "", "from types import SimpleNamespace as Mapper"])
+def test_to_map_imported_mapper_is_not_a_jdk_reference(
+    owner: str, mapper: str, mapping: str | None
+) -> None:
+    cfg = CFG.model_copy(deep=True)
+    if mapping is not None:
+        cfg.import_map[f"my.app.{owner}"] = mapping
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+        import my.app.{owner};
+
+        class C {{
+            static Object run(List<java.lang.Integer> xs) {{
+                return xs.stream().collect(Collectors.toMap(k -> k, {mapper}));
+            }}
+        }}
+        """,
+        cfg,
+    )
+    assert any("toMap value mapper" in gap.reason for gap in result.diagnostics.unhandled)
+    with pytest.raises(NotImplementedError):
+        assert_module_executes(result.source)["C"].run([-2])
+
+
+@pytest.mark.parametrize("mapper", ["java.lang.Math::abs", "v -> java.lang.Math.abs(v)"])
+def test_to_map_explicit_jdk_owner_wins_over_an_unrelated_import(mapper: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+        import my.app.Math;
+
+        class C {{
+            static Object run(List<Integer> xs) {{
+                return xs.stream().collect(Collectors.toMap(k -> k, {mapper}));
+            }}
+        }}
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["C"].run([-2]) == {-2: 2}
+
+
+@pytest.mark.parametrize("mapper", ["String::valueOf", "v -> String.valueOf(v)"])
+@pytest.mark.parametrize("error", [AttributeError, LookupError])
+@pytest.mark.parametrize("element", ["char[]", "? extends char[]"])
+def test_to_map_char_array_overload_rejects_null(
+    mapper: str, error: type[Exception], element: str
+) -> None:
+    cfg = CFG.model_copy(deep=True)
+    cfg.exception_map["java.lang.NullPointerException"] = error.__name__
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static Map<Integer, String> run(List<{element}> xs) {{
+                return xs.stream().collect(Collectors.toMap(k -> 1, {mapper}));
+            }}
+            static Object identity(List<{element}> xs) {{
+                return xs.stream().collect(Collectors.toMap(k -> k, {mapper}));
+            }}
+        }}
+        """,
+        cfg,
+    )
+    assert not result.diagnostics.unhandled
+    cls = assert_module_executes(result.source)["C"]
+    assert cls.run([["a", "b"]]) == {1: "ab"}
+    assert cls.run([[]]) == {1: ""}
+    with pytest.raises(error):
+        cls.identity([None])
+    with pytest.raises(error):
+        cls.run([[], None])
+
+
 @pytest.mark.parametrize("explicit_import", ["", "import java.util.function.Function;"])
 def test_to_map_does_not_erase_a_shadowed_identity_factory(explicit_import: str) -> None:
     result = translate_source_with_diagnostics(

@@ -51,6 +51,11 @@ def translate_known_static_method_invocation(
     reference_arg_type: str | None = None,
 ) -> str | None:
     receiver = _receiver_simple_name(raw_receiver)
+    if receiver == "String" and method_name == "valueOf" and len(args) == 1:
+        argument_type = java_expression_type(arg_nodes[0], ctx) if arg_nodes else reference_arg_type
+        if argument_type is not None and "".join(argument_type.split()) == "char[]":
+            # valueOf(char[]) rejects null. valueOf(Object) returns the four letters "null".
+            args = [_checked_read(node, "_j2py_unbox", [args[0]], ctx)]
     if len(args) == 1 and receiver in {"Integer", "Long", "Double"}:
         argument_type = java_expression_type(arg_nodes[0], ctx) if arg_nodes else reference_arg_type
         boxed = (argument_type or "").removeprefix("java.lang.")

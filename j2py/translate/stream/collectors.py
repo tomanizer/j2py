@@ -383,6 +383,40 @@ def _to_map_output_type(node: JavaNode, ctx: TranslationContext) -> str:
     return "dict[Any, Any]"
 
 
+_JDK_MAPPER_TYPES = {
+    "Math": "java.lang.Math",
+    "Integer": "java.lang.Integer",
+    "Long": "java.lang.Long",
+    "Double": "java.lang.Double",
+    "String": "java.lang.String",
+    "Objects": "java.util.Objects",
+    "Function": "java.util.function.Function",
+}
+
+
+def _has_foreign_mapper_owner(arg: JavaNode, ctx: TranslationContext) -> bool:
+    """Check explicit imports before applying JDK shortcuts, including within lambdas."""
+    bindings = ctx.name_resolver.bindings
+    for call in arg.find_all("method_reference", "method_invocation"):
+        owner: JavaNode | None
+        if call.type == "method_reference" and call.named_children:
+            owner = unwrap_parens(call.named_children[0])
+        else:
+            owner = call.child_by_field("object")
+        if owner is None:
+            continue
+        raw = owner.text
+        expected = _JDK_MAPPER_TYPES.get(raw.rsplit(".", 1)[-1])
+        if not expected or raw in bindings.concrete_type_paths or raw in bindings.declared_classes:
+            continue
+        if java_expression_type(owner, ctx) is not None:
+            continue
+        actual = bindings.java_type_imports.get(raw, raw if "." in raw else expected)
+        if actual != expected:
+            return True
+    return False
+
+
 def _to_map_mapper(
     arg: JavaNode,
     state: StreamPipelineState,
@@ -393,6 +427,8 @@ def _to_map_mapper(
     arg = unwrap_parens(arg)
     item = state.item_name
     element_type = state.element_java_type
+    if _has_foreign_mapper_owner(arg, ctx):
+        return None
     if arg.type == "method_invocation" and _is_function_identity(arg, ctx):
         return item
     if arg.type == "lambda_expression":

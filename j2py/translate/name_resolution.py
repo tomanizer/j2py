@@ -82,6 +82,7 @@ class TypeBinding:
 class FileNameBindings:
     package_name: str = ""
     imported_types: dict[str, TypeBinding] = field(default_factory=dict)
+    java_type_imports: dict[str, str] = field(default_factory=dict)
     compilation_unit_types: set[str] = field(default_factory=set)
     file_type_paths: dict[str, str] = field(default_factory=dict)
     concrete_type_paths: dict[str, str] = field(default_factory=dict)
@@ -354,9 +355,11 @@ def build_file_name_bindings(
 ) -> FileNameBindings:
     compilation_unit_types = {translate_class_name(cls.name) for cls in symbols.classes}
     file_type_paths, declared_classes = _file_type_index(symbols)
+    java_type_imports: dict[str, str] = {}
     return FileNameBindings(
         package_name=symbols.package,
-        imported_types=imported_type_bindings(parsed, cfg),
+        imported_types=imported_type_bindings(parsed, cfg, java_names=java_type_imports),
+        java_type_imports=java_type_imports,
         compilation_unit_types=compilation_unit_types,
         file_type_paths=file_type_paths,
         concrete_type_paths=_file_concrete_type_paths(parsed.root),
@@ -552,6 +555,8 @@ def _file_enum_constant_paths(root: JavaNode) -> dict[str, str]:
 def imported_type_bindings(
     parsed: ParsedFile,
     cfg: TranslationConfig,
+    *,
+    java_names: dict[str, str] | None = None,
 ) -> dict[str, TypeBinding]:
     bindings: dict[str, TypeBinding] = {}
     for java_import in parsed.root.find_all("import_declaration"):
@@ -561,6 +566,9 @@ def imported_type_bindings(
         if not imported_name:
             continue
         raw_name = imported_name.rsplit(".", 1)[-1]
+        # A mapping that suppresses a Python import still shadows an implicit JDK type.
+        if java_names is not None and not java_import.children_by_type("asterisk"):
+            java_names[raw_name] = imported_name
         policy = java_import_policy(imported_name, cfg)
         if policy is not None:
             if policy.source == "import_map" and not policy.import_lines:
