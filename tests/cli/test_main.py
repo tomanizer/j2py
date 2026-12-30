@@ -2878,7 +2878,7 @@ def test_incremental_refreshes_legacy_checks_without_retranslating(
     calls = []
 
     def failed_check(path: Path, **kwargs: object) -> tuple[bool, list[str]]:
-        calls.append([file.name for file in path.rglob("*.py")])
+        calls.append(sorted(file.name for file in path.rglob("*.py")))
         issue = "error: bad type" if tier == "full" else "F821 undefined name"
         return False, [f"{path / 'Original.py'}:1: {issue}"]
 
@@ -2887,7 +2887,8 @@ def test_incremental_refreshes_legacy_checks_without_retranslating(
     preview = runner.invoke(app, [*args, "--dry-run"])
     assert preview.exit_code == 1, preview.output
     assert state.read_bytes() == before
-    assert calls == [["Original.py"]]
+    staged = ["Original.py", "Reviewed.py"] if tier == "full" else ["Original.py"]
+    assert calls == [staged]
     calls.clear()
     for _ in range(2):
         result = runner.invoke(app, args)
@@ -2899,7 +2900,7 @@ def test_incremental_refreshes_legacy_checks_without_retranslating(
         assert files["Original.java"]["validation"][tool] is False
         assert files["Original.java"]["confidence"] == pipeline.REVIEW_REQUIRED_CONFIDENCE_CAP
         assert files["Original.java"]["used_llm"] is True
-    assert calls == [["Original.py"]]
+    assert calls == [staged]
     assert reviewed.read_text() == "# reviewer edit\n"
     saved = json.loads(state.read_text())["files"]
     assert saved["Reviewed.java"] == legacy["files"]["Reviewed.java"]
@@ -2909,6 +2910,66 @@ def test_incremental_refreshes_legacy_checks_without_retranslating(
     assert refreshed["evidence"]["validation"][f"{tool}_errors"]
     for key in ("translated_at", "input_fingerprint", "output_sha256", "used_llm"):
         assert refreshed[key] == original[key]
+
+
+@pytest.mark.parametrize("dependency", ["current", "edited", "invalid"])
+def test_incremental_recheck_keeps_sibling_type_information(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dependency: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MYPY_CACHE_DIR", str(tmp_path / "mypy"))
+    monkeypatch.delenv("J2PY_VALIDATE_DAEMON", raising=False)
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "Caller.java").write_text(
+        "package local; import local.Provider; public class Caller {"
+        " public int value() { return new Provider().letter(); } }"
+    )
+    (source / "Provider.java").write_text(
+        "package local; public class Provider { public char letter() { return 'a'; } }"
+    )
+    cfg = tmp_path / "project.yml"
+    cfg.write_text("import_map:\n  local.Provider: from Provider import Provider\n")
+    out = tmp_path / "out"
+    args = ["translate", str(source), "-o", str(out), "--no-llm", "--incremental", "--json"]
+    args.extend(["--config", str(cfg)])
+    runner = CliRunner()
+    first = runner.invoke(app, args)
+    # Java widens a char to int. The Python provider returns str, so mypy
+    # must see Provider.py to catch the incompatible return in Caller.py.
+    assert first.exit_code == 1, first.output
+    state = out / ".j2py-state.json"
+    original = json.loads(state.read_text())
+    caller = original["files"]["Caller.java"]
+    errors = caller["evidence"]["validation"]["mypy_errors"]
+    assert len(errors) == 1 and "return-value" in errors[0]
+    caller["evidence"].pop("validation_revision")
+    state.write_text(json.dumps(original))
+    provider = out / "local" / "Provider.py"
+    if dependency == "edited":
+        provider.write_text(provider.read_text() + "\n# reviewed\n")
+    elif dependency == "invalid":
+        provider.write_text("def invalid(:\n")
+    before = provider.read_bytes()
+
+    refreshed = runner.invoke(app, args)
+    assert refreshed.exit_code == 1, refreshed.output
+    payload, _ = json.JSONDecoder().raw_decode(refreshed.output)
+    assert (payload["translated"], payload["skipped"]) == (0, 2)
+    files = {Path(f["file"]).name: f for f in payload["files"]}
+    assert files["Caller.java"]["validation"]["mypy"] is False
+    if dependency != "current":
+        assert files["Provider.java"]["validation"] is None
+    saved = json.loads(state.read_text())["files"]
+    assert saved["Provider.java"] == original["files"]["Provider.java"]
+    assert provider.read_bytes() == before
+    updated = saved["Caller.java"]["evidence"]
+    if dependency == "invalid":
+        assert updated["validation_revision"] is None
+        assert "incomplete" in " ".join(updated["validation"]["mypy_errors"])
+    else:
+        assert updated["validation"]["mypy_errors"] == errors
+        assert updated["validation_revision"] is not None
 
 
 @pytest.mark.parametrize("mode", ["disabled", "syntax", "unavailable"])
@@ -2954,9 +3015,11 @@ def test_incremental_legacy_checks_respect_skipped_validation(
 
 
 @pytest.mark.parametrize("tool", ["ruff", "mypy"])
+@pytest.mark.parametrize("change", ["none", "version", "java", "python", "tier"])
 def test_incremental_retries_missing_checker_and_keeps_prior_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, change: str
 ) -> None:
+    import j2py
     from j2py.validate import checks
 
     source = tmp_path / "src"
@@ -2983,12 +3046,37 @@ def test_incremental_retries_missing_checker_and_keeps_prior_failure(
     evidence.pop("validation_revision", None)
     if tool == "ruff":
         evidence["validation"]["ruff_errors"] = []
+    if change == "python":
+        # A previous translator emitted different Python from this Java source.
+        from j2py.state import sha256_file
+
+        old_output = out / "Code.py"
+        old_output.write_text("# previous translator\n" + old_output.read_text())
+        legacy["files"]["Code.java"]["output_sha256"] = sha256_file(old_output)
     state.write_text(json.dumps(legacy))
+    if change in {"version", "python"}:
+        monkeypatch.setattr(j2py, "__version__", "next")
+    elif change == "java":
+        (source / "Code.java").write_text("public class Code {}\n")
+    elif change == "tier":
+        args.extend(["--validation-tier", "syntax"])
     monkeypatch.setattr(checks, "_tool_available", lambda name: name != tool)
     missing = runner.invoke(app, args)
-    assert missing.exit_code == 1, missing.output
     payload, _ = json.JSONDecoder().raw_decode(missing.output)
+    assert payload["translated"] == (0 if change == "none" else 1)
     validation = payload["files"][0]["validation"]
+    if change in {"java", "python", "tier"}:
+        assert missing.exit_code == 0, missing.output
+        assert not validation["errors"]
+        return
+    assert missing.exit_code == 1, missing.output
+    assert payload["files"][0]["confidence"] == pipeline.REVIEW_REQUIRED_CONFIDENCE_CAP
+    if change == "version":
+        current = json.loads(state.read_text())["files"]["Code.java"]
+        old = legacy["files"]["Code.java"]
+        assert current["input_fingerprint"] != old["input_fingerprint"]
+        assert current["sha256"] == old["sha256"]
+        assert current["output_sha256"] == old["output_sha256"]
     assert validation["skipped"] == [tool]
     if tool == "ruff":
         assert validation["errors"] == ["ruff previously failed without usable diagnostics"]

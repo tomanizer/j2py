@@ -65,8 +65,13 @@ cannot identify every affected file, the batch shows incomplete validation and
 exits non-zero. Files with syntax errors keep their separate diagnostics. An
 incremental run can refresh checks saved by older versions while still skipping
 translation. It retries incomplete checks and checks whose tools were missing.
-A missing checker cannot clear a previous failure. Checks on generated Python do
-not apply to subsequent manual edits.
+A missing checker cannot clear a previous failure, even if a translator upgrade
+regenerates identical Python at the same path from unchanged Java. Checks on
+generated Python do not apply to subsequent manual edits. When full validation
+is due, mypy can see sibling outputs, including an edited dependency. This
+provides type information without updating the sibling's saved checks or
+rewriting its contents. A syntax error in a known dependency leaves the
+caller's check incomplete.
 
 LLM review is a second-opinion audit pass, not a repair pass. It can run even when
 translation used `--no-llm`, and it can review full-confidence files. Review findings are

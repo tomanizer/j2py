@@ -22,7 +22,7 @@ from j2py.analyze.symbols import FileSymbols, extract_symbols
 from j2py.config.loader import TranslationConfig
 from j2py.llm.review import LlmReviewFinding
 from j2py.parse.java_ast import ParsedFile, parse_file
-from j2py.state import StateEntry
+from j2py.state import StateEntry, output_key, sha256_file, source_key
 from j2py.translate.diagnostics import TranslationDiagnostic, TranslationDiagnostics
 from j2py.validate.checks import (
     ValidationResult,
@@ -485,10 +485,31 @@ def _retained_checker_errors(
     return [f"{tool} previously failed without usable diagnostics"]
 
 
-def _refresh_result_validation(result: TranslationResult, validation: ValidationResult) -> None:
+def _refresh_result_validation(
+    result: TranslationResult,
+    validation: ValidationResult,
+    *,
+    previous: StateEntry | None,
+    output_root: Path,
+) -> None:
     """Update the checks and confidence without clearing failures on a skipped check."""
-    old = result.validation
-    if result.skipped and old is not None and old.syntax_ok:
+    old = result.validation if result.skipped else None
+    # A translator upgrade can regenerate the very same file. An unavailable
+    # checker supplies no evidence that its earlier failure has gone away.
+    if (
+        not result.skipped
+        and validation.skipped_unavailable
+        and previous is not None
+        and previous.evidence
+        and previous.output_path == output_key(validation.path, output_root)
+        and previous.output_sha256
+        == hashlib.sha256(result.python_source.encode("utf-8")).hexdigest()
+        and previous.sha256 == sha256_file(result.source_path)
+    ):
+        checks = previous.evidence.get("validation")
+        if checks:
+            old = ValidationResult(path=validation.path, **checks)
+    if old is not None and old.syntax_ok:
         if validation.ruff_skipped_reason == "unavailable":
             validation.ruff_errors = _retained_checker_errors(
                 "ruff", old.ruff_errors, old.ruff_ok, old.ruff_skipped_reason
@@ -682,25 +703,41 @@ def translate_directory(
         )
 
     if validate:
+        outputs = {r.output_path: r for r in results if r.output_path is not None}
+        targets = {
+            path: r
+            for path, r in outputs.items()
+            if not r.skipped
+            or (r.validation is not None and skip_entries[r.source_path].needs_validation_refresh)
+        }
+        # A full check needs the same import context as a clean translation.
+        # With --ignore-missing-imports, an omitted sibling can silently turn
+        # its return type into Any. Only targets receive new evidence.
+        staged = outputs if targets and validation_tier == "full" else targets
         validation_results = validate_directory(
-            {
-                result.output_path: result.python_source
-                for result in results
-                if result.output_path is not None
-                and (
-                    not result.skipped
-                    or (
-                        result.validation is not None
-                        and skip_entries[result.source_path].needs_validation_refresh
-                    )
-                )
-            },
+            {path: r.python_source for path, r in staged.items()},
             tier=validation_tier,
             use_mypy_daemon=effective_validation_use_mypy_daemon,
         )
-        for result in results:
-            if result.output_path is not None and result.output_path in validation_results:
-                _refresh_result_validation(result, validation_results[result.output_path])
+        # A syntactically invalid sibling cannot be staged. Don't certify its
+        # dependants based on an incomplete set of types.
+        blocked: set[str] = set()
+        if validation_tier == "full":
+            for path, checks in validation_results.items():
+                if not checks.syntax_ok:
+                    blocked.update(nx.ancestors(graph, str(staged[path].source_path)))
+        for path, result in targets.items():
+            checks = validation_results[path]
+            if checks.syntax_ok and str(result.source_path) in blocked:
+                checks.incomplete = True
+                checks.mypy_ok = False
+                checks.mypy_errors.append(f"{path}: mypy validation incomplete (dependency syntax)")
+            _refresh_result_validation(
+                result,
+                checks,
+                previous=previous_state.get(source_key(result.source_path, source_root)),
+                output_root=output_root,
+            )
 
     for result in results:
         result.input_fingerprint = fingerprint
@@ -904,8 +941,6 @@ def _incremental_skip_entries(
     previous: dict[str, StateEntry],
     fingerprint: str,
 ) -> dict[Path, StateEntry]:
-    from j2py.state import sha256_file, source_key
-
     unchanged: dict[Path, StateEntry] = {}
     for path in java_files:
         symbols = symbols_by_path[path]
