@@ -5,6 +5,8 @@ from __future__ import annotations
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.diagnostics import TranslationContext
 
+FLOATING_MATH_METHODS = frozenset({"round", "floor", "ceil", "sqrt", "log"})
+
 INTEGRAL_JAVA_TYPES: frozenset[str] = frozenset(
     {
         "Byte",
@@ -19,6 +21,16 @@ INTEGRAL_JAVA_TYPES: frozenset[str] = frozenset(
         "short",
     },
 )
+
+
+def math_round_return_type(source: str) -> str | None:
+    """Only a double selects round(double). Integers widen to float first."""
+    name = source.removeprefix("java.lang.")
+    if name in {"double", "Double"}:
+        return "long"
+    if name in {"float", "Float"} or name in INTEGRAL_JAVA_TYPES:
+        return "int"
+    return None
 
 
 def java_type_of_value(node: JavaNode, ctx: TranslationContext) -> str | None:
@@ -126,7 +138,7 @@ def java_expression_type(node: JavaNode, ctx: TranslationContext) -> str | None:
 
 
 def _method_invocation_java_return_type(node: JavaNode, ctx: TranslationContext) -> str | None:
-    from j2py.translate.node_utils import first_child_by_type
+    from j2py.translate.node_utils import first_child_by_type, unwrap_parens
     from j2py.translate.rules.types import (
         is_list_like_java_type,
         java_element_type_from_java_container,
@@ -139,6 +151,36 @@ def _method_invocation_java_return_type(node: JavaNode, ctx: TranslationContext)
     args_index = named.index(args_node)
     method_name = named[args_index - 1].text
     receiver_nodes = named[: args_index - 1]
+    if ctx.expression_aliases and method_name in FLOATING_MATH_METHODS:
+        # The mapper can compare the result with a long or use it in signed arithmetic.
+        owner = node.child_by_field("object")
+        if owner is None:
+            if ctx.static_method_imports.get(method_name) != f"java.lang.Math.{method_name}":
+                return None
+        elif owner.text == "Math":
+            bindings = ctx.name_resolver.bindings
+            if (
+                "Math" in bindings.file_type_paths
+                or bindings.java_type_imports.get("Math", "java.lang.Math") != "java.lang.Math"
+                or java_type_of_value(owner, ctx)
+            ):
+                return None
+        elif owner.text != "java.lang.Math":
+            return None
+        if method_name != "round":
+            return "double"
+        from j2py.translate.comments import is_comment
+
+        args = [arg for arg in args_node.named_children if not is_comment(arg)]
+        if len(args) != 1:
+            return None
+        arg = unwrap_parens(args[0])
+        source = java_expression_type(arg, ctx)
+        if source:
+            return math_round_return_type(source)
+        if arg.type in {"binary_expression", "field_access"} and java_integral_width(arg, ctx):
+            return "int"
+        return None
     if method_name != "get" or not receiver_nodes:
         return None
     java_receiver_type = java_expression_type(receiver_nodes[0], ctx)

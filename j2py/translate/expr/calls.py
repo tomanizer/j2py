@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.expr.access import _unbox_argument, record_component_read
 from j2py.translate.expr.collection_calls import translate_collection_method_invocation
 from j2py.translate.expr.facade import _ordered_expressions, _save_before, translate_expression
 from j2py.translate.expr.jdk_calls import translate_jdk_instance_method_invocation
@@ -18,6 +19,7 @@ from j2py.translate.framework_dispatch import translate_jdbc_template_method_inv
 from j2py.translate.member_resolution import (
     java_type_shape_signature,
     resolve_unqualified_member,
+    source_overload_target,
     static_import_method_fallback,
     wildcard_static_import_binding,
 )
@@ -346,6 +348,16 @@ def _translate_receiver_special_method_invocation(
     if not receiver:
         return None
 
+    if not parts.arg_nodes and (java_type := ctx.variable_java_types.get(parts.raw_receiver)):
+        bindings = ctx.name_resolver.bindings
+        declaration = bindings.declared_classes.get(
+            bindings.concrete_type_paths.get(java_type, java_type)
+        )
+        if declaration is not None and declaration.is_record:
+            field = record_component_read(node, declaration, parts.method_name, receiver, ctx)
+            if field is not None:
+                return field
+
     jdbc_call = translate_jdbc_template_method_invocation(
         node,
         method_name=parts.method_name,
@@ -409,44 +421,33 @@ def _translate_source_proven_overload_call(
             facts={"method": parts.method_name},
         )
         return None
-    signature = java_type_shape_signature(
-        [java_type or "Object" for java_type in java_types],
-        ctx.cfg,
-    )
-    matches = [target for target in targets if target.java_shape_signature == signature]
-    if len(matches) != 1:
+    argument_types = [java_type or "Object" for java_type in java_types]
+    match = source_overload_target(targets, argument_types, ctx.cfg)
+    if match is None:
         ctx.diagnostics.warn(
             node,
             reason=f"overload call {parts.method_name} did not match one body-backed branch",
             category="overload_erasure_collision",
             facts={
                 "method": parts.method_name,
-                "java_shapes": "|".join(signature),
+                "java_shapes": "|".join(java_type_shape_signature(argument_types, ctx.cfg)),
             },
         )
         return None
 
-    target = matches[0]
+    target, unbox = match
+    if receiver and not _receiver_is_current_overload_owner(parts, receiver, ctx):
+        return None
     if target.is_static:
         owner = receiver or ctx.containing_class_name
-        if owner is None:
-            return None
-        if receiver and not _receiver_is_current_overload_owner(parts, receiver, ctx):
-            return None
-        callable_expr = f"{owner}.{target.helper_name}"
-        forwarded = _render_forwarded_varargs_call(callable_expr, parts)
-        return forwarded or f"{callable_expr}({parts.args})"
-    if receiver:
-        if not _receiver_is_current_overload_owner(parts, receiver, ctx):
-            return None
-        callable_expr = f"{receiver}.{target.helper_name}"
-        forwarded = _render_forwarded_varargs_call(callable_expr, parts)
-        return forwarded or f"{callable_expr}({parts.args})"
-    if ctx.in_instance_method:
-        callable_expr = f"self.{target.helper_name}"
-        forwarded = _render_forwarded_varargs_call(callable_expr, parts)
-        return forwarded or f"{callable_expr}({parts.args})"
-    return None
+    else:
+        owner = receiver or ("self" if ctx.in_instance_method else None)
+    if not owner:
+        return None
+    callable_expr = f"{owner}.{target.helper_name}"
+    forwarded = _render_forwarded_varargs_call(callable_expr, parts)
+    args = _unbox_argument(node, parts.args, argument_types[0], ctx) if unbox else parts.args
+    return forwarded or f"{callable_expr}({args})"
 
 
 def _receiver_is_current_overload_owner(
