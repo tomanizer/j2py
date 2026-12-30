@@ -134,11 +134,11 @@ class StreamToMap:
 
     @staticmethod
     def rounded_float(n: float) -> bool:
-        return n == 4611686568183201792
+        return n == 4611686568183201792.0
 
     @staticmethod
     def rounded_double(n: float) -> bool:
-        return n == 9007199254740992
+        return n == 9007199254740992.0
 
     @staticmethod
     def precision(rows: list[int]) -> dict[bool, bool]:
@@ -148,6 +148,50 @@ class StreamToMap:
             for row in source:
                 key = StreamToMap.rounded_float(_j2py_int_to_float(_j2py_unbox(row)))
                 value = StreamToMap.rounded_double(float(_j2py_unbox(row)))
+                if value is None:
+                    raise AttributeError("null value in Collectors.toMap")
+                if key in result:
+                    raise RuntimeError("duplicate key in Collectors.toMap")
+                result[key] = value
+            return result
+        return _j2py_to_map_1(rows)
+
+    @staticmethod
+    def same_float(n: float) -> bool:
+        return n == _j2py_int_to_float(16777217)
+
+    @staticmethod
+    def same_double(n: float) -> bool:
+        return float(9007199254740993) == n
+
+    @staticmethod
+    def minus_one(n: float) -> bool:
+        return n == _j2py_int_to_float(-1)
+
+    @staticmethod
+    def signed(rows: list[int]) -> dict[int, bool]:
+
+        def _j2py_to_map_1(source: Iterable[int]) -> dict[int, bool]:
+            result = {}
+            for row in source:
+                key = row
+                value = StreamToMap.minus_one(_j2py_int_to_float(_j2py_unbox(row)))
+                if value is None:
+                    raise AttributeError("null value in Collectors.toMap")
+                if key in result:
+                    raise RuntimeError("duplicate key in Collectors.toMap")
+                result[key] = value
+            return result
+        return _j2py_to_map_1(rows)
+
+    @staticmethod
+    def promoted(rows: list[int]) -> dict[bool, bool]:
+
+        def _j2py_to_map_1(source: Iterable[int]) -> dict[bool, bool]:
+            result = {}
+            for row in source:
+                key = StreamToMap.same_float(_j2py_int_to_float(_j2py_unbox(row)))
+                value = StreamToMap.same_double(float(_j2py_unbox(row)))
                 if value is None:
                     raise AttributeError("null value in Collectors.toMap")
                 if key in result:

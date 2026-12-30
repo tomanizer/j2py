@@ -5,6 +5,7 @@ from __future__ import annotations
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.expr.access import _unbox_argument, _widen_integral
 from j2py.translate.expr.assignments import (
     _ASSIGN_OR_UPDATE,
     _conditional_value,
@@ -60,6 +61,9 @@ def _translate_binary_expression(node: JavaNode, ctx: TranslationContext) -> str
         before_right = len(ctx.hoisted_pre_stmts)
         right = _translate_binary_operand(right_node, operator_text, ctx, is_right=True)
         after_right = len(ctx.hoisted_pre_stmts)
+        if operator_text in _COMPARISON_OPERATORS:
+            left = _promote_comparison_operand(left_node, left, right_node, ctx)
+            right = _promote_comparison_operand(right_node, right, left_node, ctx)
         if after_right > before_right:
             if operator_text == "&&":
                 return _conditional_value(ctx, left, right, "False", before_right, after_right)
@@ -326,7 +330,25 @@ def _translate_division(
 _CHAR_JAVA_TYPES = {"char", "Character"}
 # Operators that are numeric in Java when applied to char operands.
 _CHAR_NUMERIC_OPERATORS = {"+", "-", "*", "%", "&", "|", "^", "<<", ">>"}
-_CHAR_COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
+_COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
+
+
+def _promote_comparison_operand(
+    node: JavaNode, expression: str, other: JavaNode, ctx: TranslationContext
+) -> str:
+    """Python compares integers exactly. Java first rounds to the other operand's width."""
+    target = java_expression_type(other, ctx)
+    if target not in {"float", "double"}:
+        return expression
+    width = java_integral_width(node, ctx)
+    if not width:
+        return expression
+    source = java_expression_type(node, ctx)
+    if source and java_type_simple_name(source) in {"Byte", "Short", "Integer", "Long"}:
+        expression = _unbox_argument(node, expression, source, ctx)
+    if target == "double" and width == 32:
+        return expression  # All 32-bit integers are exactly representable.
+    return _widen_integral(expression, target, ctx)
 
 
 def _is_char_operand(node: JavaNode, ctx: TranslationContext) -> bool:
@@ -357,7 +379,7 @@ def _translate_char_arithmetic(
     ``_translate_cast_expression``); the warning flags arithmetic sites for reviewers.
     """
     is_numeric_op = operator in _CHAR_NUMERIC_OPERATORS
-    is_comparison_op = operator in _CHAR_COMPARISON_OPERATORS
+    is_comparison_op = operator in _COMPARISON_OPERATORS
     if not (is_numeric_op or is_comparison_op):
         return None
     if left_node.type == "null_literal" or right_node.type == "null_literal":

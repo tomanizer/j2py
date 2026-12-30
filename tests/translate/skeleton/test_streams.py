@@ -845,6 +845,113 @@ def test_to_map_does_not_skip_widening_inside_a_larger_expression(call: str) -> 
     assert any("toMap value mapper" in gap.reason for gap in result.diagnostics.unhandled)
 
 
+@pytest.mark.parametrize(
+    ("parameter", "literal", "value"),
+    [
+        ("float", "16777217", 16_777_217),
+        ("float", "16777217f", 16_777_217),
+        ("float", "16777217.0F", 16_777_217),
+        ("double", "9007199254740993D", 9_007_199_254_740_993),
+        ("float", "-16777217L", -16_777_217),
+        ("float", "16777216 + 1", 16_777_217),
+        ("double", "9007199254740993L", 9_007_199_254_740_993),
+        ("double", "9007199254740992L + 1L", 9_007_199_254_740_993),
+    ],
+)
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("n == LIMIT", True),
+        ("LIMIT != n", False),
+        ("n < LIMIT", False),
+        ("n > LIMIT", False),
+        ("LIMIT <= n", True),
+        ("LIMIT >= n", True),
+    ],
+)
+def test_to_map_promotes_both_operands_inside_declared_mapper(
+    parameter: str, literal: str, value: int, expression: str, expected: bool
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static boolean pick({parameter} n) {{ return {expression.replace("LIMIT", literal)}; }}
+            static Map<Long, Boolean> run(List<Long> xs) {{
+                return xs.stream().collect(Collectors.<Long, Long, Boolean>toMap(k -> k, C::pick));
+            }}
+        }}
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([value])[value] is expected
+
+
+@pytest.mark.parametrize(
+    ("primitive", "boxed", "number"),
+    [("float", "Integer", 16_777_217), ("double", "Long", 9_007_199_254_740_993)],
+)
+def test_to_map_comparison_unboxes_the_integral_operand(
+    primitive: str, boxed: str, number: int
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static Map<{boxed}, Boolean> run(List<{boxed}> xs, {primitive} n) {{
+                return xs.stream().collect(Collectors.toMap(k -> k, v -> n == v));
+            }}
+        }}
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([number], float(number - 1)) == {number: True}
+    with pytest.raises(AttributeError):
+        run([None], 0.0)
+
+
+@pytest.mark.parametrize(
+    ("primitive", "literal", "same", "different"),
+    [
+        ("float", "0xffffffff", -1, 4_294_967_296),
+        ("float", "0xFFFF_FFFFL", 4_294_967_295, -1),
+        ("float", "0xffff_ffff_ffff_ffffL", -1, 0),
+        ("float", "0x8000_0000", -2_147_483_648, 2_147_483_648),
+        ("float", "-0x8000_0000", -2_147_483_648, 2_147_483_648),
+        ("double", "-0x8000000000000000L", -(2**63), 2**63 - 1),
+        ("float", "037777777777", -1, 4_294_967_296),
+        ("double", "0b11111111111111111111111111111111", -1, 4_294_967_295),
+        ("double", "0xffff_ffff_ffff_ffffL", -1, 0),
+        ("float", "0xffffffff + 0L", -1, 4_294_967_296),
+    ],
+)
+def test_to_map_promotes_nondecimal_literals_at_their_signed_java_width(
+    primitive: str, literal: str, same: int, different: int
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static boolean pick({primitive} n) {{ return n == {literal}; }}
+            static Map<Long, Boolean> run(List<Long> xs) {{
+                return xs.stream().collect(Collectors.<Long, Long, Boolean>toMap(k -> k, C::pick));
+            }}
+        }}
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([different, same]) == {different: False, same: True}
+
+
 def test_to_map_character_references_use_unsigned_utf16_units() -> None:
     result = translate_source_with_diagnostics(
         """

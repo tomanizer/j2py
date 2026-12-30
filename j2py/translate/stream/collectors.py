@@ -12,6 +12,7 @@ from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.access import (
     _checked_read,
     _unbox_argument,
+    _widen_integral,
     implicit_exception_type,
     record_component_read,
 )
@@ -704,15 +705,10 @@ def _declared_mapper_binding(
         if parameter in {"float", "double"}:
             if not element_type:
                 return None
-            if parameter == "float" and java_type_simple_name(element_type) not in {
-                "float",
-                "Float",
-            }:
-                # Converting a long through Python float first can round twice.
-                ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_int_to_float")
-                argument = f"_j2py_int_to_float({argument})"
-            else:
+            if java_type_simple_name(element_type) in {"float", "Float", "double", "Double"}:
                 argument = f"float({argument})"
+            else:
+                argument = _widen_integral(argument, parameter, ctx)
     return name, argument
 
 

@@ -82,6 +82,20 @@ public class Main {
                 Main::roundedFloat, v -> Main.roundedDouble(v)));
     }
 
+    static boolean sameFloat(float n) { return n == 16777217; }
+    static boolean sameDouble(double n) { return 9007199254740993L == n; }
+
+    static boolean minusOne(float n) { return n == 0xffffffff; }
+
+    static Map<Long, Boolean> signed(List<Long> rows) {
+        return rows.stream().collect(Collectors.<Long, Long, Boolean>toMap(k -> k, Main::minusOne));
+    }
+
+    static Map<Boolean, Boolean> promoted(List<Long> rows) {
+        return rows.stream().collect(Collectors.<Long, Boolean, Boolean>toMap(
+                Main::sameFloat, v -> Main.sameDouble(v)));
+    }
+
     static int visits = 0;
 
     Main() { Main.visits = Main.visits + 1; }
@@ -95,6 +109,12 @@ public class Main {
         Map<Boolean, Boolean> rounded = precision(Arrays.asList(9007199254740993L, 4611686293305294849L));
         System.out.println(rounded.get(false) ? "double rounded" : "wrong double");
         System.out.println(rounded.get(true) ? "wrong float" : "float rounded");
+        Map<Boolean, Boolean> sides = promoted(Arrays.asList(16777217L, 9007199254740993L));
+        System.out.println(sides.get(true) ? "wrong double" : "double promoted");
+        System.out.println(sides.get(false) ? "float promoted" : "wrong float");
+        Map<Long, Boolean> keys = signed(Arrays.asList(-1L, 4294967296L));
+        System.out.println(keys.get(-1L) ? "minus one" : "unsigned");
+        System.out.println(keys.get(4294967296L) ? "wrong key" : "distinct");
         System.out.println(observed(Arrays.asList(0, -1)).size());
         System.out.println(Main.visits);
         System.out.println(observed(Arrays.asList(1, -1, 2)).get(2));

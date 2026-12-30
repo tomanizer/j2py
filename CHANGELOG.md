@@ -39,6 +39,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   Method references and expressions such as `v -> Math.abs(v) < 0` preserve
   the signed minimum at the selected Java width. Declared mappers receive
   integral arguments rounded once to their `float` or `double` parameter.
+  Comparing a primitive floating value with a known integral operand now
+  rounds both sides to the Java comparison width. A high bit in a binary,
+  octal or hexadecimal integer literal retains its Java sign before widening.
   `String.valueOf` renders booleans as `true` and `false` and rejects a null
   `char[]`. Unsupported collection rendering, floating conversions inside
   larger expressions and ambiguous JDK names report a mapper gap. Generated

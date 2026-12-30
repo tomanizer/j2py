@@ -7,6 +7,7 @@ import json
 import re
 
 from j2py.config.loader import TranslationConfig
+from j2py.translate.runtime.j2py_runtime import _j2py_int_to_float, _j2py_signed
 
 
 def translate_literal(token: str, cfg: TranslationConfig) -> str:
@@ -15,8 +16,20 @@ def translate_literal(token: str, cfg: TranslationConfig) -> str:
         return cfg.literal_map[token]
 
     # Long suffix: 100L, 0xFFL, 0b1010L → suffixless Python integer
+    width = 32
     if re.match(r"^(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|\d[\d_]*)[Ll]$", token):
+        width = 64
         token = token[:-1]
+
+    # An integral decimal with a floating suffix is already rounded in Java.
+    # Keep the original digits for a double and round a float directly to binary32.
+    if re.fullmatch(r"[\d_]+[dD]", token):
+        return token[:-1] + ".0"
+    integral_float = re.fullmatch(r"([\d_]+)(?:\.[0_]*)?[fF]", token)
+    if integral_float:
+        digits = integral_float[1].replace("_", "").lstrip("0") or "0"
+        if len(digits) <= 39:  # The largest finite Java float has 39 decimal digits.
+            return repr(_j2py_int_to_float(int(digits)))
 
     # Float suffix: 1.0f, 1.0F → 1.0
     if re.match(r"^[\d.]+[fF]$", token):
@@ -26,14 +39,18 @@ def translate_literal(token: str, cfg: TranslationConfig) -> str:
     if re.match(r"^[\d.]+[dD]$", token):
         return token[:-1]
 
-    # Hex: 0xFF → same in Python
-    # Binary: 0b1010 → same in Python
-    # Underscore separators: 1_000_000 → same in Python
-
     # Java octal: 0777 → Python 0o777
-    if re.match(r"^0[0-7_]+$", token) and not token.lower().startswith("0o"):
+    if re.fullmatch(r"0[0-7_]+", token):
         digits = token[1:].lstrip("_") or "0"
-        return f"0o{digits}"
+        token = f"0o{digits}"
+
+    # The sign bit belongs to the literal, before any enclosing promotion.
+    # For example, 0xffffffff + 0L is -1, but 0xffffffffL is 4294967295.
+    digits = token.replace("_", "")
+    if re.fullmatch(r"0(?:[xX][\da-fA-F]+|[bB][01]+|o[0-7]+)", digits):
+        value = int(digits, 0)
+        if value.bit_length() == width:
+            return str(_j2py_signed(value, width))
 
     # Char literal: 'a' → "a", '"' → "\""
     if _is_character_literal(token):

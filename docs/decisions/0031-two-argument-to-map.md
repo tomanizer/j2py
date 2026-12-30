@@ -48,8 +48,18 @@ Widen integral arguments before a declared method receives them. For
 directly to 24 significant bits with ties to even. Going through a double
 first can put a long on the wrong side of a midpoint. This applies to a
 direct method reference or forwarding lambda. Report a gap when a larger
-expression would omit the conversion. This does not change the general
-cast rules in [ADR 0008](0008-expression-narrowing-and-bitwise-translation.md).
+expression would omit the conversion.
+
+Apply binary numeric promotion in comparisons against a primitive
+`float` or `double`. If `n` receives the integer 16777217 as a `float`,
+`n == 16777217` must round the right operand too. Otherwise a pair of
+distinct boolean keys can collapse to a single key and throw a duplicate
+key exception. Preserve the rounding of integer-valued decimal literals
+with floating suffixes. Interpret nondecimal literals at their own signed
+width before promotion. For example, `0xffffffff + 0L` is -1 while
+`0xffffffffL` is 4294967295. Negation still wraps at each width's
+minimum value. This does not change the general cast rules
+in [ADR 0008](0008-expression-narrowing-and-bitwise-translation.md).
 
 Use explicit Java imports even if a project mapping suppresses the Python
 import. A project class named `Math` may give `abs` different semantics.

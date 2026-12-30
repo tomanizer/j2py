@@ -43,6 +43,20 @@ public class StreamToMap {
                 StreamToMap::roundedFloat, v -> StreamToMap.roundedDouble(v)));
     }
 
+    static boolean sameFloat(float n) { return n == 16777217; }
+    static boolean sameDouble(double n) { return 9007199254740993L == n; }
+
+    static boolean minusOne(float n) { return n == 0xffffffff; }
+
+    static Map<Long, Boolean> signed(List<Long> rows) {
+        return rows.stream().collect(Collectors.<Long, Long, Boolean>toMap(k -> k, StreamToMap::minusOne));
+    }
+
+    static Map<Boolean, Boolean> promoted(List<Long> rows) {
+        return rows.stream().collect(Collectors.<Long, Boolean, Boolean>toMap(
+                StreamToMap::sameFloat, v -> StreamToMap.sameDouble(v)));
+    }
+
     static int pick(int n) { return n; }
 
     static Map<Integer, Integer> observed(List<Integer> rows) {

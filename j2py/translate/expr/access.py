@@ -164,6 +164,15 @@ def _unbox_argument(
     return unboxed
 
 
+def _widen_integral(value: str, target: str, ctx: TranslationContext) -> str:
+    """Java widens an integer directly to the selected floating-point width."""
+    if target == "float":
+        # Converting a long through Python float first can round twice.
+        ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_int_to_float")
+        return f"_j2py_int_to_float({value})"
+    return f"float({value})"
+
+
 def _checked_index(index: str, ctx: TranslationContext) -> str:
     if index.isdecimal():
         return index
