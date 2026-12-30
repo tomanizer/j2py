@@ -117,22 +117,6 @@ FUTURE_TARGETS: tuple[TranslationTarget, ...] = (
             ("compare", ("alpha", "zeta"), -25),
         ),
     ),
-    TranslationTarget(
-        fixture="VersionQualifierProbe.java",
-        tracking="issue-923",
-        raises=NameError,
-        reason="Objects.hashCode must resolve Java String and null operands",
-        expected_fragments=("def hash_of(",),
-        calls=(("hash_of", (None,), 0), ("hash_of", ("a",), 97)),
-    ),
-    TranslationTarget(
-        fixture="VersionQualifierProbe.java",
-        tracking="issue-924",
-        raises=AttributeError,
-        reason="getClass equality must work for non-null String receivers",
-        expected_fragments=("def same_type(",),
-        calls=(("same_type", ("", "a"), True), ("same_type", (None, "a"), False)),
-    ),
 )
 GRADUATED_LLM_FIXTURES = ("MultiDimArray.java",)
 GRADUATED_TARGET_FIXTURES = tuple(
@@ -184,6 +168,21 @@ def test_graduated_llm_fixture_translates_cleanly(fixture_name: str) -> None:
     assert not result.diagnostics.unhandled
     assert "TODO(j2py): unsupported" not in result.source
     assert "__j2py_todo__" not in result.source
+
+
+def test_graduated_string_hash_and_exact_classes() -> None:
+    parsed = parse_file(TARGET_FIXTURES / "VersionQualifierProbe.java")
+    result = translate_skeleton_with_diagnostics(parsed, extract_symbols(parsed), CFG)
+    assert result.coverage == 1.0
+    assert not result.diagnostics.unhandled
+    probe = load_translated_module(result.source, "_ValueProbe").VersionQualifierProbe
+    assert probe.hash_of(None) == 0
+    assert probe.hash_of("a") == 97
+    assert probe.hash_of("😀") == 1772899
+    assert probe.hash_of("\ud83d") == 55357
+    assert probe.same_type("", "a") is True
+    assert probe.same_type(None, "a") is False
+    assert probe.same_type("a", None) is False
 
 
 def test_corpus_construct_fixtures_parse_without_errors() -> None:

@@ -20,6 +20,15 @@ def version(translation):
     return harness.link_version(translation)
 
 
+def test_equals_and_hash_code(version) -> None:
+    """Port all three assertions in VersionClassTest.equalsAndHashCode."""
+    first = version(1, 2, 3, "", "", "")
+    second = version(1, 2, 3, "", "", "")
+    assert first.equals(second) is True
+    assert second.equals(first) is True
+    assert first.hash_code() == second.hash_code()
+
+
 # Nine upstream ordering tests. Keep exact differences where the original checks them.
 @pytest.mark.parametrize(
     ("args", "expected"),
@@ -99,6 +108,56 @@ def test_exact_upstream_pair() -> None:
     }
     for filename, digest in expected.items():
         assert hashlib.sha256((harness.JAVA_DIR / filename).read_bytes()).hexdigest() == digest
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        pytest.param((1, 2, 3, "", "", ""), 2, id="upstream-pair"),
+        pytest.param((1, 2, 3, None, None, None), 2, id="null-qualifier"),
+        pytest.param(
+            (2, 18, 2, "rc-1", "com.fasterxml.jackson", "jackson-core"),
+            -1063863816,
+            id="qualified-snapshot",
+        ),
+        pytest.param((2147483647, -1, 1, "é", "a", "b"), -2147483415, id="signed-overflow"),
+    ],
+)
+def test_exact_java_hash_code(version, args: tuple, expected: int) -> None:
+    # Two equal Python hashes alone cannot establish the Java result.
+    assert version(*args).hash_code() == expected
+
+
+def test_version_equality_requires_the_same_runtime_class(version) -> None:
+    class Derived(version):
+        pass
+
+    args = (1, 2, 3, None, "group", "artifact")
+    original = version(*args)
+    derived = Derived(*args)
+    assert original.equals(original) is True
+    assert original.equals(None) is False
+    assert original.equals(version(*args)) is True
+    assert original.equals(derived) is False
+    assert derived.equals(original) is False
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        pytest.param((2, 2, 3, None, "group", "artifact"), id="major"),
+        pytest.param((1, 3, 3, None, "group", "artifact"), id="minor"),
+        pytest.param((1, 2, 4, None, "group", "artifact"), id="patch"),
+        pytest.param((1, 2, 3, "", "group", "artifact"), id="snapshot"),
+        pytest.param((1, 2, 3, None, "other", "artifact"), id="group"),
+        pytest.param((1, 2, 3, None, "group", "other"), id="artifact"),
+    ],
+)
+def test_version_equality_checks_each_field(version, changed: tuple) -> None:
+    original = version(1, 2, 3, None, "group", "artifact")
+    other = version(*changed)
+    assert original.equals(other) is False
+    assert other.equals(original) is False
 
 
 def test_rule_only_metrics(translation) -> None:

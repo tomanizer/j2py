@@ -138,6 +138,7 @@ Current corpus-derived fast target promotions:
 | `tests/fixtures/java/targets/CorpusAssertStatementProbe.java` | `issue-252` | Java `assert_statement`, promoted from Commons Lang `CachedRandomBits.java`. |
 | `tests/fixtures/java/targets/CorpusMalformedTernaryProbe.java` | `issue-252` | Jackson `InetSocketAddressSerializer.java` nested ternary/string-concat pattern. |
 | `tests/fixtures/java/targets/IteratorPostIncrementSubscript.java` | `issue-252/jackson-arrayiterator-invalid-python-output` | Post-increment expressions used inside array subscripts split into a value read plus a following increment, preserving old-index semantics. |
+| `tests/fixtures/java/targets/VersionQualifierProbe.java` and `tests/fixtures/java/ValueSemantics.java` | [#923](https://github.com/tomanizer/j2py/issues/923), [#924](https://github.com/tomanizer/j2py/issues/924) | Compare the exact classes of supported references and compute Java String hashes, including the null case for `Objects.hashCode`. |
 
 Current future target backlog:
 
@@ -148,8 +149,6 @@ Current future target backlog:
 | `JavadocEscapesProbe.java` | [#918](https://github.com/tomanizer/j2py/issues/918) | Keep backslashes literal in generated docstrings. |
 | `VersionQualifierProbe.java` | [#921](https://github.com/tomanizer/j2py/issues/921) | Return a boolean from a short-circuited non-empty check. |
 | `VersionQualifierProbe.java` | [#922](https://github.com/tomanizer/j2py/issues/922) | Return the exact UTF-16 difference from `String.compareTo`. |
-| `VersionQualifierProbe.java` | [#923](https://github.com/tomanizer/j2py/issues/923) | Resolve `Objects.hashCode` for null and String values. |
-| `VersionQualifierProbe.java` | [#924](https://github.com/tomanizer/j2py/issues/924) | Compare Java classes on supported String receivers. |
 
 The first three fixtures reduce findings from the Commons Lang verification
 runs (#926). Java throws `NullPointerException` in both overloads. The two
@@ -158,7 +157,7 @@ generated dispatcher, including when a caller would catch the Java exception.
 Negation matches on null and diverges on both boolean values. The boxed array
 is blocked. The Javadoc target checks that `\t` and `\n` survive as literal text.
 The [Jackson Core case study](CASE_STUDY_JACKSON_CORE_VERSION.md) reproduces
-the remaining four findings.
+the remaining two findings.
 
 A strict `TranslationTarget` can also supply `calls` because a generated method
 can have the right signature and return the wrong value. Each call names a

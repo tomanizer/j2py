@@ -24,6 +24,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   and `issubclass` tests for classes, enums and records declared in the same
   file. For other types and other `Class` methods j2py now emits an explicit
   `__j2py_todo__` and reports the gap (#938).
+- `String.hashCode()` and `Objects.hashCode(s)` now use Java UTF-16 units
+  and signed 32-bit arithmetic for strings. A null argument to the latter
+  returns zero. Supported `getClass()` comparisons distinguish a class from
+  its subclasses, restoring Jackson Version equality and hashing (#923, #924).
 - Nested Java conditionals and lambda branches keep their grouping. Before,
   `p ? (q ? 1 : 2) : 3` became `1 if q else 2 if p else 3`, which could return
   the wrong branch without a warning (#938).

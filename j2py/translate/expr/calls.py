@@ -7,14 +7,19 @@ from dataclasses import dataclass
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.expr.access import _checked_read
 from j2py.translate.expr.collection_calls import translate_collection_method_invocation
 from j2py.translate.expr.facade import _ordered_expressions, _save_before, translate_expression
-from j2py.translate.expr.jdk_calls import translate_jdk_instance_method_invocation
+from j2py.translate.expr.jdk_calls import (
+    _is_value_operand,
+    translate_jdk_instance_method_invocation,
+)
 from j2py.translate.expr.static_calls import (
     translate_static_imported_method,
     translate_static_method_invocation,
 )
 from j2py.translate.framework_dispatch import translate_jdbc_template_method_invocation
+from j2py.translate.java_types import declares_hash_code, is_objects_hash_call
 from j2py.translate.member_resolution import (
     java_type_shape_signature,
     resolve_unqualified_member,
@@ -107,12 +112,10 @@ def _method_invocation_parts(
     receiver_nodes = named[: args_index - 1]
     raw_receiver = receiver_nodes[0].text if receiver_nodes else ""
     arg_expressions = _ordered_expressions(arg_nodes, ctx, _translate_argument)
-    arg_expressions = _mark_null_varargs_array_arg(
-        method_name,
-        arg_nodes,
-        arg_expressions,
-        ctx,
-    )
+    # The nullable parameter of Objects.hashCode cannot be an unrelated
+    # project method's null varargs array.
+    if not (method_name == "hashCode" and len(arg_nodes) == 1 and is_objects_hash_call(node, ctx)):
+        arg_expressions = _mark_null_varargs_array_arg(method_name, arg_nodes, arg_expressions, ctx)
     arg_expressions, forwarded_varargs = _spread_forwarded_varargs(
         node,
         arg_nodes,
@@ -251,6 +254,47 @@ def _translate_static_or_platform_method_invocation(
             ctx.containing_class_name,
         )
         return f"list({enum_owner})"
+
+    if (
+        not parts.receiver_nodes
+        and parts.method_name == "getClass"
+        and not parts.arg_nodes
+        and ctx.in_instance_method
+        and _is_value_operand(node)
+    ):
+        return _checked_read(node, "_j2py_get_class", ["self"], ctx)
+
+    if not parts.receiver_nodes and parts.method_name == "hashCode":
+        arity = len(parts.arg_nodes)
+        declared = declares_hash_code(ctx.containing_class_name, arity, ctx)
+        if declared and arity == 0 and ctx.in_instance_method:
+            # Object.hashCode() is virtual even beside an inherited static overload.
+            method = translate_method_name("hashCode", snake_case=ctx.cfg.snake_case_methods)
+            return f"self.{method}()"
+        if declared:
+            return None
+        if arity == 0 and declared is None and ctx.in_instance_method:
+            ctx.diagnostics.warn(node, reason="verify inherited hashCode dispatch")
+            args = ["self"] if ctx.cfg.snake_case_methods else ["self", "snake_case=False"]
+            return _checked_read(node, "_j2py_hash_code", args, ctx)
+        if arity == 0 or declared is None:
+            ctx.diagnostics.record(
+                node, supported=False, reason="hashCode requires a declared project method"
+            )
+            return None
+        if arity == 1 and is_objects_hash_call(node, ctx):
+            ctx.diagnostics.warn(
+                node,
+                reason="inherited Object.hashCode() can hide this static import in Java",
+            )
+            return translate_static_method_invocation(
+                node,
+                raw_receiver="java.util.Objects",
+                method_name=parts.method_name,
+                arg_nodes=parts.arg_nodes,
+                args=parts.arg_expressions,
+                ctx=ctx,
+            )
 
     if not parts.receiver_nodes and parts.method_name in ctx.static_method_imports:
         static_call = translate_static_imported_method(

@@ -21,6 +21,7 @@ from tests.translate.skeleton.helpers import (
     [
         ("HelloWorld", 1.0),
         ("Fields", 1.0),
+        ("ValueSemantics", 1.0),
         ("FrameworkAnnotationVisibility", 1.0),
         ("PydanticValidation", 1.0),
         ("RequestBodyPydanticModel", 1.0),
@@ -61,6 +62,12 @@ def test_translate_fixture_with_rule_layer(
 
 def test_utf16_overload_validates_with_the_cli_defaults() -> None:
     path = FIXTURES / "python/Utf16Overload.py"
+    validation = validate_source(path.read_text(), path)
+    assert validation.ok, validation.ruff_errors + validation.mypy_errors
+
+
+def test_value_semantics_validates_with_the_cli_defaults() -> None:
+    path = FIXTURES / "python/ValueSemantics.py"
     validation = validate_source(path.read_text(), path)
     assert validation.ok, validation.ruff_errors + validation.mypy_errors
 

@@ -14,7 +14,11 @@ from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.access import request_type_import
 from j2py.translate.expr.facade import _ordered_expressions, translate_expression
 from j2py.translate.expr.types import infer_expression_py_type
-from j2py.translate.java_types import java_expression_type, java_type_simple_name
+from j2py.translate.java_types import (
+    java_expression_type,
+    java_type_simple_name,
+    reference_type_name,
+)
 from j2py.translate.node_utils import first_child_by_type, reindent_helper_lines, unwrap_parens
 from j2py.translate.rules.naming import translate_class_name, translate_method_name
 from j2py.translate.rules.types import java_default_value
@@ -136,7 +140,10 @@ def _translate_regular_object_creation(
     if base_type in {"Object", "java.lang.Object"} and not args:
         return "object()"
 
-    if base_type in {"String", "java.lang.String"}:
+    if (
+        base_type in {"String", "java.lang.String"}
+        and reference_type_name(base_type, ctx) == "java.lang.String"
+    ):
         return _translate_string_constructor(arg_nodes, arguments, ctx)
 
     if base_type in {"StringBuilder", "java.lang.StringBuilder"}:

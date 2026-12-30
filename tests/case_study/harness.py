@@ -13,9 +13,8 @@ dependency order, exercises the translated class bodies and methods without that
 cross-module cycle — analogous to how
 ``tests/equivalence/harness.py`` injects dependency stubs that are "not under test".
 
-External, non-translated dependencies (``java.util.Objects``, ``Map.Entry``,
-``CompareToBuilder``) are supplied as small stubs. They are scaffolding, not under test:
-the oracle is the translated tuple logic itself.
+The harness supplies small stubs for ``Map.Entry`` and ``CompareToBuilder``.
+The translated tuple classes use the generated runtime for Java hashes.
 """
 
 from __future__ import annotations
@@ -56,15 +55,6 @@ def translate_tuple_package() -> dict[str, str]:
         result = translate_file(JAVA_DIR / f"{name}.java", cfg=_CFG, use_llm=False, validate=False)
         sources[name] = result.python_source
     return sources
-
-
-def _objects_stub() -> types.SimpleNamespace:
-    """Minimal ``java.util.Objects`` (only ``hashCode`` is referenced)."""
-
-    def hash_code(value: Any) -> int:
-        return 0 if value is None else hash(value)
-
-    return types.SimpleNamespace(hash_code=hash_code)
 
 
 def _map_stub() -> types.SimpleNamespace:
@@ -117,7 +107,6 @@ def link_tuple_namespace() -> types.SimpleNamespace:
     sources = translate_tuple_package()
     map_stub = _map_stub()
     shared: dict[str, Any] = {
-        "Objects": _objects_stub(),
         "Map": map_stub,
         "CompareToBuilder": _CompareToBuilder,
     }

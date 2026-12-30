@@ -51,6 +51,8 @@ __all__ = [
     "_j2py_array_get",
     "_j2py_array_length",
     "_j2py_array_to_string",
+    "_j2py_get_class",
+    "_j2py_hash_code",
     "_j2py_arraycopy",
     "_j2py_decode_int",
     "_j2py_signed",
@@ -66,8 +68,10 @@ __all__ = [
     "_j2py_monitor",
     "_j2py_null_varargs",
     "_j2py_string_from_value",
+    "_j2py_string_hash",
     "_j2py_string_join",
     "_j2py_string_value",
+    "_j2py_to_string",
     "bean",
     "component",
     "configuration",
@@ -458,6 +462,81 @@ def _j2py_irem(left: int, right: int) -> int:
     return -magnitude if left < 0 else magnitude
 
 
+def _j2py_string_hash(
+    value: str | None, *, nullable: bool = False, null_error: type[Exception] = AttributeError
+) -> int:
+    """Java String.hashCode over UTF-16 units, with Objects.hashCode's null case."""
+    if value is None:
+        if nullable:
+            return 0
+        raise null_error("null String.hashCode receiver")
+    if not isinstance(value, str):
+        raise TypeError("String.hashCode requires a string")
+    data = _utf16_bytes(value, null_error)
+    result = 0
+    for i in range(0, len(data), 2):
+        unit = data[i] | (data[i + 1] << 8)
+        result = (31 * result + unit) & 0xFFFFFFFF
+    return _j2py_signed(result, 32)
+
+
+def _j2py_hash_code(
+    value: object,
+    *,
+    nullable: bool = False,
+    kind: str = "",
+    snake_case: bool = True,
+    null_error: type[Exception] = AttributeError,
+) -> int:
+    """Dispatch a Java hashCode without using a Python value hash."""
+    if value is None:
+        if nullable:
+            return 0
+        raise null_error("null hashCode receiver")
+    if isinstance(value, type):
+        # Class has an identity hash. Never invoke an unbound instance method.
+        return _j2py_signed(id(value), 32)
+    method = getattr(value, "hash_code" if snake_case else "hashCode", None)
+    if callable(method):
+        code = method()
+        if type(code) is not int:
+            raise TypeError("hashCode must return a Java int")
+        return _j2py_signed(code, 32)
+    if type(value) is str:
+        # Character and a one-unit String have the same hash.
+        return _j2py_string_hash(value)
+    if type(value) is bool:
+        return 1231 if value else 1237
+    if type(value) is int:
+        if kind == "long":
+            return _j2py_long_hash_code(value)
+        if kind == "bigint":
+            magnitude = abs(value)
+            result = 0
+            for i in reversed(range((magnitude.bit_length() + 31) // 32)):
+                result = (31 * result + ((magnitude >> (32 * i)) & 0xFFFFFFFF)) & 0xFFFFFFFF
+            return _j2py_signed(-result if value < 0 else result, 32)
+        # The boxed integral types and BigInteger agree only on this common range.
+        if kind == "int" or 0 <= value < 2**31:
+            return _j2py_signed(value, 32)
+
+    def element(item: object) -> int:
+        return _j2py_hash_code(item, nullable=True, snake_case=snake_case)
+
+    if kind == "list" and isinstance(value, list):
+        result = 1
+        for item in value:
+            result = _j2py_signed(31 * result + element(item), 32)
+        return result
+    if isinstance(value, (set, frozenset, EnumSet)):
+        return _j2py_signed(sum(element(v) for v in value), 32)
+    if isinstance(value, dict):
+        return _j2py_signed(sum(element(k) ^ element(v) for k, v in value.items()), 32)
+    # For example, an erased list could represent an array and a negative
+    # Python int could represent either an Integer or a Long.
+    __j2py_todo__(f"hashCode needs a Java type or adapter for {type(value).__name__}")
+
+
 def _j2py_long_hash_code(value: int) -> int:
     """Return Java ``Long.hashCode(long)`` for a Python integer value."""
     value &= 0xFFFFFFFFFFFFFFFF
@@ -483,6 +562,13 @@ def _j2py_decode_int(value: str) -> int:
     if len(text) > 1 and text.startswith("0"):
         return sign * int(text[1:], 8)
     return sign * int(text, 10)
+
+
+def _j2py_get_class(value: object, *, null_error: type[Exception] = AttributeError) -> type[object]:
+    """Read the exact runtime class, rejecting a null receiver before the next operand."""
+    if value is None:
+        raise null_error("null getClass receiver")
+    return type(value)
 
 
 def _j2py_arraycopy(src: Any, src_pos: int, dest: Any, dest_pos: int, length: int) -> None:
@@ -512,8 +598,23 @@ def _j2py_string_from_value(value: Any, charset: Any | None = None) -> str:
     return str(value)
 
 
-def _j2py_string_value(value: Any) -> str:
-    """Return Java ``String.valueOf(Object)`` null-safe string conversion."""
+def _j2py_to_string(value: object, *, null_error: type[Exception] = AttributeError) -> str:
+    """Evaluate an instance toString() call before the next comparison operand."""
+    if value is None:
+        raise null_error("null toString receiver")
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def _j2py_string_value(
+    value: Any, *, chars: bool = False, null_error: type[Exception] = AttributeError
+) -> str:
+    """Convert a Java value to text with the chosen valueOf overload."""
+    if chars and value is None:
+        raise null_error("null String.valueOf(char[])")
+    if isinstance(value, bool):
+        return "true" if value else "false"
     if isinstance(value, list) and all(isinstance(item, str) for item in value):
         return "".join(value)
     return "null" if value is None else str(value)
