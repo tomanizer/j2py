@@ -8,7 +8,7 @@ from typing import TypeAlias
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.diagnostics import TranslationContext
-from j2py.translate.expr.access import _checked_read
+from j2py.translate.expr.access import _checked_read, _unbox_argument
 from j2py.translate.expr.types import infer_expression_py_type
 from j2py.translate.java_types import (
     is_integral_java_type,
@@ -51,6 +51,10 @@ def translate_known_static_method_invocation(
     reference_arg_type: str | None = None,
 ) -> str | None:
     receiver = _receiver_simple_name(raw_receiver)
+    if len(args) == 1 and (receiver in {"Integer", "Long"} or (receiver == "Math" and arg_nodes)):
+        argument_type = java_expression_type(arg_nodes[0], ctx) if arg_nodes else reference_arg_type
+        if argument_type in {"Character", "java.lang.Character"}:
+            args = [_unbox_argument(node, args[0], argument_type, ctx)]
     if receiver == "Math":
         return _translate_math_static_call(
             node, method_name, arg_nodes, args, ctx, reference_arg_type
@@ -148,7 +152,7 @@ def _translate_math_static_call(
             return None
         if method_name in {"incrementExact", "decrementExact", "negateExact"} and not width:
             return None
-        args = [_checked_read(node, "_j2py_unbox", args, ctx)]
+        args = [_unbox_argument(node, args[0], reference_arg_type, ctx)]
         if method_name == "abs" and width:
             # The minimum signed value has no positive counterpart.
             ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_signed")

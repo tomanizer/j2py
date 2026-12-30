@@ -15,6 +15,10 @@ public class Main {
         return rows.stream().collect(Collectors.toMap(Main::pick, Math::incrementExact));
     }
 
+    public static Map<Integer, Integer> codes(List<Character> rows) {
+        return rows.stream().collect(Collectors.toMap(Math::abs, Math::incrementExact));
+    }
+
     static Map<Integer, Integer> index(List<? extends Integer> rows) {
         return rows.stream().collect(Collectors.toMap(k -> k % 2, v -> v * 10));
     }
@@ -31,6 +35,11 @@ public class Main {
     }
 
     public static void main(String[] args) {
+        Map<Integer, Integer> units = codes(Arrays.asList('a', (char) 0, (char) 55296, (char) 65535));
+        System.out.println(units.get(97));
+        System.out.println(units.get(0));
+        System.out.println(units.get(55296));
+        System.out.println(units.get(65535));
         System.out.println(checked(Arrays.asList(1)).get(2));
         System.out.println(wide(Arrays.asList(2147483647L)).get("long"));
         try {

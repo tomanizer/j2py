@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
-from j2py.translate.expr.access import _checked_read, record_component_read
+from j2py.translate.expr.access import _unbox_argument, record_component_read
 from j2py.translate.expr.collection_calls import translate_collection_method_invocation
 from j2py.translate.expr.facade import _ordered_expressions, _save_before, translate_expression
 from j2py.translate.expr.jdk_calls import translate_jdk_instance_method_invocation
@@ -446,7 +446,7 @@ def _translate_source_proven_overload_call(
         return None
     callable_expr = f"{owner}.{target.helper_name}"
     forwarded = _render_forwarded_varargs_call(callable_expr, parts)
-    args = _checked_read(node, "_j2py_unbox", [parts.args], ctx) if unbox else parts.args
+    args = _unbox_argument(node, parts.args, argument_types[0], ctx) if unbox else parts.args
     return forwarded or f"{callable_expr}({args})"
 
 

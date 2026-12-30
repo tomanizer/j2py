@@ -39,7 +39,9 @@ are the only unary choices. Report a gap when the width or target is
 unknown. When a method reference takes a primitive, reject a null
 argument before calling the method. A boxed parameter can accept null.
 Use the same runtime null check for calls to a selected primitive
-overload inside a lambda.
+overload inside a lambda. A boxed `Character` becomes its unsigned UTF-16
+code unit for a numeric parameter. Keep the one-character Python string
+when Java expects a `char`.
 
 ## Consequences
 

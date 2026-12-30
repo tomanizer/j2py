@@ -149,6 +149,21 @@ def _checked_read(node: JavaNode, helper: str, args: list[str], ctx: Translation
     return f"{helper}({', '.join(args)})"
 
 
+def _unbox_argument(
+    node: JavaNode,
+    value: str,
+    java_type: str | None,
+    ctx: TranslationContext,
+    *,
+    promote_char: bool = True,
+) -> str:
+    """Check for null before widening a Java character to a numeric argument."""
+    unboxed = _checked_read(node, "_j2py_unbox", [value], ctx)
+    if promote_char and java_type in {"Character", "java.lang.Character"}:
+        return f"ord({unboxed})"
+    return unboxed
+
+
 def _checked_index(index: str, ctx: TranslationContext) -> str:
     if index.isdecimal():
         return index

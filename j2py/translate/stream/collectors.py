@@ -9,7 +9,12 @@ from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_types import translate_type_annotation
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
-from j2py.translate.expr.access import _checked_read, implicit_exception_type, record_component_read
+from j2py.translate.expr.access import (
+    _checked_read,
+    _unbox_argument,
+    implicit_exception_type,
+    record_component_read,
+)
 from j2py.translate.expr.facade import translate_expression
 from j2py.translate.expr.jdk_calls import (
     translate_jdk_instance_method_invocation,
@@ -404,6 +409,7 @@ def _to_map_method_reference(
                 if target == ctx.containing_class_name
                 else None
             )
+            promote_char = True
             if targets or len(unary) > 1:
                 if not targets or not element_type:
                     return None
@@ -418,7 +424,9 @@ def _to_map_method_reference(
                 name = translate_method_name(method, snake_case=ctx.cfg.snake_case_methods)
                 aliases = ctx.module_static_instance_static_aliases.get(declaration.name, {})
                 name = aliases.get(name, name)
-                unbox = unary[0].param_types[0] in {
+                parameter = unary[0].param_types[0]
+                promote_char = parameter != "char"
+                unbox = parameter in {
                     "boolean",
                     "byte",
                     "char",
@@ -428,7 +436,11 @@ def _to_map_method_reference(
                     "float",
                     "double",
                 }
-            argument = _checked_read(arg, "_j2py_unbox", [item], ctx) if unbox else item
+            argument = (
+                _unbox_argument(arg, item, element_type, ctx, promote_char=promote_char)
+                if unbox
+                else item
+            )
             return f"{target}.{name}({argument})"
     elif (not package or qualified_jdk) and simple in {
         "String",

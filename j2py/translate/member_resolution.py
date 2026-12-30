@@ -388,9 +388,9 @@ def source_overload_target(
     unbox = False
     if not matches and len(java_types) == 1:
         # Unboxing is valid for an int/long pair only after reference
-        # overloads have been ruled out. Short and Byte widen to int first.
+        # overloads have been ruled out. Byte, Short and Character widen to int first.
         boxed = java_types[0].removeprefix("java.lang.")
-        if boxed in {"Byte", "Short", "Integer", "Long"}:
+        if boxed in {"Byte", "Short", "Character", "Integer", "Long"}:
             narrow = java_type_shape_signature(["int"], cfg)
             wide = java_type_shape_signature(["long"], cfg)
             unary = [t for t in targets if len(t.java_shape_signature) == 1]

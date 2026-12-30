@@ -616,6 +616,73 @@ def test_to_map_unboxes_before_calling_a_primitive_mapper(
         cls.run([None])
 
 
+@pytest.mark.parametrize(
+    ("mapper", "expected"),
+    [
+        ("Math::incrementExact", 98),
+        ("java.lang.Math::abs", 97),
+        ("Math::decrementExact", 96),
+        ("Math::negateExact", -97),
+        ("Math::toIntExact", 97),
+        ("v -> Math.incrementExact(v)", 98),
+        ("Integer::toString", "97"),
+        ("Long::valueOf", 97),
+        ("C::number", 97),
+        ("C::choose", 97),
+        ("v -> C.choose(v)", 97),
+        ("C::letter", "a"),
+    ],
+)
+def test_to_map_promotes_character_only_for_numeric_parameters(
+    mapper: str, expected: object
+) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static int number(int n) { return n; }
+            static int choose(int n) { return n; }
+            static long choose(long n) { return -1L; }
+            static char letter(char ch) { return ch; }
+
+            static Map<?, ?> run(List<? extends java.lang.Character> xs) {
+                return xs.stream().collect(Collectors.toMap(k -> k, MAPPER));
+            }
+        }
+        """.replace("MAPPER", mapper),
+    )
+    run = assert_module_executes(result.source)["C"].run
+    assert run(["a"]) == {"a": expected}
+    assert not result.diagnostics.unhandled
+    with pytest.raises(AttributeError):
+        run([None])
+
+
+def test_to_map_character_references_use_unsigned_utf16_units() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Map<Integer, Integer> run(List<Character> xs) {
+                return xs.stream().collect(Collectors.toMap(Math::abs, Math::incrementExact));
+            }
+        }
+        """,
+    )
+    run = assert_module_executes(result.source)["C"].run
+    assert run(["\x00", "\ud800", "\udfff", "\uffff"]) == {
+        0: 1,
+        0xD800: 0xD801,
+        0xDFFF: 0xE000,
+        0xFFFF: 0x10000,
+    }
+    assert not result.diagnostics.unhandled
+
+
 def test_to_map_switch_helper_can_read_the_current_element() -> None:
     result = translate_source_with_diagnostics(
         """

@@ -25,6 +25,22 @@ class StreamToMap:
         return _j2py_to_map_1(rows)
 
     @staticmethod
+    def codes(rows: list[str]) -> dict[int, int]:
+
+        def _j2py_to_map_1(source: Iterable[str]) -> dict[int, int]:
+            result = {}
+            for row in source:
+                key = _j2py_signed(abs(ord(_j2py_unbox(row))), 32)
+                value = _j2py_signed((ord(_j2py_unbox(row)) + 1), 32, checked=True)
+                if value is None:
+                    raise AttributeError("null value in Collectors.toMap")
+                if key in result:
+                    raise RuntimeError("duplicate key in Collectors.toMap")
+                result[key] = value
+            return result
+        return _j2py_to_map_1(rows)
+
+    @staticmethod
     def magnitudes(rows: list[int]) -> dict[int, int]:
 
         def _j2py_to_map_1(source: Iterable[int]) -> dict[int, int]:
