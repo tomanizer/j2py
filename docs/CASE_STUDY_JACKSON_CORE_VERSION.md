@@ -52,6 +52,16 @@ empty injected globals passed to the loader.
 
 ## What a reviewer sees
 
+In the original comparison probe, 42 of 81 pairs differed. The first five
+differences all had the right sign. Two later inputs reversed the ordering.
+For UTF-16 units `d83dde00` and `de00`, Java returned −1475 and Python +1.
+Reversing the operands gave +1475 and −1. The
+[report](EQUIVALENCE_TESTING.md#verify-a-file-or-directory) now shows both
+reversals among five distinct examples, with 37 omitted. In this run all 42
+differences are available in `VersionQualifierProbe.compare/attempts.json`.
+The selection uses observed outcomes only. It needs no rerun and assumes no
+ordering contract for other integer methods.
+
 The deterministic translation handled 78 of 78 recorded nodes, with zero
 TODOs and review confidence 0.99. Of the 16 warnings, six record preserved
 comments, four dropped `@Override`, two dropped `@Deprecated`, three flag

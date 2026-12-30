@@ -557,9 +557,32 @@ They give four matches across eight attempts. The two reviewed ranges for
 generated boundaries. Every attempt retains its original provenance and counts
 in `attempts.json`, including overlapping domains.
 
-The CLI and HTML show up to five distinct counterexamples per method with the
-expected Java outcome, the observed Python outcome and the `pytest <bundle>/replay.py`
-command. To run several trusted bundles together, use
+The CLI, JSON and HTML show the same five or fewer distinct counterexamples per
+method. Selection favours different outcomes, such as a return versus an exception,
+different exception classes and opposite signs on integer returns. Opposite signs
+are observable even when a method has no ordering contract or the Python
+result exceeds the declared Java width. If one input has conflicting
+expectations, the sample favours keeping it for a different outcome that other
+inputs cannot show. Among otherwise equivalent examples, selection favours
+small observed inputs. It never runs a method to find a shorter example.
+
+In JSON, each entry in `divergences` includes its `input_id`, `case_id`, expected
+Java outcome and observed Python outcome. The method's `divergence_summary.omitted`
+counts distinct divergent inputs outside the sample. Its `attempts` and `replay`
+paths are relative to the export directory, or the later `--evidence` directory
+when comparing revisions. Use `attempts.json` to inspect all retained observations
+and origins. If `compressed_domains` is true, at least one
+[reviewed domain](#reviewed-domains) has more divergent points than saved examples.
+The totals still cover every point. Unsaved outcomes from a mixed domain cannot be
+reconstructed from the counts. When reading retained evidence, comparison checks
+the divergent input count exactly when all divergent points were saved or
+the compressed domains are disjoint from each other and other cases. When
+mixed domains overlap, comparison bounds the count using their recorded
+totals, saved points and shared ranges. Two missing observations might
+describe the same input. If the overlap check reaches the comparison work
+limit, that export's sample is withheld.
+
+Run `pytest <bundle>/replay.py` only for a trusted bundle. To run several together, use
 `pytest --import-mode=importlib path/one/replay.py path/two/replay.py`.
 
 Discovery and selection read the direct methods of the top-level class or

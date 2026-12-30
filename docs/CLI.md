@@ -146,6 +146,12 @@ the file. Files with parse errors or invalid UTF-8 appear separately under
 method totals. Each typed input counts once per signature.
 [See how overlaps are resolved](EQUIVALENCE_TESTING.md#verify-a-file-or-directory).
 
+For each divergent method, the CLI, JSON and HTML show up to five distinct
+inputs, how many were omitted and where to find the retained evidence in
+`attempts.json`. The sample favours different outcomes, including opposite
+signs on integer returns. A warning identifies compressed domains where
+individual examples are missing. See [reviewed domains](EQUIVALENCE_TESTING.md#reviewed-domains).
+
 Options:
 
 | Option | Meaning |

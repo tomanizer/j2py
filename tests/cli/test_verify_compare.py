@@ -190,7 +190,9 @@ def test_identical_evidence_needs_no_review(tmp_path: Path) -> None:
     assert row["changes"] == [] and row["causes"] == []
 
 
-def test_translation_defect_is_separate_from_a_changed_expectation(tmp_path: Path) -> None:
+def test_translation_defect_is_separate_from_a_changed_expectation(
+    tmp_path: Path, monkeypatch
+) -> None:
     java = "class Sum { static int grow(int n) { n += 1; return n; } }"
     signature, top = "Sum#grow(I)I", [["int", "2147483647"]]
     good = _case([["int", "1"]], ["return", "int", "2"])
@@ -200,12 +202,122 @@ def test_translation_defect_is_separate_from_a_changed_expectation(tmp_path: Pat
         {signature: [good, _case(top, ["return", "int", "-2147483648"])]},
         name="Sum",
     )
-    result, summary = _compare(source, export, export)
+    original = _tree(export)
+    fresh = json.loads((export / "verification.json").read_text())["methods"][0]
+    monkeypatch.setattr(method_replay, "replay", lambda *_: pytest.fail("unexpected replay"))
+    report = tmp_path / "report.html"
+    result, summary = _compare(source, export, export, "--report", report)
+    assert _tree(export) == original
+    (current,) = summary["methods"]
+    assert current["divergences"] == fresh["divergences"]
+    assert current["divergence_summary"] == fresh["divergence_summary"]
+    for text in (result.output, report.read_text()):
+        assert str(export / current["bundle"] / "attempts.json") in text
+        assert str(export / current["bundle"] / "replay.py") in text
     row = _only(summary)
     assert result.exit_code == 1 and row["status"] == "unchanged"
     assert row["inputs"]["changed"] == 0 and row["after"]["state"] == "divergent"
     assert summary["totals"]["divergent"] == 1
     assert "Expected outcomes changed: 0. Methods affected: 0." in " ".join(result.output.split())
+
+
+@pytest.mark.parametrize("domain", [False, True])
+def test_impossible_divergence_counts_do_not_reach_the_sample(tmp_path: Path, domain: bool) -> None:
+    java = "class Same { static int of(int n) { return n; } }"
+    expected = ["return", "int", "0"]
+    if domain:
+        # Five saved examples. The shorter overlapping domain adds no new input.
+        cases = [_case([["int", "1", end]], expected, key="domain") for end in ("8", "2")]
+    else:
+        cases = [_case([["int", str(n)]], expected) for n in (1, 2, 1)]
+    source, export = _export(tmp_path / "a", java, {"Same#of(I)I": cases}, name="Same")
+    path = export / "verification.json"
+    original = json.loads(path.read_bytes())
+    counts = original["methods"][0]["inputs"]
+    actual = counts["divergent"]
+    assert actual == (8 if domain else 2)
+    assert _only(_compare(source, export, export)[1])["status"] == "unchanged"
+    for wrong in (1000, actual + 1, actual - 1):
+        counts["divergent"] = wrong
+        path.write_text(json.dumps(original))
+        result, summary = _compare(source, export, export)
+        assert result.exit_code == 1
+        assert _only(summary)["status"] == "inconsistent"
+        assert summary["methods"][0]["divergences"] == []
+        assert "divergence_summary" not in summary["methods"][0]
+
+
+@pytest.mark.parametrize(
+    ("start", "expected", "actual", "impossible"),
+    [
+        (10, "-1", 16, (10, 15)),  # disjoint, all divergent
+        (10, "0", 14, (10, 13)),  # disjoint, seven of eight divergent in each
+        (1, "-1", 8, (7, 9)),  # identical, all divergent
+        (1, "0", 7, (6, 9)),  # identical, seven divergent in each
+        (4, "0", 10, (8, 12)),  # partially overlapping mixed domains
+    ],
+)
+def test_compressed_domain_bounds(
+    tmp_path: Path, monkeypatch, start: int, expected: str, actual: int, impossible: tuple[int, int]
+) -> None:
+    java = "class Same { static int of(int n) { return n % 8; } }"
+    cases = [
+        _case([["int", str(n), str(n + 7)]], ["return", "int", expected], key="domain")
+        for n in (1, start)
+    ]
+    source, export = _export(tmp_path / "a", java, {"Same#of(I)I": cases}, name="Same")
+    monkeypatch.setattr(method_replay, "replay", lambda *_: pytest.fail("unexpected replay"))
+    path = export / "verification.json"
+    original = json.loads(path.read_bytes())
+    counts = original["methods"][0]["inputs"]
+    assert counts["divergent"] == actual
+    _, summary = _compare(source, export, export)
+    assert _only(summary)["status"] == "unchanged"
+    assert summary["methods"][0]["divergence_summary"]["omitted"] == actual - 5
+    for wrong in impossible:
+        counts["divergent"] = wrong
+        path.write_text(json.dumps(original))
+        _, summary = _compare(source, export, export)
+        assert _only(summary)["status"] == "inconsistent"
+        assert "divergence_summary" not in summary["methods"][0]
+
+
+def test_compressed_domain_bounds_cover_all_positions_of_one_match() -> None:
+    # Only five of the seven divergent inputs in each domain survive compression.
+    def domain(start: int, match: int):
+        failures = set(range(start, start + 8)) - {match}
+        return {
+            "domain": [["int", str(start), str(start + 7)]],
+            "count": 8,
+            "states": {"divergent": 7, "match": 1},
+            "counterexamples": [
+                {"state": "divergent", "input_id": str(n), "inputs": [["int", str(n)]]}
+                for n in sorted(failures)[:5]
+            ],
+        }, failures
+
+    for start in (0, 3, 8):
+        for left_match in range(8):
+            left, first = domain(0, left_match)
+            for right_match in range(start, start + 8):
+                right, second = domain(start, right_match)
+                low, high = methods._divergence_bounds([left, right], ["int"])
+                assert low <= len(first | second) <= high
+                assert high <= min(8 + start, 14)
+                if start == 8:
+                    assert low == high == 14
+
+
+def test_compressed_count_check_obeys_the_comparison_limit(tmp_path: Path, monkeypatch) -> None:
+    java = "class Same { static int of(int n) { return n; } }"
+    cases = [_case([["int", "1", "8"]], ["return", "int", "0"], key="domain")]
+    source, export = _export(tmp_path / "a", java, {"Same#of(I)I": cases}, name="Same")
+    monkeypatch.setattr(method_replay, "replay", lambda *_: pytest.fail("unexpected replay"))
+    monkeypatch.setattr(methods, "MAX_COMPARISON_WORK", 1)
+    _, summary = _compare(source, export, export)
+    assert _only(summary)["status"] == "blocked"
+    assert _only(summary)["reason"] == "comparison-limit"
+    assert "divergence_summary" not in summary["methods"][0]
 
 
 def test_changed_exceptions_and_input_sets(tmp_path: Path) -> None:

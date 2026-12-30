@@ -8,6 +8,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 ## Unreleased
 
 ### Added
+- Verification reports show up to five distinct failures per method,
+  including examples with opposite integer signs, and give the omitted
+  count and retained evidence path. Compressed domains that lack individual
+  observations are identified (#931).
 - `j2py verify SOURCE --baseline OLD --evidence NEW` compares two retained
   `--export-tests` directories by Java signature and typed input. It shows
   expected Java outcomes that changed even when both translations match, apart

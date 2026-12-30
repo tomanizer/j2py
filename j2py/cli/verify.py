@@ -178,7 +178,12 @@ def verify(
     These states are behavioural evidence. They never change translation confidence or
     a review decision.
     """
-    from j2py.equivalence.methods import compare_evidence, show, verify_files
+    from j2py.equivalence.methods import (
+        compare_evidence,
+        show,
+        show_divergence_summary,
+        verify_files,
+    )
     from j2py.reporting.report import write_verification_report
 
     if not source.exists():
@@ -289,14 +294,20 @@ def verify(
     console.print(table)
     bundles = export_tests or evidence or Path()
     for row in summary["methods"]:
+        if not (sample := row.get("divergence_summary")):
+            continue
+        console.print(
+            f"{escape(row['method'])} — {show_divergence_summary(row)}\n"
+            f"  Retained evidence: {escape(str(bundles / sample['attempts']))}\n"
+            f"  Test: pytest {escape(str(bundles / sample['replay']))}"
+        )
         for difference in row["divergences"]:
             inputs = ", ".join(show(value) for value in difference["inputs"])
             console.print(
                 f"[red]divergent[/red] {escape(row['method'])} with ({escape(inputs)})\n"
                 f"  Java:   {escape(show(difference['expected']))}\n"
                 f"  Python: {escape(show(difference['observed']))}"
-                f"  [dim]{escape(difference['reason'])}[/dim]\n"
-                f"  Test:   pytest {escape(str(bundles / row['bundle'] / 'replay.py'))}"
+                f"  [dim]{escape(difference['reason'])}[/dim]"
             )
     comparison = summary.get("comparison")
     if comparison:
