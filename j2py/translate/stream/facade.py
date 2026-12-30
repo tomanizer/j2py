@@ -6,8 +6,10 @@ from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.facade import translate_expression
+from j2py.translate.java_types import java_expression_type
 from j2py.translate.node_utils import first_child_by_type
 from j2py.translate.rules.naming import translate_field_name
+from j2py.translate.rules.types import java_element_type_from_java_container
 from j2py.translate.stream.collectors import (
     stream_collector_from_terminal,
     translate_stream_terminal,
@@ -43,7 +45,12 @@ def _translate_stream_pipeline(node: JavaNode, ctx: TranslationContext) -> str |
         return None
 
     source = translate_expression(source_node, ctx)
-    state = initial_stream_state(source, _stream_item_name(source, ctx), operations, ctx)
+    element_type = java_element_type_from_java_container(
+        java_expression_type(source_node, ctx) or ""
+    )
+    state = initial_stream_state(
+        source, element_type, _stream_item_name(source, ctx), operations, ctx
+    )
     translated_state = translate_stream_intermediates(node, operations[:-1], state, ctx)
     if translated_state is None:
         return None

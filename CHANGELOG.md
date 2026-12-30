@@ -29,7 +29,8 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   the wrong branch without a warning (#938).
 - Consecutive stream filters preserve the grouping of each predicate in
   comprehensions and collector helpers. Conditional predicates also produce
-  valid Python when used alone (#953).
+  valid Python when used alone. Arithmetic in filters keeps the Java integer
+  width when the stream element type is known (#953).
 - Stream steps after a `map` now use the mapped value. Before,
   `.map(x -> x + 1).map(y -> y * 2)` silently dropped the first step, and a
   following `filter` could regroup the expression. Each mapped value is now

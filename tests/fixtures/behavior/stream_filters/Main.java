@@ -9,7 +9,14 @@ public class Main {
                 .filter(x -> x < 4).collect(Collectors.toList());
     }
 
+    static List<Integer> overflow(List<Integer> xs, boolean strict) {
+        return xs.stream().filter(x -> strict ? x + 1 < 0 : x == 0)
+                .filter(y -> y > 0).collect(Collectors.toList());
+    }
+
     public static void main(String[] args) {
+        System.out.println(overflow(Arrays.asList(2147483647), true));
+        System.out.println(overflow(Arrays.asList(0, 2147483647), false));
         List<Integer> xs = Arrays.asList(0, 1, 2, 3, 4);
         System.out.println(range(xs, true));
         System.out.println(range(xs, false));

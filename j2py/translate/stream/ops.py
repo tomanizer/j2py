@@ -17,6 +17,7 @@ from j2py.translate.expr.lambdas import (
     translate_class_literal_reference,
 )
 from j2py.translate.rules.naming import translate_field_name, translate_method_name
+from j2py.translate.rules.types import translate_type
 
 IntermediateHandler: TypeAlias = Callable[
     [JavaNode, JavaNode | None, "StreamPipelineState", TranslationContext],
@@ -54,6 +55,7 @@ class StreamPipelineState:
     post_ops: list[tuple[str, str | None]]
     # Names a loop variable must not reuse, because a later step can refer to them.
     reserved: frozenset[str]
+    element_java_type: str | None = None
     # The current item is a mapped value bound by its own loop clause.
     is_bound: bool = False
 
@@ -70,6 +72,7 @@ class StreamPipelineState:
             item_name=item_name,
             current_expr=item_name,
             loops=(*self.loops, StreamLoop(item_name, iterable)),
+            element_java_type=None,
             is_bound=is_bound,
         )
 
@@ -83,6 +86,7 @@ class StreamPipelineState:
 
 def initial_stream_state(
     source: str,
+    element_java_type: str | None,
     item_stem: str,
     operations: list[tuple[str, JavaNode | None]],
     ctx: TranslationContext,
@@ -95,6 +99,7 @@ def initial_stream_state(
         loops=(StreamLoop(item_name, source),),
         post_ops=[],
         reserved=reserved,
+        element_java_type=element_java_type,
     )
 
 
@@ -218,7 +223,7 @@ def _translate_filter_intermediate(
     if bound is None:
         return None
     state = bound
-    predicate = _stream_map_expression(arg, state.item_name, ctx)
+    predicate = _stream_map_expression(arg, state.item_name, ctx, state.element_java_type)
     if predicate is None:
         return None
     return state.with_filter(predicate)
@@ -414,8 +419,20 @@ def _apply_stream_post_ops(
     return base
 
 
-def _stream_map_expression(arg: JavaNode, item_name: str, ctx: TranslationContext) -> str | None:
+def _stream_map_expression(
+    arg: JavaNode, item_name: str, ctx: TranslationContext, element_type: str | None = None
+) -> str | None:
     if arg.type == "lambda_expression":
+        params = arg.child_by_field("parameters")
+        names = _lambda_parameters(params, ctx) if element_type and params is not None else []
+        if element_type and len(names) == 1:
+            raw = names[0][0]
+            ctx = replace(
+                ctx,
+                expression_aliases=ctx.expression_aliases.copy(),
+                variable_java_types={**ctx.variable_java_types, raw: element_type},
+                variable_types={**ctx.variable_types, raw: translate_type(element_type, ctx.cfg)},
+            )
         return _lambda_body_expression(arg, ctx, default_alias=item_name)
     if arg.type == "method_reference":
         if is_class_literal_reference(arg):

@@ -314,14 +314,19 @@ def element_type_from_java_container(java_type: str, cfg: TranslationConfig) -> 
 
 
 def java_element_type_from_java_container(java_type: str) -> str | None:
-    """Return the first Java type argument without lowering it to Python."""
-    match = re.match(r"^[\w.]+\s*<(.+)>$", java_type.strip())
+    """Return the Java element type for reads, preserving its Java arithmetic width."""
+    match = re.match(r"^[\w.]+\s*<(.+)>$", _normalize_type_text(java_type))
     if match is None:
         return None
     params = _split_type_params(match.group(1))
     if not params:
         return None
-    return params[0]
+    # Every element of ? extends T can be read as T. A lower bound
+    # (? super T) gives no such guarantee about the values we read.
+    element = params[0]
+    if element.startswith("? extends "):
+        return _strip_type_annotations(element.removeprefix("? extends "))
+    return element
 
 
 def is_list_like_type(py_type: str) -> bool:

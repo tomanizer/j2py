@@ -1074,6 +1074,36 @@ def test_stream_filters_before_collectors(first: str, collector: str, expected: 
     assert run([1, 2, 3]) == expected
 
 
+@pytest.mark.parametrize(
+    ("element", "maximum"),
+    [
+        ("Integer", 2**31 - 1),
+        ("? extends Integer", 2**31 - 1),
+        ("Long", 2**63 - 1),
+        ("? extends Long", 2**63 - 1),
+    ],
+)
+def test_stream_conditional_filter_preserves_integer_width(element: str, maximum: int) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+        import java.util.stream.Collectors;
+
+        class C {
+            static List<?> run(List<ELEMENT> xs, boolean strict) {
+                return xs.stream().filter(x -> strict ? x + 1 < 0 : x == 0)
+                        .filter(y -> y > 0).collect(Collectors.toList());
+            }
+        }
+        """.replace("ELEMENT", element),
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([maximum], True) == [maximum]
+    assert run([-2, 0, 1, maximum - 1, maximum], True) == [maximum]
+    assert run([0, maximum], False) == []
+
+
 def test_stream_filters_keep_simple_predicates_readable() -> None:
     source, coverage = translate_source(
         """
