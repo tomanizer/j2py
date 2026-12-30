@@ -16,6 +16,14 @@ CORPUS_CONSTRUCT_FIXTURES = FIXTURES / "corpus" / "constructs"
 LLM_FIXTURES = FIXTURES / "llm"
 
 
+@pytest.fixture(autouse=True)
+def _isolate_llm_logs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep stubbed repairs and usage out of the checkout's harvest logs."""
+    logs = tmp_path / "llm-logs"
+    monkeypatch.setenv("J2PY_LLM_HARVEST_PATH", str(logs / "records.jsonl"))
+    monkeypatch.setenv("J2PY_LLM_USAGE_PATH", str(logs / "usage.jsonl"))
+
+
 @pytest.fixture(scope="session")
 def cfg() -> TranslationConfig:
     return ConfigLoader().add_defaults().build()

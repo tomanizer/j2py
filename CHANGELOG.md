@@ -16,6 +16,8 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   when an expectation changed (#932).
 
 ### Fixed
+- Tests now write stubbed LLM repairs and usage to per-test temporary files.
+  Running pytest leaves the checkout's harvest logs unchanged (#944).
 - Building the 0.11.0 candidate from a checkout with a shared uv cache now
   excludes cached sources and unrelated nested projects. The distribution
   check rejects unexpected roots and nested `.uv-cache` directories (#940).
