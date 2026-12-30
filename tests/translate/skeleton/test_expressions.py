@@ -1,10 +1,7 @@
 """Skeleton translator tests — expressions, literals, and calls."""
 
-import sys
-
 import pytest
 
-import j2py.translate.runtime.j2py_runtime as _j2py_runtime_module
 from j2py.analyze.symbols import extract_symbols
 from j2py.parse.java_ast import parse_file, parse_source
 from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
@@ -18,8 +15,6 @@ from tests.translate.skeleton.helpers import (
     translate_source,
     translate_source_with_diagnostics,
 )
-
-sys.modules.setdefault("j2py_runtime", _j2py_runtime_module)
 
 
 def test_comments_and_dropped_annotations_do_not_reduce_coverage() -> None:
@@ -1299,8 +1294,7 @@ def test_varargs_parameter_normalizes_to_mutable_list() -> None:
     assert "values = list(values)" in python_source
     assert "values = tuple" not in python_source
     assert "_j2py_string_value" in python_source
-    namespace: dict[str, object] = {}
-    exec(compile(python_source, "<translated>", "exec"), namespace)
+    namespace = assert_module_executes(python_source)
     translated = namespace["VarargsMutation"]
     assert translated.first("x") == "null"  # type: ignore[attr-defined]
     assert translated.first(None) == "null"  # type: ignore[attr-defined]
@@ -1321,8 +1315,7 @@ def test_string_format_spreads_varargs_parameter_after_list_normalization() -> N
     assert coverage == 1.0
     assert "args = list(args)" in python_source
     assert "return pattern % tuple(args)" in python_source
-    namespace: dict[str, object] = {}
-    exec(compile(python_source, "<translated>", "exec"), namespace)
+    namespace = assert_module_executes(python_source)
     translated = namespace["FormatSpread"]
     assert translated.format_("%s:%d", "n", 3) == "n:3"  # type: ignore[attr-defined]
 
@@ -1871,8 +1864,7 @@ def test_new_string_char_array_lowers_to_join() -> None:
     assert "_j2py_string_from_value" not in result.source
     assert "from Chars.String import String" not in result.source
     assert_valid_python(result.source)
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<chars>", "exec"), namespace)
+    namespace = assert_module_executes(result.source, filename="<chars>")
     chars = namespace["Chars"]()
     assert chars.from_chars(["x", "y"]) == "xy"  # type: ignore[attr-defined]
     assert chars.from_parenthesized(["p", "q"]) == "pq"  # type: ignore[attr-defined]
@@ -1930,8 +1922,7 @@ def test_new_string_offset_count_constructor_lowers_per_element_kind() -> None:
     assert 'return "".join(chars[off:off + len_])' in result.source
     assert "return _j2py_string_from_value(bytes_[off:off + len_])" in result.source
     assert_valid_python(result.source)
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<slices>", "exec"), namespace)
+    namespace = assert_module_executes(result.source, filename="<slices>")
     slices = namespace["Slices"]()
     # 0x1F600 (😀) plus surrounding code points; offset/count select a window.
     assert slices.from_code_points([72, 0x1F600, 105], 0, 2) == "H\U0001f600"  # type: ignore[attr-defined]
@@ -3954,8 +3945,7 @@ def test_binary_expression_ignores_line_comments_before_operator() -> None:
     assert "or _j2py_array_get(bytes_, index) >" in result.source
     assert_valid_python(result.source)
 
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<translated>", "exec"), namespace)
+    namespace = assert_module_executes(result.source)
     translated = namespace["CommentedBinary"]()
     assert translated.both(True, False) is False
     assert translated.both(True, True) is True
@@ -4613,8 +4603,7 @@ def test_postfix_update_array_access_preserves_original_index() -> None:
     assert "self.values[self.index += 1]" not in src
     assert_valid_python(src)
 
-    namespace: dict[str, object] = {}
-    exec(compile(src, "<postfix-subscripts>", "exec"), namespace)
+    namespace = assert_module_executes(src, filename="<postfix-subscripts>")
     instance = namespace["PostfixSubscripts"]([1, 2, 0])
     assert instance.next_value() == 1  # type: ignore[attr-defined]
     assert instance.store_value() == 2  # type: ignore[attr-defined]
@@ -4651,8 +4640,7 @@ def test_varargs_parameters_are_mutable_inside_method_body() -> None:
     assert "args = tuple(args[0])" not in src
     assert_valid_python(src)
 
-    namespace: dict[str, object] = {}
-    exec(compile(src, "<varargs-mutation>", "exec"), namespace)
+    namespace = assert_module_executes(src, filename="<varargs-mutation>")
     varargs_mutation = namespace["VarargsMutation"]
     assert varargs_mutation.first_or_default() == "fallback"  # type: ignore[attr-defined]
     assert varargs_mutation.first_or_default("old") == "changed"  # type: ignore[attr-defined]
@@ -4683,8 +4671,7 @@ def test_spread_parameter_format_detection_is_scoped_per_method() -> None:
     assert "return template % args" in src
     assert_valid_python(src)
 
-    namespace: dict[str, object] = {}
-    exec(compile(src, "<format-scope>", "exec"), namespace)
+    namespace = assert_module_executes(src, filename="<format-scope>")
     format_scope = namespace["FormatScope"]
     assert format_scope.varargs_message("%s=%X", "n", 10) == "n=A"  # type: ignore[attr-defined]
     assert format_scope.single_arg_message("%s", "ok") == "ok"  # type: ignore[attr-defined]
@@ -4741,8 +4728,7 @@ def test_postfix_update_array_assignment_lhs_remains_assignable() -> None:
     assert "_j2py_value_" not in src
     assert_valid_python(src)
 
-    namespace: dict[str, object] = {}
-    exec(compile(src, "<postfix-array-assignment>", "exec"), namespace)
+    namespace = assert_module_executes(src, filename="<postfix-array-assignment>")
     assert namespace["PostfixArrayAssignment"]().write_first([0]) == 8
 
 
