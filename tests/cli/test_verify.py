@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 from j2py.cli.main import app
@@ -299,7 +300,7 @@ def test_verify_executes_exports_and_reports_each_state(tmp_path: Path) -> None:
         saved = retained[example["case_id"]]
         assert saved["input_id"] == example["input_id"] and saved["inputs"] == example["inputs"]
         assert saved["python_outcome"] == example["observed"]
-    output = " ".join(result.output.split())
+    output = " ".join(Text.from_ansi(result.output).plain.split())
     assert "divergent Calc.grow(int,int) with (1, 2147483647)" in output
     assert "Java: unknown" in output and "Python: 2147483648 result-not-int" in output
     assert "1 verified, 1 divergent, 1 blocked, 1 untested" in output
@@ -349,7 +350,7 @@ def test_verify_with_jvm_reference_shows_the_java_result(tmp_path: Path) -> None
     attempts = json.loads((export / grow["divergence_summary"]["attempts"]).read_bytes())
     assert attempts[0]["expected"] == ["return", "int", "0"]
     assert attempts[0]["python_result"] == ["integer", "-4294967296"]
-    output = " ".join(result.output.split())
+    output = " ".join(Text.from_ansi(result.output).plain.split())
     assert "Java: -2147483648 Python: 2147483648 result-not-int" in output
 
 
@@ -444,7 +445,8 @@ def test_verify_samples_distinct_jackson_discrepancies(tmp_path: Path, monkeypat
         "attempts": "VersionQualifierProbe.compare/attempts.json",
         "replay": "VersionQualifierProbe.compare/replay.py",
     }
-    for text in (result.output, report.read_text()):
+    # Check the full displayed paths even when Rich styles their components.
+    for text in (Text.from_ansi(result.output).plain, report.read_text()):
         assert "Showing 5 of 42 divergent inputs (37 omitted)" in text
         assert str(export / row["divergence_summary"]["attempts"]) in text
         assert str(export / row["divergence_summary"]["replay"]) in text
@@ -896,7 +898,7 @@ def test_verify_reports_missing_transitive_dependency_even_on_unvisited_branch(
     """)
     resolved = tmp_path / "resolved"
     result = _run(*args, "--dependency", fees, "--export-tests", resolved)
-    assert result.exit_code == 0 and "1 verified" in result.output
+    assert result.exit_code == 0 and "1 verified" in Text.from_ansi(result.output).plain
     record = json.loads((resolved / "Revenue.total" / "cases.json").read_bytes())
     assert record["java_references"] == {
         "Rates.other": ["other.Fees"],
@@ -1095,8 +1097,9 @@ def test_verify_reports_invalid_files_separately_and_never_runs_them(
             (empty, "java-parse-error"),
         ]
     ]
+    displayed = Text.from_ansi(result.output).plain
     for error in data["file_errors"]:
-        for text in (result.output, report.read_text()):
+        for text in (displayed, report.read_text()):
             assert error["file"] in text and error["reason"] in text
     assert not execute or sorted(p.name for p in export.iterdir()) == [
         "Ready.id",
@@ -1148,12 +1151,13 @@ def test_verify_counts_distinct_inputs_across_domains_points_and_boundaries(
     )
     assert row["inputs"] == expected
     counts = ", ".join(f"{n} {s}" for s, n in sorted(expected.items()))
-    assert counts in result.output and counts in report.read_text()
+    displayed = Text.from_ansi(result.output).plain
+    assert counts in displayed and counts in report.read_text()
     if conflict:
         assert [d["inputs"] for d in row["divergences"]] == [[["int", "1"]]]
         assert row["divergence_summary"]["omitted"] == 0
         assert not row["divergence_summary"]["compressed_domains"]
-        assert "Showing 1 of 1 divergent input (0 omitted)" in result.output
+        assert "Showing 1 of 1 divergent input (0 omitted)" in displayed
     attempts = json.loads((export / "Sign.positive" / "attempts.json").read_bytes())
     assert [a["origin"] for a in attempts[:3]] == [c["origin"] for c in cases]
     assert len(attempts) == 10
@@ -1205,7 +1209,7 @@ def test_verify_overlapping_failure_and_missing_reference_win_over_matches(
     assert len({d["inputs"][0][1] for d in row["divergences"]}) == methods.MAX_DIVERGENCES
     assert row["divergence_summary"]["omitted"] == 4
     assert row["divergence_summary"]["compressed_domains"]
-    for text in (result.output, report.read_text()):
+    for text in (Text.from_ansi(result.output).plain, report.read_text()):
         assert "Showing 5 of 9 divergent inputs (4 omitted)" in text
         assert "Compressed domains" in text and "at most 5 examples" in text
         assert str(export / row["bundle"] / "attempts.json") in text

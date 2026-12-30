@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 from j2py.cli.main import app
@@ -153,7 +154,7 @@ def test_two_matching_revisions_show_two_changed_expectations(tmp_path: Path, mo
         *[c["origin"] for c in method_replay.boundaries(_SIGNATURE)[0][:1]],
     ]
 
-    output = " ".join(result.output.split())
+    output = " ".join(Text.from_ansi(result.output).plain.split())
     assert "2 of 4 expected outcomes changed" in output
     assert "changed Gate.canWrite(boolean,boolean) with (true, false)" in output
     assert "Before: true" in output and "After: false" in output
@@ -211,14 +212,15 @@ def test_translation_defect_is_separate_from_a_changed_expectation(
     (current,) = summary["methods"]
     assert current["divergences"] == fresh["divergences"]
     assert current["divergence_summary"] == fresh["divergence_summary"]
-    for text in (result.output, report.read_text()):
+    displayed = Text.from_ansi(result.output).plain
+    for text in (displayed, report.read_text()):
         assert str(export / current["bundle"] / "attempts.json") in text
         assert str(export / current["bundle"] / "replay.py") in text
     row = _only(summary)
     assert result.exit_code == 1 and row["status"] == "unchanged"
     assert row["inputs"]["changed"] == 0 and row["after"]["state"] == "divergent"
     assert summary["totals"]["divergent"] == 1
-    assert "Expected outcomes changed: 0. Methods affected: 0." in " ".join(result.output.split())
+    assert "Expected outcomes changed: 0. Methods affected: 0." in " ".join(displayed.split())
 
 
 @pytest.mark.parametrize("domain", [False, True])
