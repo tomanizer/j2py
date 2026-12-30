@@ -54,6 +54,7 @@ __all__ = [
     "_j2py_arraycopy",
     "_j2py_decode_int",
     "_j2py_signed",
+    "_j2py_unbox",
     "_j2py_is_char",
     "_j2py_utf16_length",
     "_j2py_utf16_char",
@@ -406,6 +407,13 @@ def _j2py_utf16_point(
         raise IndexError("string index out of range")
     # Decode at most two units so a valid pair combines, even next to a lone surrogate.
     return ord(data[index * 2 : index * 2 + 4].decode("utf-16-le", errors="surrogatepass")[0])
+
+
+def _j2py_unbox(value: _T | None, *, null_error: type[Exception] = AttributeError) -> _T:
+    """Java rejects null before invoking a method with a primitive argument."""
+    if value is None:
+        raise null_error("cannot unbox null")
+    return value
 
 
 def _j2py_signed(value: int, bits: int, *, checked: bool = False) -> int:

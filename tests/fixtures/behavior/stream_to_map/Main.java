@@ -4,6 +4,17 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 public class Main {
+    static String pick(int value) { return "int"; }
+    static String pick(long value) { return "long"; }
+
+    static Map<Integer, String> checked(List<Integer> rows) {
+        return rows.stream().collect(Collectors.toMap(Math::incrementExact, Main::pick));
+    }
+
+    static Map<String, Long> wide(List<Long> rows) {
+        return rows.stream().collect(Collectors.toMap(Main::pick, Math::incrementExact));
+    }
+
     static Map<Integer, Integer> index(List<? extends Integer> rows) {
         return rows.stream().collect(Collectors.toMap(k -> k % 2, v -> v * 10));
     }
@@ -20,6 +31,23 @@ public class Main {
     }
 
     public static void main(String[] args) {
+        System.out.println(checked(Arrays.asList(1)).get(2));
+        System.out.println(wide(Arrays.asList(2147483647L)).get("long"));
+        try {
+            checked(Arrays.asList(2147483647));
+        } catch (ArithmeticException overflow) {
+            System.out.println("overflow");
+        }
+        try {
+            checked(Arrays.asList(1, null));
+        } catch (NullPointerException missing) {
+            System.out.println("null in Math");
+        }
+        try {
+            wide(Arrays.asList(1L, null));
+        } catch (NullPointerException missing) {
+            System.out.println("null in overloaded call");
+        }
         List<Map<Integer, Integer>> maps = nested(Arrays.asList(-1, 1, -2147483648), Arrays.asList(-1, 1, 2));
         System.out.println(maps.get(0).size());
         System.out.println(maps.get(0).get(2));

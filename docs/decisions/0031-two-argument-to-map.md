@@ -28,6 +28,18 @@ For a source such as `List<? extends Integer>`, use the upper bound for
 arithmetic. Pass enclosing lambda values to the helper at the call site,
 where the corresponding comprehension variables are in scope. Retain
 their declared element types for arithmetic in the nested mappers.
+Define any helper produced by a mapper inside the collector so that it
+can read the current element.
+
+A static method reference has one implicit argument. Pass its type to
+the existing Math rules for checked operations. Resolve an overloaded
+reference to a declared body only when the class and argument identify a
+single target. An `Integer` argument selects `int` over `long` when those
+are the only unary choices. Report a gap when the width or target is
+unknown. When a method reference takes a primitive, reject a null
+argument before calling the method. A boxed parameter can accept null.
+Use the same runtime null check for calls to a selected primitive
+overload inside a lambda.
 
 ## Consequences
 

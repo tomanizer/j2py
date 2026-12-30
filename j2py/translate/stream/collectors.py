@@ -20,6 +20,7 @@ from j2py.translate.expr.lambdas import (
     is_class_literal_reference,
 )
 from j2py.translate.java_types import java_type_simple_name
+from j2py.translate.member_resolution import source_overload_target
 from j2py.translate.node_utils import first_child_by_type, unwrap_parens
 from j2py.translate.rules.naming import translate_field_name, translate_method_name
 from j2py.translate.stream.ops import (
@@ -257,8 +258,13 @@ def _translate_to_map_collector(
     # Arity was checked on the argument list, which also excludes comments.
     key_arg, value_arg = _collector_invocation_arguments(terminal_arg)
     element_type = state.element_java_type
+    # The mappers can introduce helpers that need the current loop variable.
+    # Keep those helpers inside the collector, where the variable is bound.
+    start = len(ctx.pending_local_helpers)
     key_mapper = _to_map_mapper(key_arg, state.item_name, element_type, ctx)
     value_mapper = _to_map_mapper(value_arg, state.item_name, element_type, ctx)
+    nested_helpers = ctx.pending_local_helpers[start:]
+    del ctx.pending_local_helpers[start:]
     if key_mapper is None or value_mapper is None:
         for role, arg, mapper in (("key", key_arg, key_mapper), ("value", value_arg, value_mapper)):
             if mapper is None:
@@ -303,6 +309,7 @@ def _translate_to_map_collector(
         source = f"{source}, {arguments}"
     helper_lines = [
         f"        def {helper_name}({parameter}){returns}:",
+        *("    " + line if line else "" for helper in nested_helpers for line in helper),
         f"            {result} = {{}}",
         f"            for {state.item_name} in {items}:",
     ]
@@ -388,12 +395,41 @@ def _to_map_method_reference(
         if declaration.is_record:
             return record_component_read(arg, declaration, method, item, ctx)
         methods = [m for m in declaration.methods if m.name == method]
-        if any(m.is_static and len(m.param_types) == 1 for m in methods):
+        unary = [m for m in methods if m.is_static and len(m.param_types) == 1]
+        if unary:
             if any(not m.is_static and not m.param_types for m in methods):
                 return None
-            name = translate_method_name(method, snake_case=ctx.cfg.snake_case_methods)
-            aliases = ctx.module_static_instance_static_aliases.get(declaration.name, {})
-            return f"{target}.{aliases.get(name, name)}({item})"
+            targets = (
+                ctx.overload_call_targets.get(method)
+                if target == ctx.containing_class_name
+                else None
+            )
+            if targets or len(unary) > 1:
+                if not targets or not element_type:
+                    return None
+                match = source_overload_target(targets, [element_type], ctx.cfg)
+                if match is None:
+                    return None
+                branch, unbox = match
+                if not branch.is_static:
+                    return None
+                name = branch.helper_name
+            else:
+                name = translate_method_name(method, snake_case=ctx.cfg.snake_case_methods)
+                aliases = ctx.module_static_instance_static_aliases.get(declaration.name, {})
+                name = aliases.get(name, name)
+                unbox = unary[0].param_types[0] in {
+                    "boolean",
+                    "byte",
+                    "char",
+                    "short",
+                    "int",
+                    "long",
+                    "float",
+                    "double",
+                }
+            argument = _checked_read(arg, "_j2py_unbox", [item], ctx) if unbox else item
+            return f"{target}.{name}({argument})"
     elif (not package or qualified_jdk) and simple in {
         "String",
         "Integer",
@@ -406,7 +442,13 @@ def _to_map_method_reference(
         # or a zero-argument instance method (String::length).
         if simple != "String" or method == "valueOf":
             return translate_known_static_method_invocation(
-                arg, raw_receiver=owner.text, method_name=method, arg_nodes=[], args=[item], ctx=ctx
+                arg,
+                raw_receiver=owner.text,
+                method_name=method,
+                arg_nodes=[],
+                args=[item],
+                ctx=ctx,
+                reference_arg_type=element_type,
             )
         if method in {"length", "isEmpty"}:
             length = _checked_read(arg, "_j2py_utf16_length", [item], ctx)

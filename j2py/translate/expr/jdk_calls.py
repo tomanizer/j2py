@@ -15,6 +15,7 @@ from j2py.translate.java_types import (
     java_expression_type,
     java_integral_width,
     java_type_simple_name,
+    java_type_width,
 )
 from j2py.translate.rules.literals import normalize_java_format_literal_expr
 from j2py.translate.rules.naming import _receiver_simple_name
@@ -47,8 +48,13 @@ def translate_known_static_method_invocation(
     arg_nodes: list[JavaNode],
     args: list[str],
     ctx: TranslationContext,
+    reference_arg_type: str | None = None,
 ) -> str | None:
     receiver = _receiver_simple_name(raw_receiver)
+    if receiver == "Math":
+        return _translate_math_static_call(
+            node, method_name, arg_nodes, args, ctx, reference_arg_type
+        )
     translator = _STATIC_CALL_TRANSLATORS.get(receiver)
     if translator is None:
         return None
@@ -129,7 +135,24 @@ def _translate_math_static_call(
     arg_nodes: list[JavaNode],
     args: list[str],
     ctx: TranslationContext,
+    reference_arg_type: str | None,
 ) -> str | None:
+    # A method reference has an implicit argument and no argument AST.
+    width = java_type_width(reference_arg_type) if reference_arg_type else None
+    if node.type == "method_reference" and len(args) == 1:
+        if (
+            method_name == "abs"
+            and not width
+            and java_type_simple_name(reference_arg_type or "") not in {"Float", "Double"}
+        ):
+            return None
+        if method_name in {"incrementExact", "decrementExact", "negateExact"} and not width:
+            return None
+        args = [_checked_read(node, "_j2py_unbox", args, ctx)]
+        if method_name == "abs" and width:
+            # The minimum signed value has no positive counterpart.
+            ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_signed")
+            return f"_j2py_signed(abs({args[0]}), {width})"
     exact = {"addExact": "+", "subtractExact": "-", "multiplyExact": "*"}
     expression = None
     if method_name in exact and len(args) == 2:
@@ -142,7 +165,9 @@ def _translate_math_static_call(
             "toIntExact": args[0],
         }.get(method_name)
     if expression is not None:
-        widths = [java_integral_width(arg, ctx) for arg in arg_nodes]
+        widths = (
+            [width] if reference_arg_type else [java_integral_width(arg, ctx) for arg in arg_nodes]
+        )
         if method_name == "toIntExact":
             widths = [32]
         if widths and None not in widths:
@@ -152,6 +177,8 @@ def _translate_math_static_call(
             )
             ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_signed")
             return f"_j2py_signed({expression}, {bits}, checked=True)"
+        if node.type == "method_reference":
+            return None
         ctx.diagnostics.warn(node, reason=f"Math.{method_name} overflow width unresolved")
         return f"({expression})"
     return _translate_math_call(node, method_name, args, ctx)
@@ -915,7 +942,6 @@ _STATIC_CALL_TRANSLATORS: dict[str, StaticCallTranslator] = {
     "EnumSet": _translate_enum_set_static_call,
     "Integer": _translate_integer_static_call,
     "Long": _translate_long_static_call,
-    "Math": _translate_math_static_call,
     "Objects": _translate_objects_static_call,
     "Optional": _translate_optional_static_call,
     "Preconditions": _translate_preconditions_static_call,

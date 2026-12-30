@@ -7,6 +7,10 @@ public class StreamToMap {
         return rows.stream().collect(Collectors.toMap(k -> k + 1, v -> v * 10));
     }
 
+    public static Map<Long, Long> magnitudes(List<Long> rows) {
+        return rows.stream().collect(Collectors.toMap(k -> k, Math::abs));
+    }
+
     public static List<Map<Integer, Integer>> nested(List<Integer> xs, List<Integer> ys) {
         return xs.stream().map(x -> ys.stream()
                 .filter(y -> y > x)

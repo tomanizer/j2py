@@ -458,6 +458,185 @@ def test_to_map_applies_both_mappers(mappers: str, expected: dict[int, object]) 
     assert run([]) == {}
 
 
+@pytest.mark.parametrize(
+    ("element", "mappers", "expected"),
+    [
+        ("Integer", "C::pick, v -> v", {"int": 2}),
+        ("Long", "k -> k, C::pick", {2: "long"}),
+        ("? extends Integer", "k -> k, C::pick", {2: "int"}),
+        ("Integer", "k -> C.pick(k), v -> v", {"int": 2}),
+        ("java.lang.Long", "k -> k, v -> C.pick(v)", {2: "long"}),
+        ("Short", "k -> k, C::pick", {2: "int"}),
+    ],
+)
+def test_to_map_resolves_erased_static_overloads(
+    element: str, mappers: str, expected: dict[object, object]
+) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static String pick(int value) { return "int"; }
+            static String pick(long value) { return "long"; }
+
+            static Map<?, ?> run(List<ELEMENT> xs) {
+                return xs.stream().collect(Collectors.toMap(MAPPERS));
+            }
+        }
+        """.replace("ELEMENT", element).replace("MAPPERS", mappers),
+    )
+    run = assert_module_executes(result.source)["C"].run
+    assert run([2]) == expected
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize(
+    ("element", "method", "ordinary", "overflow"),
+    [
+        ("Integer", "incrementExact", 3, 2**31 - 1),
+        ("Integer", "decrementExact", 1, -(2**31)),
+        ("Integer", "negateExact", -2, -(2**31)),
+        ("Long", "incrementExact", 3, 2**63 - 1),
+        ("Long", "decrementExact", 1, -(2**63)),
+        ("Long", "negateExact", -2, -(2**63)),
+        ("Long", "toIntExact", 2, 2**31),
+    ],
+)
+def test_to_map_checked_math_reference(
+    element: str, method: str, ordinary: int, overflow: int
+) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Map<?, ?> run(List<ELEMENT> xs) {
+                return xs.stream().collect(Collectors.toMap(k -> k, java.lang.Math::METHOD));
+            }
+        }
+        """.replace("ELEMENT", element).replace("METHOD", method),
+    )
+    run = assert_module_executes(result.source)["C"].run
+    assert run([2]) == {2: ordinary}
+    if element == "Long" and method == "incrementExact":
+        assert run([2**31 - 1]) == {2**31 - 1: 2**31}
+    with pytest.raises(OverflowError):
+        run([overflow])
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize("mapper", ["C::pick", "Math::incrementExact"])
+def test_to_map_does_not_guess_static_mapper_width(mapper: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static String pick(int value) { return "int"; }
+            static String pick(long value) { return "long"; }
+
+            static Map<?, ?> run(List<Integer> xs) {
+                return getRows(xs).stream().collect(Collectors.toMap(k -> k, MAPPER));
+            }
+
+            static List<Integer> getRows(List<Integer> xs) { return xs; }
+        }
+        """.replace("MAPPER", mapper),
+    )
+    assert any("value mapper" in d.reason for d in result.diagnostics.unhandled)
+    with pytest.raises(NotImplementedError, match="toMap"):
+        assert_module_executes(result.source)["C"].run([1])
+
+
+@pytest.mark.parametrize(("element", "minimum"), [("Integer", -(2**31)), ("Long", -(2**63))])
+def test_to_map_math_abs_preserves_minimum(element: str, minimum: int) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Map<?, ?> run(List<ELEMENT> xs) {
+                return xs.stream().collect(Collectors.toMap(k -> k, Math::abs));
+            }
+        }
+        """.replace("ELEMENT", element),
+    )
+    run = assert_module_executes(result.source)["C"].run
+    assert run([minimum, -2]) == {minimum: minimum, -2: 2}
+
+
+@pytest.mark.parametrize(
+    "mapper",
+    [
+        "C::pick",
+        "v -> C.pick(v)",
+        "C::primitive",
+        "Math::incrementExact",
+        "Math::abs",
+        "Math::toIntExact",
+    ],
+)
+@pytest.mark.parametrize("mapped_error", [AttributeError, ValueError])
+def test_to_map_unboxes_before_calling_a_primitive_mapper(
+    mapper: str, mapped_error: type[Exception]
+) -> None:
+    cfg = CFG.model_copy(deep=True)
+    cfg.exception_map["java.lang.NullPointerException"] = mapped_error.__name__
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static String pick(int n) { return "int"; }
+            static String pick(long n) { return "long"; }
+            static String primitive(long n) { return "value"; }
+            static String boxed(Long n) { return n == null ? "null" : "value"; }
+
+            static Map<?, ?> run(List<Long> xs) {
+                return xs.stream().collect(Collectors.toMap(k -> k, MAPPER));
+            }
+
+            static Map<?, ?> nullable(List<Long> xs) {
+                return xs.stream().collect(Collectors.toMap(k -> k, C::boxed));
+            }
+        }
+        """.replace("MAPPER", mapper),
+        cfg,
+    )
+    cls = assert_module_executes(result.source)["C"]
+    assert not result.diagnostics.unhandled
+    assert cls.nullable([None]) == {None: "null"}
+    with pytest.raises(mapped_error):
+        cls.run([None])
+
+
+def test_to_map_switch_helper_can_read_the_current_element() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Map<String, Integer> run(List<String> xs) {
+                return xs.stream().collect(Collectors.toMap(k -> k, v -> switch (v) {
+                    case String s when !s.isEmpty() -> v.length();
+                    default -> 0;
+                }));
+            }
+        }
+        """,
+    )
+    run = assert_module_executes(result.source)["C"].run
+    assert run(["abc", "", "😀"]) == {"abc": 3, "": 0, "😀": 2}
+    assert not result.diagnostics.unhandled
+
+
 @pytest.mark.parametrize("owner", ["String", "java.lang.String"])
 def test_to_map_string_references_use_java_lengths(owner: str) -> None:
     result = translate_source_with_diagnostics(
