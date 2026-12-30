@@ -43,9 +43,20 @@ overload inside a lambda. A boxed `Character` becomes its unsigned UTF-16
 code unit for a numeric parameter. Keep the one-character Python string
 when Java expects a `char`.
 
+Widen integral arguments before a declared method receives them. For
+`double`, convert to Python `float`. For Java `float`, round the integer
+directly to 24 significant bits with ties to even. Going through a double
+first can put a long on the wrong side of a midpoint. This applies to a
+direct method reference or forwarding lambda. Report a gap when a larger
+expression would omit the conversion. This does not change the general
+cast rules in [ADR 0008](0008-expression-narrowing-and-bitwise-translation.md).
+
 Use explicit Java imports even if a project mapping suppresses the Python
 import. A project class named `Math` may give `abs` different semantics.
-Report an unsupported mapper when such a class would trigger a JDK rule.
+Only use a declared mapper when its owner and method resolve. Report a
+gap for a composed call that would apply a JDK rule to a project method,
+including when a local class shadows a JDK name. An explicit
+`java.lang.Math` still selects the JDK implementation.
 For `String.valueOf(char[])`, check the array for null before converting it.
 The `Object` overload still returns the string `"null"` for null.
 A collection of strings and a `char[]` can both become a Python list.

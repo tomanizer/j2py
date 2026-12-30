@@ -3,7 +3,12 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from j2py_runtime import _j2py_signed, _j2py_string_value, _j2py_unbox
+from j2py_runtime import (
+    _j2py_int_to_float,
+    _j2py_signed,
+    _j2py_string_value,
+    _j2py_unbox,
+)
 
 
 class StreamToMap:
@@ -119,6 +124,30 @@ class StreamToMap:
             for row in source:
                 key = 1
                 value = _j2py_string_value(_j2py_unbox(row))
+                if value is None:
+                    raise AttributeError("null value in Collectors.toMap")
+                if key in result:
+                    raise RuntimeError("duplicate key in Collectors.toMap")
+                result[key] = value
+            return result
+        return _j2py_to_map_1(rows)
+
+    @staticmethod
+    def rounded_float(n: float) -> bool:
+        return n == 4611686568183201792
+
+    @staticmethod
+    def rounded_double(n: float) -> bool:
+        return n == 9007199254740992
+
+    @staticmethod
+    def precision(rows: list[int]) -> dict[bool, bool]:
+
+        def _j2py_to_map_1(source: Iterable[int]) -> dict[bool, bool]:
+            result = {}
+            for row in source:
+                key = StreamToMap.rounded_float(_j2py_int_to_float(_j2py_unbox(row)))
+                value = StreamToMap.rounded_double(float(_j2py_unbox(row)))
                 if value is None:
                     raise AttributeError("null value in Collectors.toMap")
                 if key in result:

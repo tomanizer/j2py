@@ -396,7 +396,8 @@ def _combine_simple_from_imports(lines: set[str]) -> set[str]:
     for module, names in grouped.items():
         ordered = sorted(names)
         line = f"from {module} import {', '.join(ordered)}"
-        if module == "j2py_runtime" and len(line) > 100:
+        # Generated files are validated by Ruff in isolated mode (88 columns).
+        if module == "j2py_runtime" and len(line) > 88:
             items = "".join(f"    {name},\n" for name in ordered)
             line = f"from {module} import (\n{items})"
         passthrough.add(line)

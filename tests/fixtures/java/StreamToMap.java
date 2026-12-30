@@ -35,6 +35,14 @@ public class StreamToMap {
         return rows.stream().collect(Collectors.toMap(k -> 1, String::valueOf));
     }
 
+    static boolean roundedFloat(float n) { return n == 4611686568183201792d; }
+    static boolean roundedDouble(double n) { return n == 9007199254740992d; }
+
+    static Map<Boolean, Boolean> precision(List<Long> rows) {
+        return rows.stream().collect(Collectors.<Long, Boolean, Boolean>toMap(
+                StreamToMap::roundedFloat, v -> StreamToMap.roundedDouble(v)));
+    }
+
     static int pick(int n) { return n; }
 
     static Map<Integer, Integer> observed(List<Integer> rows) {

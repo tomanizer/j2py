@@ -496,6 +496,24 @@ _TYPE_DECLARATION_NODES = frozenset(
 _NON_CLASS_DECLARATION_NODES = frozenset({"interface_declaration", "annotation_type_declaration"})
 
 
+def has_local_type_before(node: JavaNode, name: str) -> bool:
+    """Check enclosing blocks for a local type visible at this use site."""
+    if "." in name:
+        return False
+    current = node.node
+    while (parent := current.parent) is not None:
+        if parent.type in {"block", "constructor_body", "switch_block_statement_group"}:
+            sibling = current.prev_named_sibling
+            while sibling is not None:
+                if sibling.type in _TYPE_DECLARATION_NODES:
+                    declared = sibling.child_by_field_name("name")
+                    if declared is not None and declared.text == name.encode():
+                        return True
+                sibling = sibling.prev_named_sibling
+        current = parent
+    return False
+
+
 def _file_enum_constant_paths(root: JavaNode) -> dict[str, str]:
     """Map each file-declared enum constant's name to its enclosing-qualified path.
 

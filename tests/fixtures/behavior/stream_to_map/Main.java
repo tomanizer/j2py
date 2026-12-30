@@ -74,6 +74,14 @@ public class Main {
         return rows.stream().collect(Collectors.toMap(k -> 1, String::valueOf));
     }
 
+    static boolean roundedFloat(float n) { return n == 4611686568183201792d; }
+    static boolean roundedDouble(double n) { return n == 9007199254740992d; }
+
+    static Map<Boolean, Boolean> precision(List<Long> rows) {
+        return rows.stream().collect(Collectors.<Long, Boolean, Boolean>toMap(
+                Main::roundedFloat, v -> Main.roundedDouble(v)));
+    }
+
     static int visits = 0;
 
     Main() { Main.visits = Main.visits + 1; }
@@ -84,6 +92,9 @@ public class Main {
     }
 
     public static void main(String[] args) {
+        Map<Boolean, Boolean> rounded = precision(Arrays.asList(9007199254740993L, 4611686293305294849L));
+        System.out.println(rounded.get(false) ? "double rounded" : "wrong double");
+        System.out.println(rounded.get(true) ? "wrong float" : "float rounded");
         System.out.println(observed(Arrays.asList(0, -1)).size());
         System.out.println(Main.visits);
         System.out.println(observed(Arrays.asList(1, -1, 2)).get(2));

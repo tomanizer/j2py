@@ -54,6 +54,7 @@ __all__ = [
     "_j2py_arraycopy",
     "_j2py_decode_int",
     "_j2py_signed",
+    "_j2py_int_to_float",
     "_j2py_unbox",
     "_j2py_is_char",
     "_j2py_utf16_length",
@@ -414,6 +415,18 @@ def _j2py_unbox(value: _T | None, *, null_error: type[Exception] = AttributeErro
     if value is None:
         raise null_error("cannot unbox null")
     return value
+
+
+def _j2py_int_to_float(value: int) -> float:
+    """Widen an integral Java argument to binary32, rounding once to nearest even."""
+    shift = value.bit_length() - 24
+    if shift <= 0:
+        return float(value)
+    step = 1 << shift
+    significand, remainder = divmod(value, step)
+    if 2 * remainder > step or (2 * remainder == step and significand % 2 == 1):
+        significand += 1
+    return float(significand * step)
 
 
 def _j2py_signed(value: int, bits: int, *, checked: bool = False) -> int:

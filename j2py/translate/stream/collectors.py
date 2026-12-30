@@ -27,7 +27,7 @@ from j2py.translate.expr.lambdas import (
 )
 from j2py.translate.java_types import java_expression_type, java_type_simple_name
 from j2py.translate.member_resolution import java_type_shape, source_overload_target
-from j2py.translate.name_resolution import scope_from_context
+from j2py.translate.name_resolution import has_local_type_before, scope_from_context
 from j2py.translate.node_utils import first_child_by_type, unwrap_parens
 from j2py.translate.rules.naming import translate_field_name, translate_method_name
 from j2py.translate.stream.ops import (
@@ -388,12 +388,18 @@ def _to_map_output_type(node: JavaNode, ctx: TranslationContext) -> str:
 
 
 _JDK_MAPPER_TYPES = {
-    "Math": "java.lang.Math",
+    "Character": "java.lang.Character",
+    "Double": "java.lang.Double",
     "Integer": "java.lang.Integer",
     "Long": "java.lang.Long",
-    "Double": "java.lang.Double",
+    "Math": "java.lang.Math",
     "String": "java.lang.String",
+    "System": "java.lang.System",
+    "Arrays": "java.util.Arrays",
+    "Collections": "java.util.Collections",
+    "EnumSet": "java.util.EnumSet",
     "Objects": "java.util.Objects",
+    "Optional": "java.util.Optional",
     "Function": "java.util.function.Function",
 }
 
@@ -403,20 +409,51 @@ def _unsupported_mapper_call(
 ) -> bool:
     """Check JDK owners and argument types before lowering a reference or lambda."""
     bindings = ctx.name_resolver.bindings
+    parameters = arg.child_by_field("parameters")
+    params = _lambda_parameters(parameters, ctx) if parameters else []
+    parameter = params[0][0] if len(params) == 1 else None
+    body = arg.child_by_field("body")
+    direct = unwrap_parens(body) if body and _forwarding_mapper_call(arg, ctx) else arg
     for call in arg.find_all("method_reference", "method_invocation"):
         owner: JavaNode | None
         if call.type == "method_reference" and call.named_children:
             owner = unwrap_parens(call.named_children[0])
         else:
             owner = call.child_by_field("object")
-        if owner is None:
-            continue
-        raw = owner.text
+        raw = owner.text if owner is not None else ""
+        receiver_type = java_expression_type(owner, ctx) if owner else None
+        target = (receiver_type or raw).partition("<")[0]
+        if raw in {"", "this"}:
+            target = ctx.containing_class_name or ""
+        declaration = bindings.declared_classes.get(
+            bindings.concrete_type_paths.get(target, target)
+        )
+        if declaration is not None and call.node.id != direct.node.id:
+            # Only a direct call goes through the mapper's precision conversion.
+            method = call.child_by_field("name")
+            if method and any(
+                m.name == method.text
+                and len(m.param_types) == 1
+                and m.param_types[0] in {"float", "double"}
+                for m in declaration.methods
+            ):
+                return True
         expected = _JDK_MAPPER_TYPES.get(raw.rsplit(".", 1)[-1])
-        if not expected or raw in bindings.concrete_type_paths or raw in bindings.declared_classes:
+        if not expected or owner is None:
             continue
-        if java_expression_type(owner, ctx) is not None:
+        if raw == parameter or has_local_type_before(owner, raw):
+            return True
+        if declaration is not None or receiver_type is not None:
+            # Only direct references and forwarding lambdas bind a declared
+            # owner. A composed expression could select a JDK rule by name.
+            if call.node.id != direct.node.id:
+                return True
+            if call.type != "method_reference" and declaration is None:
+                return True
             continue
+        if raw in ctx.nested_class_names:
+            # Several declarations with the same name have no unique file path.
+            return True
         actual = bindings.java_type_imports.get(raw, raw if "." in raw else expected)
         if actual != expected:
             return True
@@ -433,9 +470,7 @@ def _unsupported_mapper_call(
             if method is None or method.text != conversion or len(args) != 1:
                 continue
             value = unwrap_parens(args[0])
-            parameters = arg.child_by_field("parameters")
-            params = _lambda_parameters(parameters, ctx) if parameters else []
-            if not params or value.text != params[0][0]:
+            if value.text != parameter:
                 # A computed argument has its own type, independent of the
                 # stream's element type. Leave arithmetic to the expression rule.
                 value_type = java_expression_type(value, ctx)
@@ -602,6 +637,9 @@ def _to_map_forwarding_call(
                 del ctx.hoisted_pre_stmts[start:]
                 before.append(f"{state.unused_name('_receiver')} = {expression}")
             return f"{receiver}.{name}({argument})"
+        if raw.rsplit(".", 1)[-1] in _JDK_MAPPER_TYPES:
+            # An inherited or ambiguous project method must not fall back to the JDK.
+            return None
     elif receiver_type is None and raw.removeprefix("java.lang.") in {
         "Math",
         "Integer",
@@ -640,7 +678,7 @@ def _declared_mapper_binding(
         return None
     element_type = state.element_java_type
     targets = ctx.overload_call_targets.get(method) if target == ctx.containing_class_name else None
-    promote_char = True
+    parameter = ""
     if targets or len(unary) > 1:
         if not targets or not element_type:
             return None
@@ -657,11 +695,24 @@ def _declared_mapper_binding(
             aliases = ctx.module_static_instance_static_aliases.get(declaration.name, {})
             name = aliases.get(name, name)
         parameter = unary[0].param_types[0]
-        promote_char = parameter != "char"
         unbox = parameter in {"boolean", "byte", "char", "short", "int", "long", "float", "double"}
     argument = state.item_name
     if unbox:
-        argument = _unbox_argument(arg, argument, element_type, ctx, promote_char=promote_char)
+        argument = _unbox_argument(
+            arg, argument, element_type, ctx, promote_char=parameter != "char"
+        )
+        if parameter in {"float", "double"}:
+            if not element_type:
+                return None
+            if parameter == "float" and java_type_simple_name(element_type) not in {
+                "float",
+                "Float",
+            }:
+                # Converting a long through Python float first can round twice.
+                ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_int_to_float")
+                argument = f"_j2py_int_to_float({argument})"
+            else:
+                argument = f"float({argument})"
     return name, argument
 
 

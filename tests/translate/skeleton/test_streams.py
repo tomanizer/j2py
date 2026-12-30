@@ -764,6 +764,87 @@ def test_to_map_promotes_character_only_for_numeric_parameters(
         run([None])
 
 
+@pytest.mark.parametrize(
+    ("element", "parameter", "value", "expected"),
+    [
+        ("Long", "double", 9_007_199_254_740_993, 9_007_199_254_740_992.0),
+        ("Integer", "float", 16_777_217, 16_777_216.0),
+        ("Long", "float", 16_777_219, 16_777_220.0),
+        # Just beyond a midpoint. Rounding to double first gives the wrong float.
+        ("Long", "float", 2**62 + 2**38 + 1, float(2**62 + 2**39)),
+        ("Long", "float", -(2**62 + 2**38 + 1), -float(2**62 + 2**39)),
+        ("Character", "double", "a", 97.0),
+    ],
+)
+@pytest.mark.parametrize("mapper", ["C::pick", "v -> C.pick(v)", "c::bound", "v -> c.bound(v)"])
+def test_to_map_widens_before_invoking_a_declared_mapper(
+    element: str, parameter: str, value: object, expected: float, mapper: str
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static {parameter} pick({parameter} n) {{ return n; }}
+            {parameter} bound({parameter} n) {{ return n; }}
+            static Map<?, ?> run(List<? extends {element}> xs, C c) {{
+                return xs.stream().collect(
+                        Collectors.<{element}, Integer, Object>toMap(k -> 1, {mapper}));
+            }}
+        }}
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    cls = assert_module_executes(result.source)["C"]
+    widened = cls.run([value], cls())[1]
+    assert widened == expected
+    assert isinstance(widened, float)
+    with pytest.raises(AttributeError):
+        cls.run([None], cls())
+
+
+def test_to_map_long_to_double_rounds_before_comparison() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static boolean pick(double n) { return n == 9007199254740992d; }
+            static Map<Long, Boolean> run(List<Long> xs) {
+                return xs.stream().collect(Collectors.toMap(k -> k, v -> C.pick(v)));
+            }
+        }
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([2**53 + 1, 2**53 + 2]) == {2**53 + 1: True, 2**53 + 2: False}
+
+
+@pytest.mark.parametrize("call", ["C.pick(v)", "pick(v)", "c.bound(v)", "C.pick(v + 0L)"])
+def test_to_map_does_not_skip_widening_inside_a_larger_expression(call: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static boolean pick(double n) {{ return n == 9007199254740992d; }}
+            boolean bound(float n) {{ return n == 9007199254740992d; }}
+            static Map<Long, Boolean> run(List<Long> xs, C c) {{
+                return xs.stream().collect(Collectors.toMap(k -> k, v -> !{call}));
+            }}
+        }}
+        """,
+    )
+    cls = assert_module_executes(result.source)["C"]
+    with pytest.raises(NotImplementedError, match="toMap"):
+        cls.run([2**53 + 1], cls())
+    assert any("toMap value mapper" in gap.reason for gap in result.diagnostics.unhandled)
+
+
 def test_to_map_character_references_use_unsigned_utf16_units() -> None:
     result = translate_source_with_diagnostics(
         """
@@ -1009,6 +1090,164 @@ def test_to_map_imported_mapper_is_not_a_jdk_reference(
     assert any("toMap value mapper" in gap.reason for gap in result.diagnostics.unhandled)
     with pytest.raises(NotImplementedError):
         assert_module_executes(result.source)["C"].run([-2])
+
+
+@pytest.mark.parametrize(
+    ("owner", "method"),
+    [
+        ("Math", "abs"),
+        ("Integer", "valueOf"),
+        ("Long", "hashCode"),
+        ("String", "valueOf"),
+        ("Objects", "nonNull"),
+        ("Character", "valueOf"),
+        ("Double", "parseDouble"),
+        ("Arrays", "asList"),
+        ("Optional", "of"),
+    ],
+)
+def test_to_map_declared_jdk_names_in_composed_calls(owner: str, method: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.List;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static class {owner} {{
+                static int {method}(int v) {{ return 100; }}
+            }}
+
+            static Object run(List<java.lang.Integer> xs) {{
+                return xs.stream().collect(
+                        Collectors.toMap(k -> k, v -> {owner}.{method}(v) == 100));
+            }}
+        }}
+        """
+    )
+    run = assert_module_executes(result.source)["C"].run
+    assert any("toMap value mapper" in gap.reason for gap in result.diagnostics.unhandled)
+    with pytest.raises(NotImplementedError, match="toMap"):
+        run([-2])
+
+
+@pytest.mark.parametrize(
+    ("mapper", "expected"),
+    [
+        ("Math::abs", 100),
+        ("v -> Math.abs(v)", 100),
+        ("v -> Math.abs(v) + 1", None),
+        ("v -> C.Math.abs(v) + 1", None),
+        ("v -> Math.abs(v + 1)", None),
+        ("java.lang.Math::abs", 2),
+        ("v -> java.lang.Math.abs(v) + 1", 3),
+    ],
+)
+def test_to_map_project_math_keeps_direct_and_explicit_jdk_calls(
+    mapper: str, expected: int | None
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.List;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static class Math {{ static int abs(int v) {{ return 100; }} }}
+
+            static Object run(List<Integer> xs) {{
+                return xs.stream().collect(Collectors.toMap(k -> k, {mapper}));
+            }}
+        }}
+        """
+    )
+    run = assert_module_executes(result.source)["C"].run
+    if expected is None:
+        # The project call would give 101 for Math.abs(v) + 1. JDK Math would give 3.
+        assert any("toMap value mapper" in gap.reason for gap in result.diagnostics.unhandled)
+        with pytest.raises(NotImplementedError, match="toMap"):
+            run([-2])
+        return
+    assert run([-2]) == {-2: expected}
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize(
+    ("declaration", "mapper"),
+    [
+        ("class Math { static int abs(int v) { return 100; } }", "v -> Math.abs(v) + 1"),
+        (
+            "class Base { static int abs(int v) { return 100; } } class Math extends Base {}",
+            "v -> Math.abs(v)",
+        ),
+    ],
+)
+def test_to_map_project_math_top_level_is_not_the_implicit_jdk_class(
+    declaration: str, mapper: str
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.List;
+        import java.util.stream.Collectors;
+
+        {declaration}
+        class C {{
+            static Object run(List<Integer> xs) {{
+                return xs.stream().collect(Collectors.toMap(k -> k, {mapper}));
+            }}
+        }}
+        """
+    )
+    run = assert_module_executes(result.source)["C"].run
+    with pytest.raises(NotImplementedError, match="toMap"):
+        run([-2])
+    assert any("toMap value mapper" in gap.reason for gap in result.diagnostics.unhandled)
+
+
+@pytest.mark.parametrize("mapper", ["Math::abs", "v -> Math.abs(v)", "v -> Math.abs(v) + 1"])
+def test_to_map_method_local_class_is_not_the_jdk_owner(mapper: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.List;
+        import java.util.stream.Collectors;
+
+        class Quantity {{ static int abs(int v) {{ return 100; }} }}
+        class C {{
+            static Object run(List<Integer> xs) {{
+                class Math extends Quantity {{}}
+                return xs.stream().collect(Collectors.toMap(k -> k, {mapper}));
+            }}
+        }}
+        """
+    )
+    run = assert_module_executes(result.source)["C"].run
+    with pytest.raises(NotImplementedError, match="toMap"):
+        run([-2])
+    assert any("toMap value mapper" in gap.reason for gap in result.diagnostics.unhandled)
+
+
+@pytest.mark.parametrize("mapper", ["Math::abs", "v -> Math.abs(v)", "v -> Math.abs(v) + 1"])
+def test_to_map_bound_math_preserves_its_declared_receiver(mapper: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.List;
+        import java.util.stream.Collectors;
+
+        class C {{
+            static class Calculator {{ int abs(int v) {{ return 100; }} }}
+
+            static Object run(List<Integer> xs, Calculator Math) {{
+                return xs.stream().collect(Collectors.toMap(k -> k, {mapper}));
+            }}
+        }}
+        """
+    )
+    subject = assert_module_executes(result.source)["C"]
+    if mapper.endswith("+ 1"):
+        assert any("toMap value mapper" in gap.reason for gap in result.diagnostics.unhandled)
+        with pytest.raises(NotImplementedError, match="toMap"):
+            subject.run([-2], subject.Calculator())
+        return
+    assert subject.run([-2], subject.Calculator()) == {-2: 100}
+    assert not result.diagnostics.unhandled
 
 
 @pytest.mark.parametrize("mapper", ["java.lang.Math::abs", "v -> java.lang.Math.abs(v)"])
