@@ -2845,6 +2845,180 @@ def test_incremental_translation_inputs(tmp_path: Path, monkeypatch: pytest.Monk
     assert "1 re-translated" in run(output)
 
 
+@pytest.mark.parametrize("tier", ["full", "lint"])
+def test_incremental_refreshes_legacy_checks_without_retranslating(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tier: str
+) -> None:
+    from j2py.validate import checks
+
+    source = tmp_path / "src"
+    source.mkdir()
+    for name in ("Original", "Reviewed"):
+        (source / f"{name}.java").write_text(f"public class {name} {{}}")
+    out = tmp_path / "out"
+    args = ["translate", str(source), "-o", str(out), "--no-llm", "--incremental", "--json"]
+    args.extend(["--validation-tier", tier])
+    runner = CliRunner()
+    monkeypatch.setattr(checks, "_tool_available", lambda tool: True)
+    monkeypatch.setattr(checks, "_run_ruff", lambda path: (True, []))
+    monkeypatch.setattr(checks, "_run_mypy", lambda path, **kw: (True, []))
+    assert runner.invoke(app, args).exit_code == 0
+
+    # Simulate a saved pass from before directory checks retained every failure.
+    state = out / ".j2py-state.json"
+    legacy = json.loads(state.read_text())
+    for entry in legacy["files"].values():
+        entry["evidence"].pop("validation_revision", None)
+    original = legacy["files"]["Original.java"]
+    original["used_llm"] = True
+    state.write_text(json.dumps(legacy))
+    before = state.read_bytes()
+    reviewed = out / "Reviewed.py"
+    reviewed.write_text("# reviewer edit\n")
+    calls = []
+
+    def failed_check(path: Path, **kwargs: object) -> tuple[bool, list[str]]:
+        calls.append([file.name for file in path.rglob("*.py")])
+        issue = "error: bad type" if tier == "full" else "F821 undefined name"
+        return False, [f"{path / 'Original.py'}:1: {issue}"]
+
+    tool = "mypy" if tier == "full" else "ruff"
+    monkeypatch.setattr(checks, f"_run_{tool}", failed_check)
+    preview = runner.invoke(app, [*args, "--dry-run"])
+    assert preview.exit_code == 1, preview.output
+    assert state.read_bytes() == before
+    assert calls == [["Original.py"]]
+    calls.clear()
+    for _ in range(2):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 1, result.output
+        payload, _ = json.JSONDecoder().raw_decode(result.output)
+        assert (payload["skipped"], payload["translated"]) == (2, 0)
+        files = {Path(item["file"]).name: item for item in payload["files"]}
+        assert files["Reviewed.java"]["validation"] is None
+        assert files["Original.java"]["validation"][tool] is False
+        assert files["Original.java"]["confidence"] == pipeline.REVIEW_REQUIRED_CONFIDENCE_CAP
+        assert files["Original.java"]["used_llm"] is True
+    assert calls == [["Original.py"]]
+    assert reviewed.read_text() == "# reviewer edit\n"
+    saved = json.loads(state.read_text())["files"]
+    assert saved["Reviewed.java"] == legacy["files"]["Reviewed.java"]
+    refreshed = saved["Original.java"]
+    assert refreshed["validation_ok"] is False
+    assert refreshed[f"{tool}_ok"] is False
+    assert refreshed["evidence"]["validation"][f"{tool}_errors"]
+    for key in ("translated_at", "input_fingerprint", "output_sha256", "used_llm"):
+        assert refreshed[key] == original[key]
+
+
+@pytest.mark.parametrize("mode", ["disabled", "syntax", "unavailable"])
+def test_incremental_legacy_checks_respect_skipped_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    from j2py.validate import checks
+
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "Code.java").write_text("public class Code {}")
+    out = tmp_path / "out"
+    args = ["translate", str(source), "-o", str(out), "--no-llm", "--incremental", "--json"]
+    if mode == "disabled":
+        args.append("--no-validate")
+    elif mode == "syntax":
+        args.extend(["--validation-tier", "syntax"])
+    runner = CliRunner()
+    monkeypatch.setattr(checks, "_tool_available", lambda tool: True)
+    monkeypatch.setattr(checks, "_run_ruff", lambda path: (True, []))
+    monkeypatch.setattr(checks, "_run_mypy", lambda path, **kw: (True, []))
+    assert runner.invoke(app, args).exit_code == 0
+    state = out / ".j2py-state.json"
+    legacy = json.loads(state.read_text())
+    entry = legacy["files"]["Code.java"]
+    entry["evidence"].pop("validation_revision", None)
+    entry["confidence"] = 0.37
+    state.write_text(json.dumps(legacy))
+
+    monkeypatch.setattr(checks, "_tool_available", lambda tool: tool != "mypy")
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    item = json.loads(result.output)["files"][0]
+    assert item["skipped"] and item["confidence"] == 0.37
+    if mode != "unavailable":
+        assert json.loads(state.read_text()) == legacy
+        return
+    assert item["validation"]["skipped"] == ["mypy"]
+    # An unavailable tool has supplied no replacement evidence. Retry once installed.
+    monkeypatch.setattr(checks, "_tool_available", lambda tool: True)
+    monkeypatch.setattr(checks, "_run_mypy", lambda path, **kw: (False, []))
+    assert runner.invoke(app, args).exit_code == 1
+
+
+@pytest.mark.parametrize("tool", ["ruff", "mypy"])
+def test_incremental_retries_missing_checker_and_keeps_prior_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    from j2py.validate import checks
+
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "Code.java").write_text("public class Code {}")
+    out = tmp_path / "out"
+    args = ["translate", str(source), "-o", str(out), "--no-llm", "--incremental", "--json"]
+    runner = CliRunner()
+    monkeypatch.setattr(checks, "_tool_available", lambda name: name != tool)
+    monkeypatch.setattr(checks, "_run_ruff", lambda path: (True, []))
+    monkeypatch.setattr(checks, "_run_mypy", lambda path, **kw: (True, []))
+    assert runner.invoke(app, args).exit_code == 0
+
+    def failed_check(path: Path, **kwargs: object) -> tuple[bool, list[str]]:
+        return False, [f"{path / 'Code.py'}:1: error: bad type"]
+
+    monkeypatch.setattr(checks, "_tool_available", lambda name: True)
+    monkeypatch.setattr(checks, f"_run_{tool}", failed_check)
+    failed = runner.invoke(app, args)
+    assert failed.exit_code == 1, failed.output
+    state = out / ".j2py-state.json"
+    legacy = json.loads(state.read_text())
+    evidence = legacy["files"]["Code.java"]["evidence"]
+    evidence.pop("validation_revision", None)
+    if tool == "ruff":
+        evidence["validation"]["ruff_errors"] = []
+    state.write_text(json.dumps(legacy))
+    monkeypatch.setattr(checks, "_tool_available", lambda name: name != tool)
+    missing = runner.invoke(app, args)
+    assert missing.exit_code == 1, missing.output
+    payload, _ = json.JSONDecoder().raw_decode(missing.output)
+    validation = payload["files"][0]["validation"]
+    assert validation["skipped"] == [tool]
+    if tool == "ruff":
+        assert validation["errors"] == ["ruff previously failed without usable diagnostics"]
+    else:
+        assert validation["errors"] == [f"{out / 'Code.py'}:1: error: bad type"]
+    assert json.loads(state.read_text())["files"]["Code.java"]["validation_ok"] is False
+    monkeypatch.setattr(checks, "_tool_available", lambda name: True)
+    monkeypatch.setattr(checks, f"_run_{tool}", lambda path, **kw: (True, []))
+    assert runner.invoke(app, args).exit_code == 0
+
+
+def test_incremental_retries_incomplete_validation_on_unchanged_outputs(tmp_path, monkeypatch):
+    from j2py.validate import checks
+
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "Example.java").write_text("public class Example {}")
+    out = tmp_path / "out"
+    args = ["translate", str(src), "-o", str(out), "--incremental", "--no-llm", "--json"]
+    runner = CliRunner()
+    monkeypatch.setattr(checks, "_run_ruff", lambda path: (True, []))
+    monkeypatch.setattr(checks, "_run_mypy", lambda path, **kw: (False, []))
+    assert runner.invoke(app, args).exit_code == 1
+    monkeypatch.setattr(checks, "_run_mypy", lambda path, **kw: (True, []))
+    retried = runner.invoke(app, args)
+    assert retried.exit_code == 0, retried.output
+    item = json.loads(retried.stdout)["files"][0]
+    assert item["skipped"] and item["validation"]["mypy"]
+
+
 def test_incremental_keeps_review_evidence(tmp_path: Path) -> None:
     source = tmp_path / "src"
     source.mkdir()

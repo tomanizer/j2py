@@ -16,6 +16,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   when an expectation changed (#932).
 
 ### Fixed
+- A cached mypy error can no longer turn into a pass when it names an old
+  temporary directory. j2py rechecks those files without the cache and reports
+  incomplete validation if it cannot account for a checker failure. Incremental
+  runs refresh affected checks on unchanged generated Python (#965).
 - Building the 0.11.0 candidate from a checkout with a shared uv cache now
   excludes cached sources and unrelated nested projects. The distribution
   check rejects unexpected roots and nested `.uv-cache` directories (#940).

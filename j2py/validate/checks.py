@@ -5,9 +5,11 @@ from __future__ import annotations
 import ast
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,9 +36,13 @@ class ValidationResult:
     mypy_available: bool = True
     ruff_skipped_reason: str | None = None
     mypy_skipped_reason: str | None = None
+    incomplete: bool = False
 
     @property
     def ok(self) -> bool:
+        # An unavailable tool cannot clear previously recorded failures.
+        if self.incomplete or self.syntax_errors or self.ruff_errors or self.mypy_errors:
+            return False
         ruff_ok = self.ruff_ok or self.ruff_skipped_reason is not None
         mypy_ok = self.mypy_ok or self.mypy_skipped_reason is not None
         return self.syntax_ok and ruff_ok and mypy_ok
@@ -86,41 +92,18 @@ def validate_source(
 ) -> ValidationResult:
     """Run all validation checks on Python source text."""
     p = path or Path("<string>")
-    result = ValidationResult(path=p, tier=tier)
-
-    # 1. Syntax check (fast, no subprocess)
-    try:
-        ast.parse(source)
-        result.syntax_ok = True
-    except SyntaxError as e:
-        result.syntax_errors.append(f"SyntaxError: {e}")
-
-    if not result.syntax_ok:
-        return result  # no point running further checks
-    _mark_tier_skips(result, tier)
-    if tier == "syntax":
+    result = _syntax_validation_result(source, p, tier=tier)
+    if not result.syntax_ok or tier == "syntax":
         return result
 
-    # 2. Write to a temp file for tool-based checks
     import tempfile
 
-    with tempfile.NamedTemporaryFile(suffix=".py", mode="w", delete=False) as f:
+    with tempfile.NamedTemporaryFile(suffix=".py", mode="w", encoding="utf-8", delete=False) as f:
         f.write(source)
         tmp = Path(f.name)
 
     try:
-        result.ruff_available = _tool_available("ruff")
-        result.mypy_available = _tool_available("mypy")
-        if tier in {"lint", "full"} and result.ruff_available:
-            result.ruff_ok, ruff_errors = _run_ruff(tmp)
-            result.ruff_errors = [err.replace(str(tmp), str(p)) for err in ruff_errors]
-        else:
-            result.ruff_skipped_reason = result.ruff_skipped_reason or "unavailable"
-        if tier == "full" and result.mypy_available:
-            result.mypy_ok, mypy_errors = _run_mypy(tmp, use_daemon=use_mypy_daemon)
-            result.mypy_errors = [err.replace(str(tmp), str(p)) for err in mypy_errors]
-        else:
-            result.mypy_skipped_reason = result.mypy_skipped_reason or "unavailable"
+        _validate_tools(tmp, {tmp: p}, {p: result}, tier, use_mypy_daemon)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -133,7 +116,7 @@ def validate_directory(
     tier: ValidationTier = "full",
     use_mypy_daemon: bool | None = None,
 ) -> dict[Path, ValidationResult]:
-    """Run validation for many translated Python files with one ruff and one mypy call."""
+    """Batch validation, with one uncached recheck for stale mypy paths."""
     results = {
         path: _syntax_validation_result(source, path, tier=tier) for path, source in files.items()
     }
@@ -143,9 +126,6 @@ def validate_directory(
 
     import tempfile
 
-    ruff_available = tier in {"lint", "full"} and _tool_available("ruff")
-    mypy_available = tier == "full" and _tool_available("mypy")
-
     relative_paths = _relative_validation_paths(syntax_ok_files.keys())
     with tempfile.TemporaryDirectory() as tmpdir:
         temp_root = Path(tmpdir)
@@ -153,31 +133,50 @@ def validate_directory(
         for original_path, source in syntax_ok_files.items():
             temp_path = temp_root / relative_paths[original_path]
             temp_path.parent.mkdir(parents=True, exist_ok=True)
-            temp_path.write_text(source)
+            # A case-insensitive filesystem can alias distinct input paths.
+            with temp_path.open("x", encoding="utf-8") as staged:
+                staged.write(source)
             temp_to_original[temp_path] = original_path
 
-        ruff_errors = _run_ruff(temp_root)[1] if ruff_available else []
-        mypy_errors = _run_mypy(temp_root, use_daemon=use_mypy_daemon)[1] if mypy_available else []
+        _validate_tools(temp_root, temp_to_original, results, tier, use_mypy_daemon)
+    return results
 
-    ruff_by_path = _errors_by_original_path(ruff_errors, temp_to_original)
-    mypy_by_path = _errors_by_original_path(mypy_errors, temp_to_original)
 
-    for path in syntax_ok_files:
+def _validate_tools(
+    target: Path,
+    temp_to_original: dict[Path, Path],
+    results: dict[Path, ValidationResult],
+    tier: ValidationTier,
+    use_mypy_daemon: bool | None,
+) -> None:
+    ruff_available = _tool_available("ruff")
+    mypy_available = tier == "full" and _tool_available("mypy")
+    ruff_by_path: dict[Path, list[str]] = {}
+    mypy_by_path: dict[Path, list[str]] = {}
+    ruff_incomplete = mypy_incomplete = False
+    if ruff_available:
+        ruff_by_path, ruff_incomplete = _checked_errors(
+            "ruff", target, temp_to_original, _run_ruff(target)
+        )
+    if mypy_available:
+        outcome = _run_mypy(target, use_daemon=use_mypy_daemon)
+        mypy_by_path, mypy_incomplete = _checked_errors("mypy", target, temp_to_original, outcome)
+
+    for path in temp_to_original.values():
         result = results[path]
+        result.incomplete = ruff_incomplete or mypy_incomplete
         result.ruff_available = ruff_available
         result.mypy_available = mypy_available
         result.ruff_errors = ruff_by_path.get(path, [])
         result.mypy_errors = mypy_by_path.get(path, [])
-        if tier in {"lint", "full"} and ruff_available:
+        if ruff_available:
             result.ruff_ok = not result.ruff_errors
         else:
             result.ruff_skipped_reason = result.ruff_skipped_reason or "unavailable"
-        if tier == "full" and mypy_available:
+        if mypy_available:
             result.mypy_ok = not result.mypy_errors
         else:
             result.mypy_skipped_reason = result.mypy_skipped_reason or "unavailable"
-
-    return results
 
 
 def validate_file(
@@ -217,7 +216,10 @@ def _relative_validation_paths(paths: Iterable[Path]) -> dict[Path, Path]:
     path_list = list(paths)
     if not path_list:
         return {}
-    absolute_paths = [path if path.is_absolute() else Path.cwd() / path for path in path_list]
+    # Normalize '..' before staging, without following links in user output paths.
+    absolute_paths = [Path(os.path.abspath(path)) for path in path_list]
+    if len(set(absolute_paths)) != len(absolute_paths):
+        raise ValueError("Two validation inputs refer to the same file")
     common_parent = Path(os.path.commonpath([str(path.parent) for path in absolute_paths]))
     return {
         original_path: absolute_path.relative_to(common_parent)
@@ -225,26 +227,93 @@ def _relative_validation_paths(paths: Iterable[Path]) -> dict[Path, Path]:
     }
 
 
+def _checked_errors(
+    tool: str,
+    target: Path,
+    temp_to_original: dict[Path, Path],
+    outcome: tuple[bool, list[str]],
+) -> tuple[dict[Path, list[str]], bool]:
+    """Return the per-file errors and whether the checker left any file unverified."""
+    ok, errors = outcome
+    mapped = _errors_by_original_path(errors, temp_to_original)
+    if sum(map(len, mapped.values())) == len(errors) and (ok or errors):
+        return mapped, False
+
+    if (
+        tool == "mypy"
+        and target.is_dir()
+        and errors
+        and all(": error:" in error for error in errors)
+    ):
+        # A warm cache can replay diagnostics from a deleted temporary directory.
+        # Only a new check on these exact inputs can disambiguate same-named files.
+        retry_ok, fresh = _run_plain_mypy(target, uncached=True)
+        rechecked = _errors_by_original_path(fresh, temp_to_original)
+        if (
+            not retry_ok
+            and sum(map(len, rechecked.values())) == len(fresh)
+            and _mypy_diagnostics(errors, target) <= _mypy_diagnostics(fresh, target)
+            and all(Counter(mapped[p]) <= Counter(rechecked[p]) for p in mapped)
+        ):
+            return rechecked, False
+        for path, messages in rechecked.items():
+            mapped[path].extend(message for message in messages if message not in mapped[path])
+
+    # Never leak checker stderr, configuration details or obsolete temporary paths.
+    if errors and errors[-1].endswith(" did not complete"):
+        reason = "checker did not complete"
+    else:
+        reason = "unattributed diagnostics" if errors else "no usable diagnostics"
+    for path in mapped:
+        mapped[path].append(f"{path}: {tool} validation incomplete ({reason})")
+    return mapped, True
+
+
+def _mypy_diagnostics(errors: list[str], target: Path) -> Counter[tuple[Path, str]]:
+    """Ignore only the temporary root name. Preserve packages, positions and counts."""
+    counts: Counter[tuple[Path, str]] = Counter()
+    cwd = Path.cwd()
+    for error in errors:
+        location, _, message = error.partition(": error:")
+        path = cwd / location
+        if path.is_relative_to(target.parent):
+            # Cached mypy results name a sibling of the current temporary directory.
+            path = Path(*path.relative_to(target.parent).parts[1:])
+        counts[path, message] += 1
+    return counts
+
+
 def _errors_by_original_path(
     errors: list[str],
     temp_to_original: dict[Path, Path],
 ) -> dict[Path, list[str]]:
     by_path: dict[Path, list[str]] = {path: [] for path in temp_to_original.values()}
+    if not errors:
+        return by_path
+    cwd = Path.cwd()
     for error in errors:
-        for temp_path, original_path in temp_to_original.items():
-            temp_prefix = str(temp_path)
-            if error.startswith(temp_prefix):
-                remaining = error[len(temp_prefix) :]
-                if not remaining or remaining.startswith(":"):
-                    by_path[original_path].append(f"{original_path}{remaining}")
-                    break
+        # Ruff can abbreviate paths beneath cwd. Only match exact staged files,
+        # including the whole package path. Never follow a reported path on disk.
+        name = re.split(r":(?=\d+:| error:)", error, maxsplit=1)[0]
+        original = temp_to_original.get(cwd / name)
+        if original is not None:
+            by_path[original].append(f"{original}{error[len(name) :]}")
     return by_path
 
 
+def _checker_output(command: list[str], *, mypy: bool = False) -> tuple[int, list[str]]:
+    try:
+        proc = subprocess.run(
+            command, env=_mypy_environment() if mypy else None, capture_output=True, text=True
+        )
+    except OSError:
+        return 2, []
+    return proc.returncode, proc.stdout.splitlines() + proc.stderr.splitlines()
+
+
 def _run_ruff(path: Path) -> tuple[bool, list[str]]:
-    # --select E,F: check real errors (syntax/undefined-name) but skip style/isort rules
-    # --isolated: ignore any project ruff.toml so we apply the same rules everywhere
-    proc = subprocess.run(
+    # --isolated ignores user configuration. Concise findings include a row and column.
+    status, output = _checker_output(
         [
             sys.executable,
             "-m",
@@ -255,13 +324,12 @@ def _run_ruff(path: Path) -> tuple[bool, list[str]]:
             "--isolated",
             "--output-format=concise",
             str(path),
-        ],
-        capture_output=True,
-        text=True,
+        ]
     )
-    output = proc.stdout + proc.stderr
-    errors = [line for line in output.splitlines() if ": E" in line or ": F" in line]
-    return proc.returncode == 0, errors
+    errors = [line for line in output if re.search(r":\d+:\d+: ", line)]
+    if status not in (0, 1):
+        errors.append("ruff did not complete")
+    return status == 0, errors
 
 
 def _run_mypy(path: Path, *, use_daemon: bool | None = None) -> tuple[bool, list[str]]:
@@ -288,33 +356,23 @@ def _mypy_environment() -> dict[str, str]:
     return {**os.environ, "MYPYPATH": os.pathsep.join(paths)}
 
 
-def _run_plain_mypy(path: Path) -> tuple[bool, list[str]]:
-    proc = subprocess.run(
-        [sys.executable, "-m", "mypy", "--ignore-missing-imports", "--no-error-summary", str(path)],
-        env=_mypy_environment(),
-        capture_output=True,
-        text=True,
-    )
-    errors = [line for line in proc.stdout.splitlines() if ": error:" in line]
-    return proc.returncode == 0, errors
+def _run_plain_mypy(path: Path, *, uncached: bool = False) -> tuple[bool, list[str]]:
+    command = [sys.executable, "-m", "mypy", "--ignore-missing-imports", "--no-error-summary"]
+    if uncached:
+        command.extend(["--no-incremental", "--cache-dir", os.devnull])
+    status, output = _checker_output([*command, str(path)], mypy=True)
+    errors = [line for line in output if ": error:" in line]
+    if status not in (0, 1):
+        errors.append("mypy did not complete")
+    return status == 0, errors
 
 
 def _run_dmypy(path: Path) -> tuple[bool, list[str]]:
-    proc = subprocess.run(
-        [
-            "dmypy",
-            "run",
-            "--",
-            "--ignore-missing-imports",
-            "--no-error-summary",
-            str(path),
-        ],
-        env=_mypy_environment(),
-        capture_output=True,
-        text=True,
+    status, output = _checker_output(
+        ["dmypy", "run", "--", "--ignore-missing-imports", "--no-error-summary", str(path)],
+        mypy=True,
     )
-    output = proc.stdout + proc.stderr
-    errors = [
-        line for line in output.splitlines() if ": error:" in line and not line.startswith("dmypy:")
-    ]
-    return proc.returncode == 0, errors
+    errors = [line for line in output if ": error:" in line and not line.startswith("dmypy:")]
+    if status not in (0, 1) and errors:
+        errors.append("dmypy did not complete")
+    return status == 0, errors

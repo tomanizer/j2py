@@ -59,6 +59,15 @@ trust. Set `J2PY_VALIDATE_DAEMON=1` or `validation_use_mypy_daemon = true` to tr
 `dmypy run` for full-tier mypy checks; j2py falls back to plain mypy if the daemon is not
 available or fails without normal diagnostics.
 
+If mypy reports errors against an earlier temporary directory, j2py rechecks the
+same batch once without reading or writing the mypy cache. When a failed checker
+cannot identify every affected file, the batch shows incomplete validation and
+exits non-zero. Files with syntax errors keep their separate diagnostics. An
+incremental run can refresh checks saved by older versions while still skipping
+translation. It retries incomplete checks and checks whose tools were missing.
+A missing checker cannot clear a previous failure. Checks on generated Python do
+not apply to subsequent manual edits.
+
 LLM review is a second-opinion audit pass, not a repair pass. It can run even when
 translation used `--no-llm`, and it can review full-confidence files. Review findings are
 reported separately from rule-layer diagnostics and do not change generated Python,

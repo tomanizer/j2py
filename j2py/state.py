@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from j2py.pipeline import TranslationResult
 
+# Older directory checks could lose a tool failure when its paths did not match.
+VALIDATION_REVISION = "2"
 STATE_FILE_NAME = ".j2py-state.json"
 STATE_VERSION = "0.4.0"
 
@@ -41,6 +43,13 @@ class StateEntry:
     @property
     def semantic_warning_count(self) -> int | None:
         return len(self.evidence["warnings"]) if self.evidence else None
+
+    @property
+    def needs_validation_refresh(self) -> bool:
+        if not self.evidence or self.evidence.get("validation_revision") == VALIDATION_REVISION:
+            return False
+        checks = self.evidence.get("validation")
+        return checks is not None and checks.get("tier") != "syntax"
 
 
 def state_path(output_root: Path) -> Path:
@@ -171,12 +180,34 @@ def entry_from_result(
     *,
     source_root: Path,
     output_root: Path,
+    previous: StateEntry | None = None,
 ) -> StateEntry:
     validation = result.validation
     diagnostics = result.diagnostics
     checks = asdict(validation) if validation else None
     if checks is not None:
         checks.pop("path")
+        checks.pop("incomplete")  # Persist retry eligibility outside the checker payload.
+    retry = validation and (validation.incomplete or validation.skipped_unavailable)
+    revision = None if retry else VALIDATION_REVISION
+    if result.skipped and previous is not None:
+        if validation is None or not previous.needs_validation_refresh:
+            return previous
+        # Only validation changed. Keep the original generation and review provenance.
+        assert previous.evidence is not None
+        return replace(
+            previous,
+            evidence={
+                **previous.evidence,
+                "validation": checks,
+                "validation_revision": revision,
+            },
+            confidence=result.confidence,
+            validation_ok=validation.ok,
+            syntax_ok=validation.syntax_ok,
+            mypy_ok=validation.mypy_ok,
+            ruff_ok=validation.ruff_ok,
+        )
     output = result.output_path or result.source_path.with_suffix(".py")
     return StateEntry(
         source_path=source_key(result.source_path, source_root),
@@ -189,6 +220,7 @@ def entry_from_result(
             "warnings": [asdict(w) for w in diagnostics.warnings] if diagnostics else [],
             "unhandled": [asdict(u) for u in diagnostics.unhandled] if diagnostics else [],
             "validation": checks,
+            "validation_revision": revision,
             "structure": asdict(result.structural_verification)
             if result.structural_verification
             else None,

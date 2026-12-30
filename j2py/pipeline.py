@@ -477,17 +477,38 @@ def _surface_confidence(
     return confidence
 
 
-def _refresh_result_confidence(result: TranslationResult) -> None:
-    """Recompute surfaced confidence after late validation or verification updates."""
+def _retained_checker_errors(
+    tool: str, errors: list[str], passed: bool, skipped: str | None
+) -> list[str]:
+    if errors or passed or skipped is not None:
+        return errors
+    return [f"{tool} previously failed without usable diagnostics"]
+
+
+def _refresh_result_validation(result: TranslationResult, validation: ValidationResult) -> None:
+    """Update the checks and confidence without clearing failures on a skipped check."""
+    old = result.validation
+    if result.skipped and old is not None and old.syntax_ok:
+        if validation.ruff_skipped_reason == "unavailable":
+            validation.ruff_errors = _retained_checker_errors(
+                "ruff", old.ruff_errors, old.ruff_ok, old.ruff_skipped_reason
+            )
+        if validation.mypy_skipped_reason == "unavailable":
+            validation.mypy_errors = _retained_checker_errors(
+                "mypy", old.mypy_errors, old.mypy_ok, old.mypy_skipped_reason
+            )
+    result.validation = validation
     if result.diagnostics is None:
         return
-    result.confidence = _surface_confidence(
+    confidence = _surface_confidence(
         rule_coverage=result.diagnostics.coverage,
         parse_ok=result.parse_ok,
         diagnostics=result.diagnostics,
         validation=result.validation,
         structural_verification=result.structural_verification,
     )
+    # Rechecking a file supplies no new translation or review evidence.
+    result.confidence = min(confidence, result.confidence) if result.skipped else confidence
 
 
 def _syntax_errors(source: str, filename: str = "<string>") -> list[str]:
@@ -665,15 +686,21 @@ def translate_directory(
             {
                 result.output_path: result.python_source
                 for result in results
-                if result.output_path is not None and not result.skipped
+                if result.output_path is not None
+                and (
+                    not result.skipped
+                    or (
+                        result.validation is not None
+                        and skip_entries[result.source_path].needs_validation_refresh
+                    )
+                )
             },
             tier=validation_tier,
             use_mypy_daemon=effective_validation_use_mypy_daemon,
         )
         for result in results:
             if result.output_path is not None and result.output_path in validation_results:
-                result.validation = validation_results[result.output_path]
-                _refresh_result_confidence(result)
+                _refresh_result_validation(result, validation_results[result.output_path])
 
     for result in results:
         result.input_fingerprint = fingerprint

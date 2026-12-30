@@ -360,14 +360,12 @@ def refresh_directory_state(
     entries = {}
     for result in batch.files:
         key = source_key(result.source_path, source_root)
-        if result.skipped and key in previous_entries:
-            entries[key] = previous_entries[key]
-        else:
-            entries[key] = entry_from_result(
-                result,
-                source_root=source_root,
-                output_root=output_root,
-            )
+        entries[key] = entry_from_result(
+            result,
+            source_root=source_root,
+            output_root=output_root,
+            previous=previous_entries.get(key),
+        )
     active = {output_root / entry.output_path for entry in entries.values()}
     save_state(output_root, entries, stale=stale_outputs(output_root, active))
 
