@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Never, cast
 
 import typer
 from rich.progress import Progress, SpinnerColumn, TextColumn
@@ -105,7 +109,9 @@ def translate(
         None, "--remove-stale", help="Remove one unchanged stale Python output by relative path."
     ),
     overwrite_edits: bool = typer.Option(
-        False, "--overwrite-edits", help="Allow incremental regeneration over edited Python files."
+        False,
+        "--overwrite-edits",
+        help="Allow discarding edits in every file scheduled for incremental regeneration.",
     ),
     workers: int | None = typer.Option(
         None,
@@ -264,19 +270,36 @@ def _translate_single(
         raise typer.Exit(code=1)
 
 
+@dataclass(frozen=True)
+class _RuntimeUpdate:
+    """A generation to write, or just the trusted digest of an unchanged helper."""
+
+    content: bytes | None = None
+    digest: str | None = None
+
+    def write(self, output_root: Path, *, quiet: bool = False) -> None:
+        from j2py.state import RUNTIME_FILE_NAME, replace_generated_file
+
+        if self.content is None:
+            return
+        path = output_root / RUNTIME_FILE_NAME
+        replace_generated_file(path, self.content)
+        if not quiet:
+            console.print(f"[green]Written:[/green] {path} (j2py runtime helpers)")
+
+
+def _runtime_update(sources: Iterable[str]) -> _RuntimeUpdate:
+    from j2py.translate.runtime import imports_runtime, runtime_module_source
+
+    if not any(imports_runtime(source) for source in sources):
+        return _RuntimeUpdate()
+    content = runtime_module_source().encode("utf-8")
+    return _RuntimeUpdate(content, hashlib.sha256(content).hexdigest())
+
+
 def emit_runtime_module(output_root: Path, sources: list[str], *, quiet: bool = False) -> None:
     """Vendor j2py_runtime.py next to translated output when runtime helpers are used."""
-    from j2py.translate.runtime import (
-        RUNTIME_MODULE_NAME,
-        runtime_module_source,
-    )
-
-    if not any(f"from {RUNTIME_MODULE_NAME} import " in source for source in sources):
-        return
-    runtime_path = output_root / f"{RUNTIME_MODULE_NAME}.py"
-    runtime_path.write_text(runtime_module_source(), encoding="utf-8", newline="")
-    if not quiet:
-        console.print(f"[green]Written:[/green] {runtime_path} (j2py runtime helpers)")
+    _runtime_update(sources).write(output_root, quiet=quiet)
 
 
 def write_translation_result(
@@ -293,50 +316,152 @@ def write_translation_result(
         write_wiring_metadata_sidecar(result)
 
 
+def _check_incremental_reports(
+    output: Path,
+    active: set[Path],
+    reports: Iterable[Path | None],
+    *,
+    dry_run: bool,
+    json_output: bool,
+) -> None:
+    """Reserve generated paths even for skipped classes and review-only previews."""
+    from j2py.state import (
+        RUNTIME_FILE_NAME,
+        STATE_FILE_NAME,
+        output_key,
+        read_state_manifest,
+        safe_output,
+    )
+
+    if dry_run and read_state_manifest(output) is None:
+        _stop_directory_write(
+            "Invalid or linked translation state.", [STATE_FILE_NAME], json_output
+        )
+    destinations = [path for path in reports if path is not None]
+    if not destinations:
+        return
+
+    # Compare canonical names too. A new caller or helper may have no inode yet.
+    root = Path(os.path.abspath(output))
+    canonical = output.resolve()
+    names = {STATE_FILE_NAME, RUNTIME_FILE_NAME, *(output_key(p, output) for p in active)}
+    protected = {Path(str(canonical / name).casefold()) for name in names}
+    conflicts = []
+    for report in destinations:
+        path = Path(os.path.abspath(report))
+        # Outside the output tree check each directory below the top-level
+        # location (e.g. /tmp is itself a system link on macOS).
+        base = root if path.is_relative_to(root) else Path(*path.parent.parts[:2])
+        try:
+            if safe_output(path, base):
+                resolved = path.resolve()
+                target = Path(str(resolved).casefold())
+                if report.resolve() == resolved and not any(
+                    target.is_relative_to(item) or item.is_relative_to(target) for item in protected
+                ):
+                    continue
+        except (OSError, RuntimeError):
+            pass  # An unresolved alias cannot establish a separate destination.
+        conflicts.append(output_key(path, root))
+    if conflicts:
+        _stop_directory_write(
+            "Choose separate, unlinked report files away from generated Python and state.",
+            sorted(conflicts),
+            json_output,
+        )
+
+
+def _stop_directory_write(message: str, paths: list[str], json_output: bool) -> Never:
+    if json_output:
+        typer.echo(json.dumps({"error": message, "conflicts": paths}))
+    else:
+        typer.echo(message)
+        for conflict in paths:
+            typer.echo(f"  {conflict}")
+    raise typer.Exit(code=1)
+
+
 def check_incremental_outputs(
     batch: DirectoryTranslationResult,
     source_root: Path,
     output_root: Path,
     *,
+    protect_edits: bool = True,
     json_output: bool = False,
-) -> None:
+) -> _RuntimeUpdate:
     """Check the entire write set before replacing any translated file or state."""
-    from j2py.state import load_state, output_key, sha256_file, source_key
-    from j2py.translate.runtime import RUNTIME_MODULE_NAME, runtime_module_source
+    from j2py.state import (
+        RUNTIME_FILE_NAME,
+        STATE_FILE_NAME,
+        load_state,
+        output_key,
+        runtime_digest,
+        safe_output,
+        sha256_file,
+        source_key,
+    )
 
-    entries = load_state(output_root)
-    conflicts = []
+    unsafe: set[str] = set()
+    conflicts: set[str] = set()
+    try:
+        previous = runtime_digest(output_root)
+    except ValueError:
+        unsafe.add(STATE_FILE_NAME)
+        previous = None
+    runtime = _runtime_update(result.python_source for result in batch.files)
+    entries = load_state(output_root) if protect_edits else {}
     for result in batch.files:
         path = result.output_path
-        if result.skipped or path is None or not path.exists():
+        if path is None:
+            continue
+        key = output_key(path, output_root)
+        if key.casefold() == RUNTIME_FILE_NAME and (
+            runtime.content is not None or previous is not None
+        ):
+            unsafe.add(key)
+        if result.skipped:
+            continue
+        if not safe_output(path, output_root):
+            unsafe.add(key)
+            continue
+        if not protect_edits or not path.exists():
             continue
         entry = entries.get(source_key(result.source_path, source_root))
-        key = output_key(path, output_root)
-        # An untracked file or legacy entry has no trusted generation baseline.
         if entry is None or entry.output_path != key or entry.output_sha256 != sha256_file(path):
-            conflicts.append(key)
+            conflicts.add(key)
 
-    runtime = output_root / f"{RUNTIME_MODULE_NAME}.py"
-    if (
-        runtime.exists()
-        and any(f"from {RUNTIME_MODULE_NAME} import " in r.python_source for r in batch.files)
-        and runtime.read_bytes() != runtime_module_source().encode("utf-8")
-    ):
-        conflicts.append(runtime.name)
-    if not conflicts:
-        return
+    helper = output_root / RUNTIME_FILE_NAME
+    if not safe_output(helper, output_root):
+        if runtime.content is not None:
+            unsafe.add(helper.name)
+    elif helper.exists() and (runtime.content is not None or previous is not None):
+        current = sha256_file(helper)
+        # Unused helpers stay on disk. A skipped run must never promote local edits
+        # to a new generation, even when they happen to match the packaged helper.
+        if runtime.content is None or (protect_edits and current == runtime.digest):
+            runtime = _RuntimeUpdate(digest=previous if current == previous else None)
+        elif protect_edits and current != previous:
+            conflicts.add(helper.name)
 
+    if not unsafe and not conflicts:
+        return runtime
+    paths = sorted(unsafe | conflicts)
     message = (
-        "Incremental write stopped. Review edited or untracked files, then rerun "
-        "translate --incremental with --overwrite-edits to replace them."
+        "Directory write stopped. Translate into a fresh output directory, compare both "
+        "trees, carry over reviewed edits and test the callers with the new runtime. "
     )
-    if json_output:
-        typer.echo(json.dumps({"error": message, "conflicts": sorted(conflicts)}))
+    if STATE_FILE_NAME in unsafe:
+        message += "Invalid or linked translation state. Check the state file before retrying."
+    elif unsafe:
+        message += "Resolve unsafe or conflicting paths before retrying."
     else:
-        typer.echo(message)
-        for conflict in sorted(conflicts):
-            typer.echo(f"  {conflict}")
-    raise typer.Exit(code=1)
+        message += (
+            "Back up edits. First run translate --incremental without --overwrite-edits "
+            "with the same options and --validation-tier (watch defaults to lint, translate "
+            "to full). Adding --overwrite-edits can discard edits in every file scheduled "
+            "for regeneration on that run, including files missing from this list."
+        )
+    _stop_directory_write(message, paths, json_output)
 
 
 def write_directory_translation_results(
@@ -353,6 +478,7 @@ def refresh_directory_state(
     *,
     source_root: Path,
     output_root: Path,
+    runtime_sha256: str | None,
 ) -> None:
     from j2py.state import entry_from_result, load_state, save_state, source_key, stale_outputs
 
@@ -369,7 +495,12 @@ def refresh_directory_state(
                 output_root=output_root,
             )
     active = {output_root / entry.output_path for entry in entries.values()}
-    save_state(output_root, entries, stale=stale_outputs(output_root, active))
+    save_state(
+        output_root,
+        entries,
+        stale=stale_outputs(output_root, active),
+        runtime_sha256=runtime_sha256,
+    )
 
 
 def write_review_report(path: Path, results: list[TranslationResult]) -> None:
@@ -442,14 +573,28 @@ def _translate_dir(
     active = {r.output_path for r in batch.files if r.output_path is not None}
     stale = stale_outputs(output, active) if incremental else {}
     statuses = {key: stale_status(output, key, digest) for key, digest in stale.items()}
+    if incremental:
+        _check_incremental_reports(
+            output,
+            active | {output / key for key in stale},
+            (review_report,) if dry_run else (report, dashboard, review_report),
+            dry_run=dry_run,
+            json_output=json_output,
+        )
     if remove_stale is not None and statuses.get(remove_stale) != "clean":
         message = "Removal requires a clean, previously generated stale Python path."
         typer.echo(
             json.dumps({"error": message, "stale_outputs": statuses}) if json_output else message
         )
         raise typer.Exit(code=1)
-    if incremental and not overwrite_edits and not dry_run:
-        check_incremental_outputs(batch, source, output, json_output=json_output)
+    if not dry_run:
+        runtime = check_incremental_outputs(
+            batch,
+            source,
+            output,
+            protect_edits=incremental and not overwrite_edits,
+            json_output=json_output,
+        )
     if json_output:
         payload = directory_payload(batch)
         if incremental:
@@ -471,6 +616,7 @@ def _translate_dir(
 
     if not dry_run:
         output.mkdir(parents=True, exist_ok=True)
+        runtime.write(output, quiet=json_output)
 
     if json_output:
         if not dry_run:
@@ -491,11 +637,6 @@ def _translate_dir(
                 progress.advance(task)
 
     if not dry_run:
-        emit_runtime_module(
-            output,
-            [result.python_source for result in batch.files],
-            quiet=json_output,
-        )
         if remove_stale is not None and not any(
             result_has_blocking_issues(r, validate=validate) for r in batch.files
         ):
@@ -503,7 +644,9 @@ def _translate_dir(
                 typer.echo("Stale file changed during translation. Removal cancelled.", err=True)
                 raise typer.Exit(code=1)
             (output / remove_stale).unlink()
-        refresh_directory_state(batch, source_root=source, output_root=output)
+        refresh_directory_state(
+            batch, source_root=source, output_root=output, runtime_sha256=runtime.digest
+        )
         if report is not None:
             from j2py.reporting.report import write_translation_report
 

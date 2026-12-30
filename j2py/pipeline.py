@@ -877,7 +877,7 @@ def _incremental_skip_entries(
     previous: dict[str, StateEntry],
     fingerprint: str,
 ) -> dict[Path, StateEntry]:
-    from j2py.state import sha256_file, source_key
+    from j2py.state import safe_output, sha256_file, source_key
 
     unchanged: dict[Path, StateEntry] = {}
     for path in java_files:
@@ -888,6 +888,7 @@ def _incremental_skip_entries(
             entry is None
             or not entry.evidence
             or entry.input_fingerprint != fingerprint
+            or not safe_output(output_path, output_root)
             or not output_path.exists()
         ):
             continue
