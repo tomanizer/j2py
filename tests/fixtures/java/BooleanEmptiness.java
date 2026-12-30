@@ -3,6 +3,16 @@ import java.util.Map;
 import java.util.Set;
 
 public final class BooleanEmptiness {
+    private String _snapshotInfo;
+
+    public boolean hasSnapshot() {
+        return _snapshotInfo != null && !_snapshotInfo.isEmpty();
+    }
+
+    public static boolean empty(String text) {
+        return text.isEmpty();
+    }
+
     public static boolean snapshot(String text) {
         return text != null && !text.isEmpty();
     }

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
@@ -22,7 +24,9 @@ from j2py.translate.rules.literals import java_string_literal_value
 from j2py.translate.rules.naming import translate_field_name
 
 
-def _translate_binary_expression(node: JavaNode, ctx: TranslationContext) -> str:
+def _translate_binary_expression(
+    node: JavaNode, ctx: TranslationContext, *, return_indent: str | None = None
+) -> str:
     f_string = _translate_string_concat(node, ctx)
     if f_string is not None:
         return f_string
@@ -67,6 +71,13 @@ def _translate_binary_expression(node: JavaNode, ctx: TranslationContext) -> str
                 return _conditional_value(ctx, left, "True", right, before_right, before_right)
             left = _save_before(left, ctx, before_right)
         expression = f"{left} {binary_operator} {right}"
+        if (
+            return_indent is not None
+            and operator_text in {"&&", "||"}
+            and len(f"{return_indent}return {expression}") > 88
+        ):
+            pad = return_indent + "    "
+            return f"(\n{pad}{left}\n{pad}{binary_operator} {right}\n{return_indent})"
         if operator_text in {"+", "-", "*"}:
             width = java_integral_width(node, ctx)
             if width:
@@ -150,12 +161,12 @@ def _translate_binary_operand(
         return _desugar_embedded_assign(inner, ctx)
     if node.type != "parenthesized_expression" or len(node.named_children) != 1:
         expression = translate_expression(node, ctx)
-        if _binary_operand_needs_parentheses(parent_operator, node):
+        if _binary_operand_needs_parentheses(parent_operator, node, expression):
             return f"({expression})"
         return expression
     # Parenthesized non-assignment: decide whether to keep parens for precedence.
     expression = translate_expression(inner, ctx)
-    if _binary_operand_needs_parentheses(parent_operator, inner):
+    if _binary_operand_needs_parentheses(parent_operator, inner, expression):
         return f"({expression})"
     if inner.type in {"switch_expression", "ternary_expression"}:
         return f"({expression})"
@@ -172,12 +183,23 @@ def _translate_binary_operand(
     return expression
 
 
-def _binary_operand_needs_parentheses(parent_operator: str, node: JavaNode) -> bool:
+def _binary_operand_needs_parentheses(
+    parent_operator: str, node: JavaNode, expression: str
+) -> bool:
     if parent_operator not in {"&", "|", "^", "==", "!="}:
         return False
     # Python's `not` binds below both comparisons and bitwise operators.
     if node.type == "unary_expression" and node.text.startswith("!"):
         return True
+    # A method such as equals or contains can itself become a Python comparison.
+    if node.type == "method_invocation":
+        try:
+            parsed = ast.parse(expression, mode="eval").body
+        except SyntaxError:
+            return True
+        return isinstance(parsed, ast.Compare | ast.BoolOp | ast.IfExp) or (
+            isinstance(parsed, ast.UnaryOp) and isinstance(parsed.op, ast.Not)
+        )
     # A comparison is a boolean operand in Java. Python would either chain it
     # with another comparison or evaluate a neighboring bitwise operator first.
     parts = _binary_parts(node)

@@ -6,6 +6,19 @@ from j2py_runtime import _j2py_is_empty
 class BooleanEmptiness:
     # final
 
+    def __init__(self) -> None:
+        self._snapshot_info: str | None = None
+
+    def has_snapshot(self) -> bool:
+        return (
+            self._snapshot_info is not None
+            and not _j2py_is_empty(self._snapshot_info)
+        )
+
+    @staticmethod
+    def empty(text: str) -> bool:
+        return _j2py_is_empty(text)
+
     @staticmethod
     def snapshot(text: str) -> bool:
         return text is not None and not _j2py_is_empty(text)

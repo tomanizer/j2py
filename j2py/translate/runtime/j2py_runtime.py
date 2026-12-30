@@ -30,7 +30,7 @@ import inspect
 import threading
 import weakref
 from collections.abc import Callable, Iterable, Iterator, MutableSet, Sequence, Sized
-from typing import Any, ClassVar, Generic, NoReturn, Protocol, TypeGuard, TypeVar, cast
+from typing import Any, ClassVar, Generic, NoReturn, Protocol, TypeGuard, TypeVar, cast, overload
 
 _T_contra = TypeVar("_T_contra", contravariant=True)
 _T = TypeVar("_T")
@@ -129,6 +129,11 @@ class Optional(Generic[_T]):
     @staticmethod
     def of_nullable(value: _T | None) -> Optional[_T]:
         return Optional(value)
+
+    def is_empty(self) -> bool:
+        return self._value is None
+
+    isEmpty = is_empty
 
     def if_present(self, consumer: Callable[[_T], Any]) -> None:
         if self._value is not None:
@@ -247,8 +252,13 @@ class ObjectName:
 class StringBuilder:
     """Small stand-in for high-frequency ``java.lang.StringBuilder`` usage."""
 
-    def __init__(self, _capacity: int = 0) -> None:
-        self._parts: list[str] = []
+    def __init__(self, _capacity: int | str | StringBuilder = 0) -> None:
+        self._parts: list[str] = [] if isinstance(_capacity, int) else [str(_capacity)]
+
+    def is_empty(self) -> bool:
+        return not any(self._parts)
+
+    isEmpty = is_empty
 
     def append(self, value: Any, start: int | None = None, end: int | None = None) -> StringBuilder:
         if isinstance(value, list):
@@ -422,6 +432,21 @@ def _j2py_index(index: int) -> int:
     if index < 0:
         raise IndexError(index)
     return index
+
+
+@overload
+def _j2py_is_empty(
+    value: Sized | Optional[Any] | StringBuilder | None,
+    *,
+    snake_case: bool = True,
+    null_error: type[Exception] = AttributeError,
+) -> bool: ...
+
+
+@overload
+def _j2py_is_empty(
+    value: object, *, snake_case: bool = True, null_error: type[Exception] = AttributeError
+) -> Any: ...
 
 
 def _j2py_is_empty(

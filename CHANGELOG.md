@@ -18,7 +18,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 ### Fixed
 - Negating `isEmpty()` on a string or collection returns a boolean even
   when the result is assigned or returned. The receiver runs once and a
-  null receiver raises the configured exception (#921).
+  null receiver raises the configured exception. The same checks cover
+  mapped collections, `Optional` and `StringBuilder`. Comparisons with
+  `equals` or `contains` keep their Java grouping (#921).
 - Building the 0.11.0 candidate from a checkout with a shared uv cache now
   excludes cached sources and unrelated nested projects. The distribution
   check rejects unexpected roots and nested `.uv-cache` directories (#940).

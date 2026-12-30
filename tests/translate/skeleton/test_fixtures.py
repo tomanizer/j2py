@@ -66,6 +66,12 @@ def test_utf16_overload_validates_with_the_cli_defaults() -> None:
     assert validation.ok, validation.ruff_errors + validation.mypy_errors
 
 
+def test_boolean_emptiness_validates_with_the_cli_defaults() -> None:
+    path = FIXTURES / "python/BooleanEmptiness.py"
+    validation = validate_source(path.read_text(), path)
+    assert validation.ok, validation.ruff_errors + validation.mypy_errors
+
+
 def test_concrete_class_extending_myabc_does_not_import_abc() -> None:
     parsed = parse_source(
         """

@@ -30,6 +30,17 @@ the object's length. A project method can return a different type.
 Keep its actual value, even when the stream element type is unknown.
 A receiver with neither raises `TypeError`.
 
+The runtime models for `Optional` and `StringBuilder` expose their own
+emptiness checks under both naming conventions. A present optional value
+can itself be an empty string. A builder's capacity and empty appends do
+not contribute to its content. A configured collection such as a
+`MultiValueMap` mapped to a Python dictionary uses the dictionary's size.
+
+Group boolean operands after lowering. For example, `equals` and `contains`
+can become Python comparisons. Leaving those ungrouped can accidentally
+chain two comparisons. Split long guards at the outer logical operator
+and preserve both operands and their order.
+
 ## Consequences
 
 The generated expression needs a runtime import. A string and a list

@@ -1605,11 +1605,45 @@ def test_is_empty_in_long_return_keeps_both_branches_lazy_and_grouped() -> None:
     assert all(len(line) <= 88 for line in result.source.splitlines())
 
 
+@pytest.mark.parametrize("snake_case", [True, False])
+@pytest.mark.parametrize(
+    ("value", "empty"),
+    [
+        ("Optional.empty()", True),
+        ('Optional.of("")', False),
+        ("java.util.Optional.ofNullable(null)", True),
+        ("new StringBuilder(16)", True),
+        ('new StringBuilder().append("")', True),
+        ('new StringBuilder().append("v")', False),
+        ('new StringBuilder("v")', False),
+    ],
+)
+def test_is_empty_on_runtime_types(value: str, empty: bool, snake_case: bool) -> None:
+    cfg = CFG.model_copy(update={"snake_case_methods": snake_case})
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.Optional;
+        class Check {{
+            static boolean empty() {{ return {value}.isEmpty(); }}
+        }}
+        """,
+        cfg,
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["Check"].empty() is empty
+
+
 def test_is_empty_returns_booleans_for_strings_and_collections() -> None:
     source = (FIXTURES / "java/BooleanEmptiness.java").read_text()
     result = translate_source_with_diagnostics(source)
     assert not result.diagnostics.unhandled
     subject = assert_module_executes(result.source)["BooleanEmptiness"]
+    instance = subject()
+    assert instance.has_snapshot() is False
+    instance._snapshot_info = "alpha"
+    assert instance.has_snapshot() is True
+    assert subject.empty("") is True
+    assert subject.empty("alpha") is False
     assert subject.snapshot(None) is False
     assert subject.snapshot("") is False
     assert subject.snapshot(" ") is True
@@ -1676,6 +1710,10 @@ def test_is_empty_checks_null_and_preserves_short_circuiting(custom: bool) -> No
         ("flag != s.isEmpty()", lambda s, flag: flag != (not s)),
         ("s.isEmpty() == flag == false", lambda s, flag: bool(s) == flag),
         ("s.isEmpty() == (flag != true)", lambda s, flag: bool(s) == flag),
+        ('!s.isEmpty() == s.equals("x")', lambda s, flag: bool(s) == (s == "x")),
+        ('s.contains("x") != !s.isEmpty()', lambda s, flag: ("x" in s) != bool(s)),
+        ('!s.isEmpty() & s.equals("x")', lambda s, flag: bool(s) and s == "x"),
+        ('(s.contains("x")) ^ s.isEmpty()', lambda s, flag: ("x" in s) != (not s)),
     ],
 )
 def test_is_empty_boolean_operands(expression: str, expected: Callable[[str, bool], bool]) -> None:
@@ -1684,7 +1722,7 @@ def test_is_empty_boolean_operands(expression: str, expected: Callable[[str, boo
     )
     assert not result.diagnostics.unhandled
     check = assert_module_executes(result.source)["C"].check
-    for text in ("", "x"):
+    for text in ("", "x", "xy", "y"):
         for flag in (False, True):
             assert check(text, flag) is expected(text, flag)
 
@@ -1725,6 +1763,23 @@ def test_is_empty_keeps_the_return_type_of_a_declared_project_method() -> None:
     assert not result.diagnostics.unhandled
     subject = assert_module_executes(result.source)["C"]
     assert subject.Reader.read(subject.Token()) == 7
+
+
+def test_is_empty_on_an_imported_collection_mapped_to_a_dict() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import org.springframework.util.MultiValueMap;
+        class Check {
+            static boolean empty(MultiValueMap<String, String> items) {
+                return items.isEmpty();
+            }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    empty = assert_module_executes(result.source)["Check"].empty
+    assert empty({}) is True
+    assert empty({"key": []}) is False
 
 
 def test_is_empty_on_a_sorted_set_view_of_a_tree_set() -> None:

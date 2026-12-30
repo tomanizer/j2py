@@ -153,6 +153,12 @@ def _translate_return_statement(
 
 
 def _return_value_expression(node: JavaNode, ctx: TranslationContext, indent: str) -> str:
+    if node.type == "binary_expression":
+        operator = node.child_by_field("operator")
+        if operator is not None and operator.text in {"&&", "||"}:
+            from j2py.translate.expr.binary import _translate_binary_expression
+
+            return _translate_binary_expression(node, ctx, return_indent=indent)
     if node.type == "ternary_expression":
         from j2py.translate.expr.ops import _translate_ternary_expression
 

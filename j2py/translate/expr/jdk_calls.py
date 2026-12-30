@@ -379,7 +379,12 @@ def _translate_is_empty_call(
                 return None
         imported = bindings.imported_types.get(raw)
         qualified = (imported.java_name if imported else None) or raw
-        if "." in qualified and not qualified.startswith(("java.lang.", "java.util.")):
+        mapped = ctx.cfg.collection_map.get(raw) or ctx.cfg.type_map.get(raw)
+        if (
+            "." in qualified
+            and not qualified.startswith(("java.lang.", "java.util."))
+            and mapped not in {"str", "list", "set", "dict", "tuple", "collections.deque"}
+        ):
             return None
     elif (
         raw_receiver in ctx.declared_type_method_return_types
