@@ -29,7 +29,7 @@ import builtins
 import inspect
 import threading
 import weakref
-from collections.abc import Callable, Iterable, Iterator, MutableSet, Sequence
+from collections.abc import Callable, Iterable, Iterator, MutableSet, Sequence, Sized
 from typing import Any, ClassVar, Generic, NoReturn, Protocol, TypeGuard, TypeVar, cast
 
 _T_contra = TypeVar("_T_contra", contravariant=True)
@@ -55,6 +55,7 @@ __all__ = [
     "_j2py_decode_int",
     "_j2py_signed",
     "_j2py_is_char",
+    "_j2py_is_empty",
     "_j2py_utf16_length",
     "_j2py_utf16_char",
     "_j2py_utf16_point",
@@ -421,6 +422,21 @@ def _j2py_index(index: int) -> int:
     if index < 0:
         raise IndexError(index)
     return index
+
+
+def _j2py_is_empty(
+    value: object, *, snake_case: bool = True, null_error: type[Exception] = AttributeError
+) -> bool:
+    """Check one receiver, respecting project methods on untyped stream elements."""
+    if value is None:
+        raise null_error("null isEmpty receiver")
+    method = "is_empty" if snake_case else "isEmpty"
+    predicate = getattr(value, method, None)
+    if callable(predicate):
+        return bool(predicate())
+    if isinstance(value, Sized):
+        return len(value) == 0
+    raise TypeError(f"isEmpty requires a sized value or a {method} method")
 
 
 def _j2py_array_length(

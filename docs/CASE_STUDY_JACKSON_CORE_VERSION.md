@@ -23,11 +23,19 @@ The [harness](../tests/case_study/jackson_core_version_harness.py) runs `transla
 equivalence harness. It executes only the reviewed fixture. No JDK, network or
 corpus checkout is needed once the test dependencies are installed.
 
-| What the 15 passing pytest items cover | Items |
+| What the passing pytest items cover | Items |
 |---|---:|
 | Upstream ordering cases, including an exact minor-version difference of 263, group and artifact order, and snapshot precedence | 9 |
 | Independently derived checks of singleton identity, the short constructor, getters and labels | 3 |
+| Exact boolean snapshot results for null, empty and non-empty qualifiers | 3 |
 | Fixture digests, rule-only translation and the loader inventory | 3 |
+
+Before the correction, the translated `is_snapshot()` returned a string for
+any non-null qualifier. The label tests passed because an empty string
+selected the same branch as `False`. The additional tests check the value
+and its type. The unpatched class matched 16 of 16 JVM observations on
+Python 3.11 and 3.12. All nine reduced inputs and the standalone pytest
+replay also passed.
 
 The [pytest port](../tests/case_study/test_jackson_core_version_case_study.py) covers nine of the ten
 [upstream tests](../tests/fixtures/case_study/jackson_core_version/java/VersionClassTest.java).
@@ -80,33 +88,43 @@ rc=0
 uv run j2py verify tests/fixtures/java/targets/VersionQualifierProbe.java \
     --execute --jvm-reference --export-tests "$work/tests" \
     --report "$work/review.html" --json "$work/summary.json" || rc=$?
-test "$rc" = 1
-uv run --extra test python -I -m pytest -q --import-mode=importlib "$work"/tests/VersionQualifierProbe.*/replay.py
+printf 'Verification exit code %s\n' "$rc"
 ```
 
-With JDK 11.0.2 and Python 3.11.14, verification exited 1 for the three
-divergent methods. All four pytest replays failed as expected, including the
-blocked hash. A separate pytest-only environment without Java or j2py
-reproduced those verdicts from the exported directories.
+Review the newly generated Python, dependencies, cases and replay code
+before running any exported tests. Choose a method marked verified in
+this checkout. For example, when `isSnapshot` is verified, check it in
+a separate environment with only pytest installed.
+
+```sh
+python -I -m pytest -q --import-mode=importlib "$work"/tests/VersionQualifierProbe.isSnapshot/replay.py
+```
+
+The table shows results for each independent reduction. A single divergent
+method makes verification exit 1. Inspect the individual results even when
+some already match all their inputs. The original run at
+[`c1e0e45`](https://github.com/tomanizer/j2py/commit/c1e0e45587bf8bbcba632536691138e843b17b36)
+used JDK 11.0.2 and Python 3.11.14. It had three divergent methods and
+one blocked method.
 
 | Reduced method | Matching inputs | Divergent | Blocked | Counterexample or missing dependency |
 |---|---:|---:|---:|---|
-| [isSnapshot](https://github.com/tomanizer/j2py/issues/921) | 1 | 8 | 0 | An empty qualifier returns `""` in Python. Java returns `false`. |
+| [isSnapshot](https://github.com/tomanizer/j2py/issues/921) | 9 | 0 | 0 | A null or empty qualifier now returns `False`. A non-empty one returns `True`. |
 | [compare](https://github.com/tomanizer/j2py/issues/922) | 39 | 42 | 0 | Comparing the empty string to 😀 returns −2 in Java and −1 in Python. |
 | [hashOf](https://github.com/tomanizer/j2py/issues/923) | 0 | 0 | 9 | `dependency:Objects` prevents comparison. |
 | [sameType](https://github.com/tomanizer/j2py/issues/924) | 17 | 64 | 0 | Two non-null strings have the same Java class. Python raises `AttributeError`. |
 
-The 180 inputs are generated boundary cases. A sampled match on a different
-branch cannot clear these failures. `make test-targets` retains four strict
-expected failures with independently known Java results, including a pair
+The 180 inputs are generated boundary cases. Each corrected method moves
+from a strict expected failure under `make test-targets` to an ordinary
+regression test. The tests retain known Java results, including a pair
 outside the generated set. For otherwise equal versions with snapshot
 qualifiers U+1F600 and U+E000, Java compares the first UTF-16 units
 (`0xD83D - 0xE000 = -1987`). Python currently compares code points and
 returns +1. Even when the sign agrees, `"alpha"` versus `"zeta"` returns
 −25 in Java and −1 in Python.
 
-**Recommendation.** Fix the four value semantics above and restore the
-equality and hash test before expanding to `JsonPointer`. A second class
+**Recommendation.** Check these four behaviours together on the original
+class and its reduced methods before expanding to `JsonPointer`. A second class
 would share the string and equality risks and add navigation logic. Keep
 `JsonLocation`, `Base64Variant`, parser and generator state, databinding
 and storage formats outside this result.

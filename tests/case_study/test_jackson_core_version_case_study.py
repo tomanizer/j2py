@@ -86,6 +86,11 @@ def test_short_constructor_and_release_label(version) -> None:
     assert release.to_full_string() == "//1.2.3"
 
 
+@pytest.mark.parametrize(("label", "expected"), [(None, False), ("", False), ("rc", True)])
+def test_snapshot_flag_is_boolean(version, label: str | None, expected: bool) -> None:
+    assert version(1, 2, 3, label, "com.fasterxml", "core").is_snapshot() is expected
+
+
 def test_qualified_snapshot_label(version) -> None:
     snapshot = version(1, 2, 3, "rc", "com.fasterxml", "core")
     assert snapshot.to_string() == "1.2.3-rc"

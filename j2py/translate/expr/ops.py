@@ -30,10 +30,13 @@ from j2py.translate.java_types import java_integral_width
 from j2py.translate.node_utils import ternary_expression_operands, unwrap_parens
 
 
-def _translate_ternary_expression(node: JavaNode, ctx: TranslationContext) -> str:
+def _translate_ternary_expression(
+    node: JavaNode, ctx: TranslationContext, *, return_indent: str | None = None
+) -> str:
     operands = ternary_expression_operands(node)
     if operands is None:
         ctx.diagnostics.record(node, supported=False, reason="malformed ternary expression")
+        ctx.diagnostics.imports.need_todo_sentinel()
         return f"__j2py_todo__({node.text!r})"
     condition_node, true_node, false_node = operands
     cond_inner = unwrap_parens(condition_node)
@@ -55,7 +58,13 @@ def _translate_ternary_expression(node: JavaNode, ctx: TranslationContext) -> st
         if_false = translate_expression(false_node, ctx)
     if len(ctx.hoisted_pre_stmts) > before_true:
         return _conditional_value(ctx, condition, if_true, if_false, before_true, before_false)
-    return f"{conditional_operand(if_true)} if {conditional_operand(condition)} else {if_false}"
+    positive, test = conditional_operand(if_true), conditional_operand(condition)
+    expression = f"{positive} if {test} else {if_false}"
+    if return_indent is None or len(f"{return_indent}return {expression}") <= 88:
+        return expression
+    # Keep the three original operands intact, including any nested conditional.
+    pad = return_indent + "    "
+    return f"(\n{pad}{positive}\n{pad}if {test}\n{pad}else {if_false}\n{return_indent})"
 
 
 def _translate_unary_expression(node: JavaNode, ctx: TranslationContext) -> str:

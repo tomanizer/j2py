@@ -3,9 +3,20 @@ public class Main {
         String t = s.trim();
         return t.isEmpty() ? "blank" : t;
     }
+    boolean hasText(String text) {
+        boolean present = !text.isEmpty();
+        return present;
+    }
     public static void main(String[] args) {
         Main m = new Main();
         System.out.println(m.tidy("   spaced   "));
         System.out.println(m.tidy("    "));
+        System.out.println(m.hasText("x") == true ? "present" : "missing");
+        System.out.println(m.hasText("") == false ? "empty" : "invalid");
+        try {
+            m.hasText(null);
+        } catch (NullPointerException expected) {
+            System.out.println("null receiver");
+        }
     }
 }

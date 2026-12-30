@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from j2py_runtime import _j2py_string_value
+from j2py_runtime import _j2py_is_empty, _j2py_string_value
 
 
 class PatternMatchSwitch:
@@ -11,7 +11,7 @@ class PatternMatchSwitch:
             match _j2py_subject:
                 case int() as i:
                     return f"int: {i}"
-                case str() as s if not s:
+                case str() as s if _j2py_is_empty(s):
                     return "empty string"
                 case str() as s:
                     return f"string: {_j2py_string_value(s)}"

@@ -31,6 +31,7 @@ from tests.translate.skeleton.helpers import (
         ("AbstractClass", 1.0),
         ("AssertProbe", 1.0),
         ("LazyReads", 1.0),
+        ("BooleanEmptiness", 1.0),
         ("QualifiedException", 1.0),
         ("Utf16Overload", 1.0),
         ("JavadocConversion", 1.0),

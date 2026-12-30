@@ -126,7 +126,11 @@ def test_stream_pipeline_argument_search_ignores_comment_tokens() -> None:
 
     assert coverage == 1.0
     assert ".join(" in python_source
-    assert "if part" in python_source
+    assert "if not _j2py_is_empty(part)" in python_source
+    subject = assert_module_executes(python_source)["Streams"]()
+    assert subject.joined(["", "one", "", "two"]) == "one, two"
+    with pytest.raises(AttributeError):
+        subject.joined(["one", None])
     assert "__j2py_todo__" not in python_source
     assert_valid_python(python_source)
 

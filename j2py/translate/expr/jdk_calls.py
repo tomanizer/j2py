@@ -347,6 +347,51 @@ def _simple_instance_translator(
     return translate
 
 
+def _translate_is_empty_call(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    if arg_nodes or not receiver_nodes:
+        return None
+    target = receiver_nodes[0]
+    if target.type in {"this", "super"}:
+        return None
+    # Leave known project methods to normal dispatch. For ambiguous receivers
+    # the runtime checks for a project method before using the value's length.
+    java_type = java_expression_type(target, ctx)
+    if java_type and java_type != "var" and target.type != "string_literal":
+        raw = java_type.partition("<")[0].strip()
+        bindings = ctx.name_resolver.bindings
+        if raw in bindings.compilation_unit_types or raw in ctx.nested_class_names:
+            return None
+        # A nested type shadows a JDK name only inside its enclosing class.
+        if nested := bindings.file_type_paths.get(raw):
+            enclosing = nested.rpartition(".")[0]
+            owner = ctx.containing_class_name or ""
+            scope = bindings.file_type_paths.get(owner, owner)
+            if scope == enclosing or scope.startswith(f"{enclosing}."):
+                return None
+        imported = bindings.imported_types.get(raw)
+        qualified = (imported.java_name if imported else None) or raw
+        if "." in qualified and not qualified.startswith(("java.lang.", "java.util.")):
+            return None
+    elif (
+        raw_receiver in ctx.declared_type_method_return_types
+        or infer_expression_py_type(target, ctx) in ctx.declared_type_method_return_types
+    ):
+        return None
+    operands = [receiver]
+    if not ctx.cfg.snake_case_methods:
+        operands.append("snake_case=False")
+    return _checked_read(node, "_j2py_is_empty", operands, ctx)
+
+
 def _translate_contains_call(
     node: JavaNode,
     receiver: str,
@@ -939,7 +984,7 @@ _INSTANCE_CALL_TRANSLATORS: dict[str, InstanceCallTranslator] = {
     ),
     "hashCode": _simple_instance_translator("hash({receiver})", require_no_args=True),
     "indexOf": _translate_index_of_call,
-    "isEmpty": _simple_instance_translator("not {receiver}", require_no_args=True),
+    "isEmpty": _translate_is_empty_call,
     "length": _simple_instance_translator("len({receiver})", require_no_args=True),
     "size": _simple_instance_translator("len({receiver})", require_no_args=True),
     "startsWith": _simple_instance_translator(

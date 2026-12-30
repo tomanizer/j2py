@@ -173,12 +173,15 @@ def _translate_binary_operand(
 
 
 def _binary_operand_needs_parentheses(parent_operator: str, node: JavaNode) -> bool:
+    if parent_operator not in {"&", "|", "^", "==", "!="}:
+        return False
+    # Python's `not` binds below both comparisons and bitwise operators.
+    if node.type == "unary_expression" and node.text.startswith("!"):
+        return True
+    # A comparison is a boolean operand in Java. Python would either chain it
+    # with another comparison or evaluate a neighboring bitwise operator first.
     parts = _binary_parts(node)
-    if parts is None:
-        return False
-    if parent_operator not in {"&", "|", "^"}:
-        return False
-    return parts[1].text in {"==", "!=", "<", "<=", ">", ">="}
+    return parts is not None and parts[1].text in {"==", "!=", "<", "<=", ">", ">="}
 
 
 def _binary_parentheses_change_meaning(
