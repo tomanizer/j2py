@@ -832,9 +832,27 @@ source, so stale evidence and current methods without later evidence appear ther
 `untested`, while `comparison` keeps the original state. The CLI shows five differences per method and the HTML fifty. JSON
 has all of them. No expected value, approval or bundle is changed.
 
-Both directories need the `verification.json` that `j2py verify` writes. Single
-bundles from the developer harvester are not supported. Digests detect damaged or
-mixed records and cannot authenticate their author.
+The [incremental preview](CLI.md#preview-java-expectations) uses this same
+comparison and prints it to standard output with `--json`. Each difference
+lists the input or range and the outcomes on each side. Within a side,
+`case_ids`, `attempt_ids` and `origins` align by position. A null case ID marks
+a range or a point without an individually saved result. Inspect that attempt
+in the corresponding bundle's `attempts.json`. The preview flags partial
+coverage and policy changes for review even when no shared expectation changed.
+
+Both directories need the `verification.json` from an executed `j2py verify`
+export. Use a real directory for each export and ordinary files inside. The
+reader refuses linked exports, linked bundles and linked files, including
+`replay.py`. It checks method labels, summary totals and sampling against the
+saved records. Where overlapping domains have discarded individual outcomes,
+only counts outside the possible bounds can be ruled out. A different saved
+runner is a policy change even if the recorded policy ID stayed the same.
+Digests detect damaged or mixed records and cannot authenticate their author.
+
+`comparison.file_errors` identifies files the earlier (`before`) or later
+(`after`) verification could not parse. A preview flags them for review without
+adding methods to the totals. Top-level `file_errors` describes the current
+source only. Single bundles from the developer harvester are unsupported.
 
 #### Stale evidence
 

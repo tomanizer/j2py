@@ -887,15 +887,72 @@ def verify_files(
 
 
 Region = tuple[Any, ...]
+_INPUT_STATES = ("untested", "match", "blocked", "divergent")
 
 
-def _read_summary(root: Path) -> list[dict[str, Any]]:
+def _evidence_file(path: Path) -> Path:
+    """Check each directory as we descend from the supplied export root."""
+    if (
+        path.parent.is_symlink()
+        or path.is_symlink()
+        or not path.is_file()
+        or path.stat().st_nlink != 1
+    ):
+        raise ValueError(f"unsafe-or-missing-file:{path.name}")
+    return path
+
+
+def _valid_bundle_name(row: dict[str, Any], overloaded: bool) -> bool:
+    """Check the display selector and expected export label before using either as a path."""
+    signature = row["signature"]
+    match = method_replay._SIGNATURE.fullmatch(signature) if signature else None
+    if not match:
+        return False
+    owner, method, params, _ = match.groups()
+    selector, _, arguments = row["method"].partition("(")
+    shown, _, name = selector.rpartition(".")
+    simple = owner.rpartition(".")[2]
+    if (
+        shown not in (owner, simple)
+        or name != method
+        or Path(row["file"].replace("\\", "/")).stem != simple
+        or not arguments.endswith(")")
+    ):
+        return False
+    codes = []
+    for declared in arguments[:-1].split(",") if arguments != ")" else []:
+        base = declared.removesuffix("[]")
+        code = _JVM_TYPES.get(_JDK_NAMES.get(base, base))
+        if code is None:
+            return False
+        codes.append(("[" if declared != base else "") + code)
+    if overloaded:
+        selector += "." + method_replay.fingerprint("signature", signature)[:8]
+    return bool("".join(codes) == params and selector == row["bundle"])
+
+
+def _read_summary(root: Path) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     """Read the method rows of an export. Later checks decide whether to believe them."""
     path = root / "verification.json"
     try:
-        summary = json.loads(path.read_bytes())
-        if summary["schema"] != SUMMARY_SCHEMA:
+        summary = json.loads(_evidence_file(path).read_bytes())
+        if (
+            summary["schema"] != SUMMARY_SCHEMA
+            or summary["executed"] is not True
+            or summary["reference"] not in (None, "jvm")
+            or not isinstance(summary["methods"], list)
+            or not isinstance(summary["file_errors"], list)
+        ):
             raise ValueError("unsupported schema")
+        errors = []
+        for error in summary["file_errors"]:
+            if (
+                error["state"] != "blocked"
+                or not isinstance(error["file"], str)
+                or not isinstance(error["reason"], str)
+            ):
+                raise ValueError("invalid file error")
+            errors.append({key: error[key] for key in ("file", "state", "reason")})
         rows = []
         for item in summary["methods"]:
             row = {
@@ -908,33 +965,40 @@ def _read_summary(root: Path) -> list[dict[str, Any]]:
                 or not all(isinstance(row[k], str | None) for k in ("signature", "reason"))
                 or not isinstance(row["bundle"], str | None)
                 or row["state"] not in STATES
-                or any(type(count) is not int for count in row["inputs"].values())
+                or not isinstance(row["sampled"], bool)
+                or any(
+                    key not in _INPUT_STATES or type(count) is not int or count < 0
+                    for key, count in row["inputs"].items()
+                )
             ):
                 raise ValueError("unsupported method row")
             if row["signature"] is not None:
                 method_replay.parse_signature(row["signature"])
-            rows.append(row | {"sampled": row["sampled"] is True, "divergences": []})
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            rows.append(row | {"divergences": []})
+        if summary["totals"] != {
+            state: sum(row["state"] == state for row in rows) for state in STATES
+        } or any(type(count) is not int for count in summary["totals"].values()):
+            raise ValueError("invalid method totals")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         raise ValueError(f"No readable verification.json from j2py verify in {root}") from exc
-    return rows
+    return rows, errors
 
 
-def _read_bundle(root: Path, row: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _read_bundle(
+    root: Path, row: dict[str, Any], *, overloaded: bool
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Check a bundle against its own files, whatever the current source or runner is.
 
     A historical bundle can be coherent and stale at once. ``check_evidence`` covers
     freshness. Raise ValueError with a reason when the bundle contradicts itself.
     """
-    label: str = row["bundle"]
-    bundle = root / label
-    if Path(label).name != label or bundle.is_symlink() or not bundle.is_dir():
+    if not _valid_bundle_name(row, overloaded):
         raise ValueError("unsafe-or-missing-bundle")
+    bundle = root / row["bundle"]
+    _evidence_file(bundle / "replay.py")
 
     def read(name: str) -> bytes:
-        path = bundle / name
-        if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
-            raise ValueError(f"unsafe-or-missing-file:{name}")
-        return path.read_bytes()
+        return _evidence_file(bundle / name).read_bytes()
 
     record: dict[str, Any]
     attempts: list[dict[str, Any]]
@@ -943,16 +1007,41 @@ def _read_bundle(root: Path, row: dict[str, Any]) -> tuple[dict[str, Any], list[
         record, attempts = json.loads(record_data), json.loads(attempts_data)
         if record["schema"] != method_replay.SCHEMA or record["signature"] != row["signature"]:
             raise ValueError("signature-mismatch")
-        _, params, returns = method_replay.parse_signature(record["signature"])
+        owner, params, returns = method_replay.parse_signature(record["signature"])
+        if (
+            not isinstance(record["python"], list)
+            or len(record["python"]) != 2
+            or not all(isinstance(name, str) and name for name in record["python"])
+            or not isinstance(record.get("reference"), dict | None)
+            or not isinstance(record["translation"], str)
+            or not isinstance(record["cases"], list)
+            or not isinstance(attempts, list)
+        ):
+            raise ValueError("malformed-evidence")
+        generated = record.get("generated")
+        if generated is not None:
+            count = sum(case["origin"][:1] == ["generated"] for case in record["cases"])
+            space = int(generated["space"])
+            if (
+                generated["count"] != str(count)
+                or not 0 < count <= space
+                or generated["sampled"] != str(count < space).lower()
+            ):
+                raise ValueError("invalid-generated-counts")
+        if row["sampled"] != bool(generated and generated["sampled"] == "true"):
+            raise ValueError("summary-changed")
         signature_id = method_replay.fingerprint("signature", record["signature"])
         if not attempts or len(attempts) != len(record["cases"]):
             raise ValueError("attempts-changed")
-        helpers = {}
+        names: set[str] = set()
         for qualified, _ in record["dependencies"]:
             if not method_replay._JAVA_CLASS.fullmatch(qualified):
                 raise ValueError("invalid-dependency")
             name = qualified.rpartition(".")[2]
-            helpers[name] = read(f"dependencies/{name}.py")
+            if name == owner or name in names:
+                raise ValueError("invalid-dependency")
+            names.add(name)
+        helpers = {name: read(f"dependencies/{name}.py") for name in names}
         implementation = method_replay.implementation_id(
             record, read("translated.py"), read("j2py_runtime.py"), helpers
         )
@@ -963,20 +1052,65 @@ def _read_bundle(root: Path, row: dict[str, Any]) -> tuple[dict[str, Any], list[
             next(method_replay.expand(case, params, returns))
             if (
                 not _matches_case(attempt, case, signature_id)
+                or not isinstance(case["origin"], list)
+                or not case["origin"]
+                or not all(isinstance(item, str) for item in case["origin"])
+                or not isinstance(attempt["attempt_id"], str)
                 or attempt["implementation"] != implementation
                 or attempt["policy"] != attempts[0]["policy"]
                 or attempt["attempt_digest"] != digest
             ):
                 raise ValueError("attempts-changed")
             states.update(attempt["states"] if "domain" in case else [attempt["state"]])
+        _check_input_counts(row["inputs"], attempts, params)
         unresolved = any(attempt.get("unresolved") for attempt in attempts)
         if method_state({s: s for s in states}, unresolved=unresolved)[0] != row["state"]:
             raise ValueError("summary-changed")
     except (KeyError, TypeError, AttributeError, IndexError, RecursionError) as exc:
         raise ValueError("malformed-evidence") from exc
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, OverflowError) as exc:
         raise ValueError("malformed-evidence") from exc
     return record, attempts
+
+
+def _check_input_counts(
+    counts: dict[str, int], attempts: list[dict[str, Any]], params: list[str]
+) -> None:
+    """Check distinct inputs at each replay priority, including overlapping domains.
+
+    For points and uniform domains the bounds coincide. In a mixed domain the
+    per-input states were compressed, so only reject counts we can disprove.
+    """
+    boxes = [_region(attempt, params) for attempt in attempts]
+    sizes = [_size(box) for box in boxes]
+    states: list[dict[str, int]] = []
+    for attempt, size in zip(attempts, sizes, strict=True):
+        tally = attempt["states"] if "domain" in attempt else {attempt["state"]: 1}
+        if (
+            any(
+                state not in _INPUT_STATES or type(n) is not int or n <= 0
+                for state, n in tally.items()
+            )
+            or sum(tally.values()) != size
+            or attempt.get("count", 1) != size
+            or max(tally, key=_INPUT_STATES.index) != attempt["state"]
+        ):
+            raise ValueError("invalid-attempt-counts")
+        states.append(tally)
+    regions = _regions([boxes])
+    for rank in range(len(_INPUT_STATES)):
+        # An input reaches this priority if at least one covering attempt does.
+        at_least = _INPUT_STATES[rank:]
+        reported = sum(counts.get(state, 0) for state in at_least)
+        saved = [sum(tally.get(state, 0) for state in at_least) for tally in states]
+        definite = possible = 0
+        for region, (owners,) in regions.items():
+            if any(saved[i] == sizes[i] for i in owners):
+                definite += _size(region)
+            if any(saved[i] for i in owners):
+                possible += _size(region)
+        if not max(definite, max(saved)) <= reported <= min(possible, sum(saved)):
+            raise ValueError("summary-changed")
 
 
 def _region(case: dict[str, Any], params: list[str]) -> Region:
@@ -1085,12 +1219,15 @@ def _observation(attempts: list[dict[str, Any]], inputs: list[Any] | None) -> di
     ranked = ("untested", "match", "mixed", "blocked", "divergent")
     state = "untested"
     observed: dict[str, Any] = {}
+    case_ids = []
     for attempt in attempts:
         found = attempt
-        if len(attempt.get("states", [])) > 1:
-            # Only the saved counterexamples of a mixed domain have individual results.
+        if "domain" in attempt:
+            # A range has no single case ID. Only saved points have individual results.
             saved = (r for r in attempt["counterexamples"] if r["inputs"] == inputs)
-            found = next(saved, {"state": "mixed"})
+            default = {"state": "mixed"} if len(attempt["states"]) > 1 else attempt
+            found = next(saved, default)
+        case_ids.append(found.get("case_id"))
         state = max(state, found["state"], key=ranked.index)
         if "python_outcome" in found:
             observed.setdefault(json.dumps(found["python_outcome"]), found["python_outcome"])
@@ -1099,6 +1236,7 @@ def _observation(attempts: list[dict[str, Any]], inputs: list[Any] | None) -> di
         "observed": list(observed.values()),
         "origins": [attempt["origin"] for attempt in attempts],
         "attempt_ids": [attempt["attempt_id"] for attempt in attempts],
+        "case_ids": case_ids,
     }
 
 
@@ -1176,9 +1314,9 @@ def _possible_causes(
 
 def _policy_change(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
     """Compare policies. The Python version and isolation level exist only in the digest."""
-    changed = before["policy"] != after["policy"]
     parts = ("runner", "exceptions", "translation", "reference")
-    reasons = [part for part in parts if changed and before[part] != after[part]]
+    reasons = [part for part in parts if before[part] != after[part]]
+    changed = bool(reasons) or before["policy"] != after["policy"]
     return {"changed": changed, "reasons": reasons or ["not-recorded"] * changed}
 
 
@@ -1207,7 +1345,17 @@ def compare_evidence(
         return found
 
     roots = {"before": baseline, "after": evidence}
-    exports = {side: keyed(_read_summary(root)) for side, root in roots.items()}
+    summaries = {}
+    file_errors: list[dict[str, str]] = []
+    for side, root in roots.items():
+        summaries[side], errors = _read_summary(root)
+        file_errors.extend(error | {"side": side} for error in errors)
+    exports = {side: keyed(rows) for side, rows in summaries.items()}
+    labels = {side: Counter(r["bundle"] for r in rows) for side, rows in summaries.items()}
+    names = {
+        side: Counter(r["method"].partition("(")[0] for r in rows)
+        for side, rows in summaries.items()
+    }
     current = keyed(inventory["methods"])
     translations: dict[tuple[Path, str], str] = {}
     summary_rows: list[dict[str, Any]] = []
@@ -1232,6 +1380,7 @@ def compare_evidence(
         compared.append(result)
         saved: dict[str, list[dict[str, Any]]] = {}
         problems = {}
+        limits = {}
         for side, found in rows.items():
             if not found:
                 continue
@@ -1241,10 +1390,17 @@ def compare_evidence(
                 if len(found) > 1:
                     raise ValueError("duplicate-method")
                 if row["bundle"] is None:
-                    if row["state"] not in ("blocked", "untested"):
+                    if (
+                        row["state"] not in ("blocked", "untested")
+                        or row["inputs"]
+                        or row["sampled"]
+                    ):
                         raise ValueError("unsafe-or-missing-bundle")
                     continue
-                record, saved[side] = _read_bundle(roots[side], row)
+                if labels[side][row["bundle"]] > 1:
+                    raise ValueError("duplicate-bundle")
+                overloaded = names[side][row["method"].partition("(")[0]] > 1
+                record, saved[side] = _read_bundle(roots[side], row, overloaded=overloaded)
                 runner = roots[side] / row["bundle"] / "replay.py"
                 result[side].update(
                     java_sha256=record["java_sha256"],
@@ -1256,6 +1412,8 @@ def compare_evidence(
                     reference=record.get("reference"),
                     runner=sha256_file(runner) if runner.is_file() else None,
                 )
+            except method_replay.Blocked as exc:
+                limits[side] = str(exc)
             except (OSError, ValueError) as exc:
                 problems[side] = str(exc) if isinstance(exc, ValueError) else "unreadable-evidence"
 
@@ -1284,6 +1442,8 @@ def compare_evidence(
             row = dict(row)
             if "after" in problems:
                 row.update(state="blocked", reason=f"inconsistent-evidence:{problems['after']}")
+            elif "after" in limits:
+                row.update(state="blocked", reason=limits["after"])
             elif result["stale_reasons"]:
                 row.update(state="untested", reason=f"stale:{result['stale_reasons'][0]}")
             elif "after" in saved:
@@ -1299,6 +1459,8 @@ def compare_evidence(
         if problems:
             side, reason = next(iter(problems.items()))
             result.update(status="inconsistent", reason=f"{side}:{reason}")
+        elif limits:
+            result.update(status="blocked", reason=next(iter(limits.values())))
         elif not rows["before"] and not rows["after"]:
             supported = shown["signature"] is not None
             result.update(
@@ -1339,6 +1501,7 @@ def compare_evidence(
         "comparison": {
             "baseline": str(baseline),
             "evidence": str(evidence),
+            "file_errors": file_errors,
             "totals": {s: sum(r["status"] == s for r in compared) for s in COMPARISON_STATUSES},
             "changed_inputs": sum(r["inputs"]["changed"] for r in compared),
             "methods": compared,

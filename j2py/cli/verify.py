@@ -72,11 +72,15 @@ def _output_paths(
     return outputs
 
 
-def _print_comparison(summary: dict[str, Any]) -> None:
+def print_comparison(summary: dict[str, Any], *, details: bool = False) -> None:
     """Show each changed Java expectation beside the state of both translations."""
     from j2py.equivalence.methods import show_counts, show_inputs, show_side
 
     comparison = summary["comparison"]
+    for error in comparison.get("file_errors", []):
+        console.print(
+            f"Blocked {error['side']}: {escape(error['file'])} ({escape(error['reason'])})"
+        )
     table = Table(title="Retained evidence comparison")
     for column in ("Method", "Comparison", "Before", "After", "Inputs", "Evidence", "Reason"):
         table.add_column(column, overflow="fold")
@@ -91,6 +95,9 @@ def _print_comparison(summary: dict[str, Any]) -> None:
         )
     console.print(table)
     for row in comparison["methods"]:
+        if details:
+            signature = escape(row["signature"] or row["method"])
+            console.print(f"[bold]{signature}[/bold] {show_counts(row)}")
         for change in row["changes"][:_SHOWN_CHANGES]:
             points = f" ({change['count']} inputs)" if change["count"] > 1 else ""
             console.print(
@@ -101,6 +108,14 @@ def _print_comparison(summary: dict[str, Any]) -> None:
                 f"  After:  {escape(show_side(change['after']))}"
                 f"  [dim]{change['after']['state']}[/dim]"
             )
+            if details:
+                for side in ("before", "after"):
+                    origins = change[side]["origins"]
+                    if origins:
+                        shown = " / ".join(origins[0])
+                        if len(origins) > 1:
+                            shown += f" (+{len(origins) - 1} more in --json)"
+                        console.print(f"  Origin {side}: {escape(shown)}")
         if len(row["changes"]) > _SHOWN_CHANGES:
             console.print(
                 f"  {len(row['changes']) - _SHOWN_CHANGES} more input differences for "
@@ -113,10 +128,13 @@ def _print_comparison(summary: dict[str, Any]) -> None:
                 f"  Comparison policy changed for {escape(row['method'])}: "
                 f"{', '.join(row['policy']['reasons'])}"
             )
-        if row["changes"]:
+        if row["changes"] or details:
             for side, folder in (("before", "baseline"), ("after", "evidence")):
-                if row[side] and row[side]["bundle"]:
+                if row[side] and row[side].get("runner"):
                     replay = Path(comparison[folder]) / row[side]["bundle"] / "replay.py"
+                    if details:
+                        identity = escape(row[side]["implementation"][:12])
+                        console.print(f"  Implementation {side}: {identity}")
                     console.print(f"  Test {side}: pytest {escape(str(replay))}")
     console.print(
         f"Expected outcomes changed: {comparison['changed_inputs']}. "
@@ -300,7 +318,7 @@ def verify(
             )
     comparison = summary.get("comparison")
     if comparison:
-        _print_comparison(summary)
+        print_comparison(summary)
     totals = summary["totals"]
     console.print(
         ", ".join(f"{totals[state]} {state}" for state in _STYLES)

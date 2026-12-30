@@ -61,6 +61,102 @@ def output_key(path: Path, output_root: Path) -> str:
         return str(path)
 
 
+def safe_output(path: Path, output_root: Path) -> bool:
+    """Allow only missing or regular unlinked files below the chosen output root."""
+    if not path.is_relative_to(output_root):
+        return False
+    current = output_root
+    for part in path.relative_to(output_root).parts:
+        if part == ".." or (current.exists() and not current.is_dir()):
+            return False
+        current = current / part
+        if current.is_symlink():
+            return False
+    return not path.exists() or (path.is_file() and path.stat().st_nlink == 1)
+
+
+def _valid_cached_evidence(evidence: object) -> bool:
+    """Ensure the saved checks can be restored before the pipeline skips a caller."""
+    if evidence is None:
+        return True  # Older entries without cached checks are regenerated.
+    if (
+        not isinstance(evidence, dict)
+        or not isinstance(evidence.get("parse_ok"), bool)
+        or type(evidence.get("handled")) is not int
+        or evidence["handled"] < 0
+        or not all(isinstance(evidence.get(k), list) for k in ("warnings", "unhandled", "findings"))
+    ):
+        return False
+
+    from j2py.llm.review import LlmReviewFinding
+    from j2py.translate.diagnostics import TranslationDiagnostic
+    from j2py.validate.checks import ValidationResult
+    from j2py.verify.structure import StructuralVerificationResult
+
+    # Use the same constructors as skipped_result so partial or unknown fields
+    # cannot raise during restoration. Validation paths are never stored.
+    errors = []
+    try:
+        for key in ("warnings", "unhandled"):
+            for diagnostic in evidence[key]:
+                TranslationDiagnostic(**diagnostic)
+        for finding in evidence["findings"]:
+            LlmReviewFinding(**finding)
+        if evidence["validation"] is not None:
+            checks = ValidationResult(path=Path(), **evidence["validation"])
+            # A nonempty string such as "false" must never pass a cached check.
+            flags = (checks.syntax_ok, checks.ruff_ok, checks.mypy_ok)
+            reasons = (checks.ruff_skipped_reason, checks.mypy_skipped_reason)
+            if (
+                not all(isinstance(flag, bool) for flag in flags)
+                or any(reason not in (None, "tier", "unavailable") for reason in reasons)
+                or checks.tier not in ("syntax", "lint", "full")
+            ):
+                return False
+            errors.extend([checks.syntax_errors, checks.ruff_errors, checks.mypy_errors])
+        if evidence["structure"] is not None:
+            errors.append(StructuralVerificationResult(**evidence["structure"]).errors)
+    except (KeyError, TypeError):
+        return False
+    return all(
+        isinstance(group, list) and all(isinstance(s, str) for s in group) for group in errors
+    )
+
+
+def read_state_manifest(output_root: Path) -> dict[str, Any] | None:
+    """Distinguish an absent state file from one that cannot safely be used."""
+    path = state_path(output_root)
+    if not safe_output(path, output_root):
+        return None
+    if not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, dict) or not all(
+        isinstance(payload.get(key, {}), dict) for key in ("files", "stale_outputs")
+    ):
+        return None
+    # Older entries may omit digests and cached checks. Never coerce malformed
+    # paths to strings or use an invalid record to authorize a replacement.
+    counts = ("todo_count", "unhandled_count", "loc", "llm_review_count")
+    for entry in payload.get("files", {}).values():
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("output_path"), str)
+            or not isinstance(entry.get("output_sha256"), str | None)
+            or not isinstance(entry.get("confidence", 0), int | float)
+            or not _valid_cached_evidence(entry.get("evidence"))
+            or any(type(entry.get(field, 0)) is not int for field in counts)
+        ):
+            return None
+    stale = payload.get("stale_outputs", {})
+    if any(not isinstance(digest, str | None) for digest in stale.values()):
+        return None
+    return payload
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
