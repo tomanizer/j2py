@@ -213,6 +213,7 @@ def test_stream_pipeline_sorted_and_distinct() -> None:
         ("(a, b) -> (a % 2) - (b % 2)", [3, 2, 4, -1, 1], [-1, 2, 4, 3, 1]),
         ("(Integer x, Integer y) -> Integer.compare(y, x)", [1, 3, -2], [3, 1, -2]),
         ("Integer::compare", [3, 1, 2], [1, 2, 3]),
+        ("(a, b) -> Integer.compare(a < 0 ? -1 : 1, b < 0 ? -1 : 1)", [1, -1], [-1, 1]),
         ("", [3, 1, 2], [1, 2, 3]),
     ],
 )
@@ -235,6 +236,78 @@ def test_stream_pipeline_sorted_order(
     assert run(values) == expected
     if not comparator:
         assert "cmp_to_key" not in result.source
+
+
+def test_stream_sorted_integer_compare_evaluates_keys_once() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+        import java.util.function.ToIntFunction;
+
+        class C {
+            static List<Integer> run(List<Integer> xs, ToIntFunction<Integer> score) {
+                return xs.stream().sorted((a, b) ->
+                    Integer.compare(score.applyAsInt(a), score.applyAsInt(b))).toList();
+            }
+        }
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    calls: list[int] = []
+
+    class Score:
+        def apply_as_int(self, x: int) -> int:
+            calls.append(x)
+            return x
+
+    assert run([2, 1], Score()) == [1, 2]
+    assert calls == [1, 2]
+
+
+@pytest.mark.parametrize("comparator", ["Integer::compare", "(a, b) -> Integer.compare(a, b)"])
+def test_stream_sorted_shadowed_integer_is_not_the_jdk_comparator(comparator: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.Comparator;
+        import java.util.List;
+
+        class C {
+            static List<Integer> run(List<Integer> xs, Comparator<Integer> Integer) {
+                return xs.stream().sorted(COMPARATOR).toList();
+            }
+        }
+        """.replace("COMPARATOR", comparator),
+    )
+    run = assert_module_executes(result.source)["C"].run
+
+    class Descending:
+        def compare(self, left: int, right: int) -> int:
+            return right - left
+
+    with pytest.raises(NotImplementedError, match="Integer"):
+        run([1, 2], Descending())
+    assert any("sorted comparator" in d.reason for d in result.diagnostics.unhandled)
+
+
+def test_nested_sort_unknown_mapped_capture_width_is_a_gap() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+
+        class C {
+            static List<List<Integer>> run(List<Integer> xs, List<Integer> ys) {
+                return xs.stream().map(x -> x + 0).map(t -> ys.stream()
+                        .sorted((a, b) -> t + 1 < 0 ? b - a : a - b).toList()).toList();
+            }
+        }
+        """,
+    )
+    run = assert_module_executes(result.source)["C"].run
+    # Java wraps the captured Integer addition, so the inner list must be [2, 1].
+    with pytest.raises(NotImplementedError, match="t"):
+        run([2147483647], [1, 2])
+    assert any("sorted comparator" in d.reason for d in result.diagnostics.unhandled)
 
 
 @pytest.mark.parametrize("local", ["", "int item = 1;"])
@@ -1226,6 +1299,24 @@ def test_stream_steps_after_map_use_the_mapped_value(pipeline: str, expected: li
 def test_stream_mapper_runs_once_per_element(pipeline: str) -> None:
     _output, calls = _run_int_stream(f"{pipeline}.collect(Collectors.toList())", [1, 2, 3])
     assert calls == [1, 2, 3]
+
+
+@pytest.mark.parametrize(("element", "maximum"), [("Integer", 2**31 - 1), ("Long", 2**63 - 1)])
+def test_stream_filter_preserves_arithmetic_width(element: str, maximum: int) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+
+        class C {
+            static List<?> run(List<ELEMENT> xs) {
+                return xs.stream().filter(x -> x + 1 < 0).toList();
+            }
+        }
+        """.replace("ELEMENT", element),
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([maximum - 1, maximum]) == [maximum]
 
 
 def test_stream_filter_runs_before_the_mapper_it_guards() -> None:

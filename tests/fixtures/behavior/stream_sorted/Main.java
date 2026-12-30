@@ -11,6 +11,11 @@ public class Main {
         return xs.stream().sorted((a, b) -> (a % 2) - (b % 2)).collect(Collectors.toList());
     }
 
+    static List<Integer> bySign(List<Integer> xs) {
+        return xs.stream().sorted((a, b) ->
+                Integer.compare(a < 0 ? -1 : 1, b < 0 ? -1 : 1)).collect(Collectors.toList());
+    }
+
     static String inJavaOrder(List<String> words) {
         return words.stream().sorted(String::compareTo).collect(Collectors.joining("|"));
     }
@@ -25,6 +30,7 @@ public class Main {
     public static void main(String[] args) {
         System.out.println(nested(Arrays.asList(-1, 1, 2147483647), Arrays.asList(1, 2)));
         System.out.println(descending(Arrays.asList(1, 2, 3)));
+        System.out.println(bySign(Arrays.asList(1, -1)));
         System.out.println(descending(Arrays.asList(-2147483648, 1)));
         System.out.println(byRemainder(Arrays.asList(3, 2, 4, -1, 1)));
         String joined = inJavaOrder(Arrays.asList("\uE000", "aa", "\uD83D\uDE00", "a"));

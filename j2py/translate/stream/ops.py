@@ -19,6 +19,7 @@ from j2py.translate.expr.lambdas import (
     is_class_literal_reference,
     translate_class_literal_reference,
 )
+from j2py.translate.name_resolution import scope_from_context
 from j2py.translate.node_utils import unwrap_parens
 from j2py.translate.rules.naming import translate_field_name, translate_method_name
 from j2py.translate.rules.types import translate_type
@@ -168,9 +169,11 @@ def _referenced_names(node: JavaNode) -> Iterator[str]:
             yield from _referenced_names(child)
 
 
-def _stream_helper_captures(node: JavaNode, ctx: TranslationContext) -> tuple[str, str]:
-    """Pass enclosing lambda values into a helper defined at method scope."""
-    referenced = set(_referenced_names(node))
+def _stream_helper_captures(
+    node: JavaNode, ctx: TranslationContext, expressions: tuple[JavaNode, ...]
+) -> tuple[str, str] | None:
+    """Pass enclosing lambda values used by the helper's expressions into its scope."""
+    referenced = {name for expr in expressions for name in _referenced_names(expr)}
     captures: dict[str, str] = {}
     parent = node.node.parent
     while parent is not None and parent.type not in {
@@ -182,6 +185,10 @@ def _stream_helper_captures(node: JavaNode, ctx: TranslationContext) -> tuple[st
             if params is not None:
                 for raw, name, hint in _lambda_parameters(params, ctx):
                     if raw in referenced:
+                        # An earlier map or flatMap may have changed the element's
+                        # Java width. Python annotations cannot distinguish int and long.
+                        if raw not in ctx.variable_java_types:
+                            return None
                         alias = ctx.expression_aliases.get(raw, name)
                         captures[alias] = hint or ctx.variable_types.get(raw, "Any")
         parent = parent.parent
@@ -250,7 +257,7 @@ def _translate_filter_intermediate(
     if bound is None:
         return None
     state = bound
-    predicate = _stream_map_expression(arg, state.item_name, ctx, state.capture_type(arg))
+    predicate = _stream_map_expression(arg, state.item_name, ctx, state.element_java_type)
     if predicate is None:
         return None
     return state.with_filter(predicate)
@@ -305,10 +312,11 @@ def _translate_sorted_intermediate(
     if arg is None:
         return replace(state, post_ops=[*state.post_ops, ("sorted", None)])
 
+    captures = _stream_helper_captures(arg, ctx, (arg,)) if ctx.allow_local_helpers else None
     comparator = (
-        _stream_comparator(unwrap_parens(arg), state, ctx) if ctx.allow_local_helpers else None
+        _stream_comparator(unwrap_parens(arg), state, ctx) if captures is not None else None
     )
-    if comparator is None:
+    if comparator is None or captures is None:
         ctx.diagnostics.record(
             arg, supported=False, reason="stream sorted comparator requires manual translation"
         )
@@ -332,7 +340,7 @@ def _translate_sorted_intermediate(
             ctx.diagnostics.imports.need_type_annotation(py_type)
             annotation = f": {py_type}"
             returns = " -> int"
-        parameters, arguments = _stream_helper_captures(arg, ctx)
+        parameters, arguments = captures
         compare = _unused_name("compare", taken) if parameters else helper
         lines = [
             f"        def {compare}({left}{annotation}, {right}{annotation}){returns}:",
@@ -358,6 +366,22 @@ def _translate_sorted_intermediate(
     return replace(state, post_ops=[*state.post_ops, ("sorted", key)])
 
 
+def _jdk_comparator_owner(name: str, ctx: TranslationContext) -> bool:
+    """Distinguish a java.lang type from a bound receiver with the same spelling."""
+    if name in {"java.lang.Integer", "java.lang.String"}:
+        return True
+    if name not in {"Integer", "String"}:
+        return False
+    resolved = ctx.name_resolver.resolve_identifier(name, scope_from_context(ctx))
+    bindings = ctx.name_resolver.bindings
+    imported = bindings.imported_types.get(name)
+    return (
+        resolved.kind == "imported_type"
+        and name not in bindings.compilation_unit_types
+        and (imported is None or imported.java_name == f"java.lang.{name}")
+    )
+
+
 def _stream_comparator(
     arg: JavaNode, state: StreamPipelineState, ctx: TranslationContext
 ) -> tuple[str, str, str, str] | None:
@@ -365,6 +389,8 @@ def _stream_comparator(
     if arg.type == "method_reference":
         target = arg.named_children[0].text
         method = arg.children[-1].text
+        if not _jdk_comparator_owner(target, ctx):
+            return None
         if target in {"String", "java.lang.String"} and method == "compareTo":
             comparison = _checked_read(arg, "_j2py_utf16_compare", ["a", "b"], ctx)
         elif target in {"Integer", "java.lang.Integer"} and method == "compare":
@@ -401,12 +427,20 @@ def _stream_comparator(
         if method_node is None:
             return None
         method = method_node.text
+        receiver = call.child_by_field("object")
+        if (
+            method == "compare"
+            and receiver is not None
+            and receiver.text.rsplit(".", 1)[-1] == "Integer"
+            and (receiver.text in aliases or not _jdk_comparator_owner(receiver.text, ctx))
+        ):
+            return None
         if method == "compareTo":
-            receiver = call.child_by_field("object")
             arguments = call.child_by_field("arguments")
             if (
                 call.node.id != body.node.id
                 or element not in {"String", "java.lang.String"}
+                or not _jdk_comparator_owner(element, ctx)
                 or receiver is None
                 or arguments is None
                 or len(arguments.named_children) != 1

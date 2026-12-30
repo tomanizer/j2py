@@ -664,7 +664,11 @@ def _translate_integer_call(
     ctx: TranslationContext,
 ) -> str | None:
     if method_name == "compare" and len(args) == 2:
-        return f"({args[0]} > {args[1]}) - ({args[0]} < {args[1]})"
+        if all(arg.isidentifier() for arg in args):
+            return f"({args[0]} > {args[1]}) - ({args[0]} < {args[1]})"
+        # Keep each conditional grouped and evaluate each key only once.
+        ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_integer_compare")
+        return f"_j2py_integer_compare({args[0]}, {args[1]})"
     if method_name == "parseInt" and len(args) in {1, 2}:
         return f"int({', '.join(args)})"
     if method_name == "valueOf" and len(args) in {1, 2}:

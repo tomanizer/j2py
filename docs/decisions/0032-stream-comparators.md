@@ -19,7 +19,15 @@ bind the enclosing lambda values when creating the sort key so the
 comparator sees the current outer element and uses its Java type for
 arithmetic. Keep equal items in encounter order. Preserve a plain
 `sorted()` call when there was no argument. Record a gap with the
-original comparator for unsupported forms.
+original comparator for unsupported forms. This includes captures whose Java
+type is unknown after a preceding map or flatMap. A Python `int` annotation
+alone cannot distinguish a Java `int` from a `long`.
+
+Resolve the receiver before treating `Integer::compare` or `String::compareTo`
+as a JDK method. A variable or project type can shadow either name. For
+`Integer.compare` with computed keys, pass both expressions to a runtime
+helper. It evaluates the keys once in order and keeps conditional expressions
+grouped.
 
 For `String::compareTo` and direct string comparisons in comparator lambdas,
 use the vendored runtime's UTF-16 encoding from

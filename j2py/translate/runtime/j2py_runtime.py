@@ -63,6 +63,7 @@ __all__ = [
     "_j2py_index",
     "_j2py_idiv",
     "_j2py_irem",
+    "_j2py_integer_compare",
     "_j2py_long_hash_code",
     "_j2py_monitor",
     "_j2py_null_varargs",
@@ -470,6 +471,11 @@ def _j2py_irem(left: int, right: int) -> int:
     """Integer remainder has the dividend's sign, including for long values."""
     magnitude = abs(left) % abs(right)
     return -magnitude if left < 0 else magnitude
+
+
+def _j2py_integer_compare(left: int, right: int) -> int:
+    """Compare evaluated Java integer arguments without subtraction overflow."""
+    return (left > right) - (left < right)
 
 
 def _j2py_long_hash_code(value: int) -> int:
