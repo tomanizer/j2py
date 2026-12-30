@@ -36,8 +36,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   a captured variable or the item of an enclosing stream (#946).
 - Two-argument `Collectors.toMap` applies the key and value mappers in
   order. Duplicate keys and null values now raise the mapped Java exceptions.
-  Unsupported mappers are reported instead of silently using the element
-  as both key and value (#951).
+  Method references and lambdas such as `v -> Math.abs(v)` preserve the
+  minimum signed integer. `String.valueOf` renders booleans as `true` and
+  `false`. Unsupported mappers are reported at the call site (#951).
 
 ## 0.11.0 - candidate
 

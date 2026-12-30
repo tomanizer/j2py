@@ -54,6 +54,11 @@ mappers from parsing overloads. Report a gap for string parsing and
 unknown types. Java binary and hexadecimal rendering of an `int` uses
 its unsigned 32-bit representation.
 
+Apply the same parameter, width and parsing checks to a forwarding lambda
+such as `x -> Math.abs(x)`. Evaluate a lambda receiver inside the loop so
+an empty stream never reads it. Recognise `Function.identity()` only when
+no local declaration or conflicting import shadows the JDK type.
+
 ## Consequences
 
 Reviewers can inspect each mapper and exception check separately. The helper

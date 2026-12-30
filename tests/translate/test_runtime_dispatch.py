@@ -130,6 +130,8 @@ def test_string_from_value_runtime_helper_handles_common_constructors() -> None:
 
 def test_string_value_runtime_helper_matches_java_null_text() -> None:
     assert _j2py_string_value(None) == "null"
+    assert _j2py_string_value(True) == "true"
+    assert _j2py_string_value(False) == "false"
     assert _j2py_string_value(["a", "b"]) == "ab"
     assert _j2py_string_value("already") == "already"
     assert _j2py_string_value(5) == "5"

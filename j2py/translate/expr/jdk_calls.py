@@ -68,7 +68,7 @@ def translate_known_static_method_invocation(
             if method_name in {"toHexString", "toBinaryString"}:
                 value = f"({value} & 0xFFFFFFFF)"
             args = [value]
-        elif node.type == "method_reference":
+        elif not arg_nodes:
             # String parsing is a different overload, with its own syntax,
             # ranges and exceptions. Do not treat it as primitive unboxing.
             return None
@@ -162,9 +162,10 @@ def _translate_math_static_call(
     ctx: TranslationContext,
     reference_arg_type: str | None,
 ) -> str | None:
-    # A method reference has an implicit argument and no argument AST.
+    # Both method references and forwarding lambdas can supply the stream
+    # element directly, without translating an argument AST.
     width = java_type_width(reference_arg_type) if reference_arg_type else None
-    if node.type == "method_reference" and len(args) == 1:
+    if not arg_nodes and len(args) == 1:
         if (
             method_name == "abs"
             and not width
@@ -202,7 +203,7 @@ def _translate_math_static_call(
             )
             ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_signed")
             return f"_j2py_signed({expression}, {bits}, checked=True)"
-        if node.type == "method_reference":
+        if not arg_nodes:
             return None
         ctx.diagnostics.warn(node, reason=f"Math.{method_name} overflow width unresolved")
         return f"({expression})"

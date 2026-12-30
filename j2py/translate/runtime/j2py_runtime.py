@@ -522,6 +522,8 @@ def _j2py_string_from_value(value: Any, charset: Any | None = None) -> str:
 
 def _j2py_string_value(value: Any) -> str:
     """Return Java ``String.valueOf(Object)`` null-safe string conversion."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
     if isinstance(value, list) and all(isinstance(item, str) for item in value):
         return "".join(value)
     return "null" if value is None else str(value)

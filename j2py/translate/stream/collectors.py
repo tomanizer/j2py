@@ -22,10 +22,12 @@ from j2py.translate.expr.jdk_calls import (
 )
 from j2py.translate.expr.lambdas import (
     _lambda_body_expression,
+    _lambda_parameters,
     is_class_literal_reference,
 )
 from j2py.translate.java_types import java_expression_type, java_type_simple_name
 from j2py.translate.member_resolution import source_overload_target
+from j2py.translate.name_resolution import scope_from_context
 from j2py.translate.node_utils import first_child_by_type, unwrap_parens
 from j2py.translate.rules.naming import translate_field_name, translate_method_name
 from j2py.translate.stream.ops import (
@@ -260,6 +262,14 @@ def _translate_to_map_collector(
         )
         return None
 
+    captured = _stream_helper_captures(node, ctx, state.step_arguments)
+    if captured is None:
+        ctx.diagnostics.record(
+            node, supported=False, reason="Collectors.toMap capture requires a known Java type"
+        )
+        ctx.diagnostics.imports.need_todo_sentinel()
+        return f"__j2py_todo__({node.text!r})"
+
     # Arity was checked on the argument list, which also excludes comments.
     key_arg, value_arg = _collector_invocation_arguments(terminal_arg)
     element_type = state.element_java_type
@@ -309,7 +319,7 @@ def _translate_to_map_collector(
         ctx.diagnostics.imports.need_line("from collections.abc import Iterable")
         ctx.diagnostics.imports.need_type_annotation(element)
         ctx.diagnostics.imports.need_type_annotation(output)
-    captures, arguments = _stream_helper_captures(node, ctx)
+    captures, arguments = captured
     if captures:
         parameter = f"{parameter}, {captures}"
         source = f"{source}, {arguments}"
@@ -383,12 +393,15 @@ def _to_map_mapper(
     arg = unwrap_parens(arg)
     item = state.item_name
     element_type = state.element_java_type
-    if arg.type == "method_invocation" and _is_function_identity(arg):
+    if arg.type == "method_invocation" and _is_function_identity(arg, ctx):
         return item
-    if arg.type == "lambda_expression" and any(
-        arg.find_all("assignment_expression", "update_expression")
-    ):
-        return None
+    if arg.type == "lambda_expression":
+        if any(arg.find_all("assignment_expression", "update_expression")):
+            return None
+        forwarded = _forwarding_mapper_call(arg, ctx)
+        if forwarded is not None:
+            receiver, method_name = forwarded
+            return _to_map_forwarding_call(arg, receiver, method_name, state, ctx)
     if arg.type == "method_reference" and arg.named_children:
         owner = unwrap_parens(arg.named_children[0])
         receiver_type = (
@@ -408,7 +421,9 @@ def _to_map_mapper(
             target = types.concrete_type_paths.get(raw, raw)
             simple = java_type_simple_name(raw)
             if target in types.declared_classes:
-                call = _declared_mapper_binding(arg, target, state, ctx, is_static=False)
+                call = _declared_mapper_binding(
+                    arg, target, state, ctx, arg.children[-1].text, is_static=False
+                )
                 if call is None:
                     return None
                 method, argument = call
@@ -427,16 +442,89 @@ def _to_map_mapper(
     return _stream_map_expression(arg, item, ctx, element_type)
 
 
+def _forwarding_mapper_call(
+    arg: JavaNode, ctx: TranslationContext
+) -> tuple[JavaNode | None, str] | None:
+    """Recognise x -> f(x) without erasing casts, extra operations or other arguments."""
+    parameters = arg.child_by_field("parameters")
+    body = arg.child_by_field("body")
+    if parameters is None or body is None:
+        return None
+    call = unwrap_parens(body)
+    if call.type != "method_invocation":
+        return None
+    args = _collector_invocation_arguments(call)
+    params = _lambda_parameters(parameters, ctx)
+    if len(args) != 1 or len(params) != 1 or unwrap_parens(args[0]).text != params[0][0]:
+        return None
+    owner = call.child_by_field("object")
+    if owner is not None and any(
+        node.text == params[0][0] for node in owner.find_all("identifier")
+    ):
+        # An expression such as x -> x.compareTo(x) requires the lambda's alias scope.
+        return None
+    method = call.child_by_field("name")
+    return (owner, method.text) if method is not None else None
+
+
+def _to_map_forwarding_call(
+    arg: JavaNode,
+    owner: JavaNode | None,
+    method: str,
+    state: StreamPipelineState,
+    ctx: TranslationContext,
+) -> str | None:
+    """Use the reference rules, but evaluate a lambda's receiver on each call."""
+    types = ctx.name_resolver.bindings
+    raw = owner.text if owner else ""
+    current = ctx.containing_class_name or ""
+    receiver_type = java_expression_type(owner, ctx) if owner else None
+    target = (receiver_type or raw).split("<", 1)[0] if raw not in {"", "this"} else current
+    target = types.concrete_type_paths.get(target, target)
+    if target in types.declared_classes:
+        candidates = {
+            m.is_static
+            for m in types.declared_classes[target].methods
+            if m.name == method and len(m.param_types) == 1
+        }
+        if len(candidates) == 1:
+            is_static = candidates.pop()
+            call = _declared_mapper_binding(arg, target, state, ctx, method, is_static=is_static)
+            if call is None:
+                return None
+            name, argument = call
+            receiver = target
+            if not is_static:
+                receiver = translate_expression(owner, ctx) if owner is not None else "self"
+            return f"{receiver}.{name}({argument})"
+    elif receiver_type is None and raw.removeprefix("java.lang.") in {
+        "Math",
+        "Integer",
+        "Long",
+        "Double",
+    }:
+        return translate_known_static_method_invocation(
+            arg,
+            raw_receiver=raw,
+            method_name=method,
+            arg_nodes=[],
+            args=[state.item_name],
+            ctx=ctx,
+            reference_arg_type=state.element_java_type,
+        )
+    return _stream_map_expression(arg, state.item_name, ctx, state.element_java_type)
+
+
 def _declared_mapper_binding(
     arg: JavaNode,
     target: str,
     state: StreamPipelineState,
     ctx: TranslationContext,
+    method: str,
     *,
     is_static: bool,
 ) -> tuple[str, str] | None:
     """Resolve a unary mapper and its argument before Python erases Java widths."""
-    method = arg.children[-1].text
     declaration = ctx.name_resolver.bindings.declared_classes[target]
     unary = [
         m
@@ -504,7 +592,7 @@ def _to_map_method_reference(
         if any(m.is_static and len(m.param_types) == 1 for m in methods):
             if any(not m.is_static and not m.param_types for m in methods):
                 return None
-            call = _declared_mapper_binding(arg, target, state, ctx, is_static=True)
+            call = _declared_mapper_binding(arg, target, state, ctx, method, is_static=True)
             if call is None:
                 return None
             name, argument = call
@@ -601,13 +689,24 @@ def _is_stream_identity_mapper(
     if arg.type == "lambda_expression":
         mapped = _lambda_body_expression(arg, ctx, default_alias=item_name)
         return mapped == item_name
-    return _is_function_identity(arg)
+    return _is_function_identity(arg, ctx)
 
 
-def _is_function_identity(arg: JavaNode) -> bool:
+def _is_function_identity(arg: JavaNode, ctx: TranslationContext) -> bool:
     if arg.type == "method_invocation":
         receiver = arg.child_by_field("object")
         name = arg.child_by_field("name")
+        if receiver is not None and receiver.text == "Function":
+            # A member type shadows even an explicit import of the JDK class.
+            if "Function" in ctx.nested_class_names:
+                return False
+            resolved = ctx.name_resolver.resolve_identifier("Function", scope_from_context(ctx))
+            imported = ctx.name_resolver.bindings.imported_types.get("Function")
+            if resolved.kind == "imported_type":
+                if not imported or imported.java_name != "java.util.function.Function":
+                    return False
+            elif resolved.kind not in {"unknown", "package_type"}:
+                return False
         return (
             receiver is not None
             and receiver.text in {"Function", "java.util.function.Function"}

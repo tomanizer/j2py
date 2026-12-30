@@ -529,7 +529,15 @@ def test_to_map_checked_math_reference(
 
 
 @pytest.mark.parametrize(
-    "mapper", ["C::pick", "Math::incrementExact", "Integer::valueOf", "Long::valueOf"]
+    "mapper",
+    [
+        "C::pick",
+        "Math::incrementExact",
+        "Integer::valueOf",
+        "Long::valueOf",
+        "v -> Math.abs(v)",
+        "v -> C.pick(v)",
+    ],
 )
 def test_to_map_does_not_guess_static_mapper_width(mapper: str) -> None:
     result = translate_source_with_diagnostics(
@@ -555,7 +563,8 @@ def test_to_map_does_not_guess_static_mapper_width(mapper: str) -> None:
 
 
 @pytest.mark.parametrize(("element", "minimum"), [("Integer", -(2**31)), ("Long", -(2**63))])
-def test_to_map_math_abs_preserves_minimum(element: str, minimum: int) -> None:
+@pytest.mark.parametrize("mapper", ["Math::abs", "v -> Math.abs(v)"])
+def test_to_map_math_abs_preserves_minimum(element: str, minimum: int, mapper: str) -> None:
     result = translate_source_with_diagnostics(
         """
         import java.util.*;
@@ -563,10 +572,10 @@ def test_to_map_math_abs_preserves_minimum(element: str, minimum: int) -> None:
 
         class C {
             static Map<?, ?> run(List<ELEMENT> xs) {
-                return xs.stream().collect(Collectors.toMap(k -> k, Math::abs));
+                return xs.stream().collect(Collectors.toMap(k -> k, MAPPER));
             }
         }
-        """.replace("ELEMENT", element),
+        """.replace("ELEMENT", element).replace("MAPPER", mapper),
     )
     run = assert_module_executes(result.source)["C"].run
     assert run([minimum, -2]) == {minimum: minimum, -2: 2}
@@ -578,6 +587,10 @@ def test_to_map_math_abs_preserves_minimum(element: str, minimum: int) -> None:
         "C::pick",
         "v -> C.pick(v)",
         "C::primitive",
+        "v -> C.primitive(v)",
+        "v -> primitive(v)",
+        "v -> Math.abs(v)",
+        "v -> Math.incrementExact(v)",
         "Math::incrementExact",
         "Math::abs",
         "Math::toIntExact",
@@ -630,9 +643,12 @@ def test_to_map_unboxes_before_calling_a_primitive_mapper(
         ("Integer::toString", "97"),
         ("Long::valueOf", 97),
         ("C::number", 97),
+        ("v -> C.number(v)", 97),
+        ("v -> number(v)", 97),
         ("C::choose", 97),
         ("v -> C.choose(v)", 97),
         ("C::letter", "a"),
+        ("v -> C.letter(v)", "a"),
     ],
 )
 def test_to_map_promotes_character_only_for_numeric_parameters(
@@ -752,6 +768,47 @@ def test_nested_map_captures_outer_stream_element(local: str, hints: bool) -> No
     assert run([-1, 1], [1, 2]) == [{1: -1, 2: -1}, {2: 1}]
 
 
+def test_to_map_source_value_is_not_a_capture_of_the_collector() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static List<Map<Integer, Integer>> run(List<Integer> ids, List<List<Integer>> groups) {
+                return ids.stream().map(i -> groups.get(i)).map(row -> row.stream()
+                        .filter(x -> x > 0)
+                        .collect(Collectors.toMap(k -> k, v -> v))).toList();
+            }
+        }
+        """
+    )
+    run = assert_module_executes(result.source)["C"].run
+    assert run([1, 0], [[0, 2], [3, -1]]) == [{3: 3}, {2: 2}]
+    assert not result.diagnostics.unhandled
+
+
+def test_nested_to_map_unknown_mapped_capture_width_is_a_gap() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static List<Map<Integer, Integer>> run(List<Integer> xs, List<Integer> ys) {
+                return xs.stream().map(x -> x + 0).map(t -> ys.stream()
+                        .collect(Collectors.toMap(k -> k, v -> t + 1))).toList();
+            }
+        }
+        """,
+    )
+    run = assert_module_executes(result.source)["C"].run
+    # With a Java Integer the result would be [{1: -2147483648}].
+    with pytest.raises(NotImplementedError, match="toMap"):
+        run([2147483647], [1])
+    assert any("capture" in d.reason for d in result.diagnostics.unhandled)
+
+
 def test_nested_map_preserves_outer_integer_width() -> None:
     result = translate_source_with_diagnostics(
         """
@@ -807,6 +864,51 @@ def test_to_map_string_reference_rejects_a_null_receiver() -> None:
     assert run(["", "😀"]) == {True: "", False: "😀"}
     with pytest.raises(AttributeError):
         run([None])
+
+
+@pytest.mark.parametrize("mapper", ["String::valueOf", "v -> String.valueOf(v)"])
+def test_to_map_boolean_string_values(mapper: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Map<Boolean, String> run(List<Boolean> xs) {
+                return xs.stream().collect(Collectors.toMap(k -> k, MAPPER));
+            }
+        }
+        """.replace("MAPPER", mapper),
+    )
+    run = assert_module_executes(result.source)["C"].run
+    assert run([True, False, None]) == {True: "true", False: "false", None: "null"}
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize("explicit_import", ["", "import java.util.function.Function;"])
+def test_to_map_does_not_erase_a_shadowed_identity_factory(explicit_import: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+        IMPORT
+
+        class C {
+            static class Function {
+                static java.util.function.Function<Integer, Integer> identity() {
+                    return x -> x * 10;
+                }
+            }
+
+            static Map<Integer, Integer> run(List<Integer> xs) {
+                return xs.stream().collect(Collectors.toMap(k -> k, Function.identity()));
+            }
+        }
+        """.replace("IMPORT", explicit_import),
+    )
+    with pytest.raises(NotImplementedError):
+        assert_module_executes(result.source)["C"].run([2])
+    assert any("value mapper" in d.reason for d in result.diagnostics.unhandled)
 
 
 def test_to_map_record_references_read_fields_and_static_references_call_methods() -> None:
@@ -1007,7 +1109,18 @@ def test_to_map_unboxes_numeric_jdk_arguments(element: str, mapper: str, expecte
         run([None])
 
 
-@pytest.mark.parametrize("mapper", ["Integer::valueOf", "Long::valueOf", "Double::parseDouble"])
+@pytest.mark.parametrize(
+    "mapper",
+    [
+        "Integer::valueOf",
+        "Long::valueOf",
+        "Double::parseDouble",
+        "v -> Integer.valueOf(v)",
+        "v -> java.lang.Long.valueOf(v)",
+        "v -> Integer.parseInt(v)",
+        "v -> Double.parseDouble(v)",
+    ],
+)
 def test_to_map_does_not_treat_string_parsing_as_unboxing(mapper: str) -> None:
     result = translate_source_with_diagnostics(
         """
@@ -1021,15 +1134,18 @@ def test_to_map_does_not_treat_string_parsing_as_unboxing(mapper: str) -> None:
         }
         """.replace("MAPPER", mapper),
     )
-    assert any("value mapper" in d.reason for d in result.diagnostics.unhandled)
     with pytest.raises(NotImplementedError):
         assert_module_executes(result.source)["C"].run([" 1"])
+    assert any("value mapper" in d.reason for d in result.diagnostics.unhandled)
 
 
 @pytest.mark.parametrize(
     ("element", "mapper", "value", "expected"),
     [
         ("Character", "f::number", "a", 97),
+        ("Character", "v -> f.number(v)", "a", 97),
+        ("Character", "(Character v) -> (f.number((v)))", "a", 97),
+        ("Integer", "v -> this.constant(v)", 2, 1),
         ("Character", "this::letter", "a", "a"),
         ("Integer", "this::constant", 2, 1),
         ("Integer", "this::choose", 2, "int"),
@@ -1069,6 +1185,9 @@ def test_to_map_uses_declared_bound_parameters(
     assert not result.diagnostics.unhandled
     cls = assert_module_executes(result.source)["C"]
     assert cls().run([value], cls()) == {expected: 1}
+    if "->" in mapper:
+        # Lambdas evaluate the receiver when called, including no calls for empty input.
+        assert cls().run([], None) == {}
     assert cls().nullable([None]) == {None: 1}
     with pytest.raises(ValueError):
         cls().run([None], cls())
@@ -1830,6 +1949,24 @@ def test_stream_steps_after_map_use_the_mapped_value(pipeline: str, expected: li
 def test_stream_mapper_runs_once_per_element(pipeline: str) -> None:
     _output, calls = _run_int_stream(f"{pipeline}.collect(Collectors.toList())", [1, 2, 3])
     assert calls == [1, 2, 3]
+
+
+@pytest.mark.parametrize(("element", "maximum"), [("Integer", 2**31 - 1), ("Long", 2**63 - 1)])
+def test_stream_filter_preserves_arithmetic_width(element: str, maximum: int) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+
+        class C {
+            static List<?> run(List<ELEMENT> xs) {
+                return xs.stream().filter(x -> x + 1 < 0).toList();
+            }
+        }
+        """.replace("ELEMENT", element),
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["C"].run
+    assert run([maximum - 1, maximum]) == [maximum]
 
 
 def test_stream_filter_runs_before_the_mapper_it_guards() -> None:

@@ -43,6 +43,9 @@ class StreamPipelineState:
     current_expr: str
     loops: tuple[StreamLoop, ...]
     post_ops: list[tuple[str, str | None]]
+    # The collector runs the step arguments inside its helper, but the caller
+    # evaluates the stream source before passing it to the helper.
+    step_arguments: tuple[JavaNode, ...]
     # Names a loop variable must not reuse, because a later step can refer to them.
     reserved: frozenset[str]
     element_java_type: str | None = None
@@ -95,6 +98,7 @@ def initial_stream_state(
         current_expr=item_name,
         loops=(StreamLoop(item_name, source),),
         post_ops=[],
+        step_arguments=tuple(arg for _, arg in operations if arg is not None),
         reserved=reserved,
         element_java_type=element_java_type,
     )
@@ -164,9 +168,11 @@ def _referenced_names(node: JavaNode) -> Iterator[str]:
             yield from _referenced_names(child)
 
 
-def _stream_helper_captures(node: JavaNode, ctx: TranslationContext) -> tuple[str, str]:
-    """Pass enclosing lambda values into a helper defined at method scope."""
-    referenced = set(_referenced_names(node))
+def _stream_helper_captures(
+    node: JavaNode, ctx: TranslationContext, expressions: tuple[JavaNode, ...]
+) -> tuple[str, str] | None:
+    """Pass enclosing lambda values used by the helper's expressions into its scope."""
+    referenced = {name for expr in expressions for name in _referenced_names(expr)}
     captures: dict[str, str] = {}
     parent = node.node.parent
     while parent is not None and parent.type not in {
@@ -178,6 +184,10 @@ def _stream_helper_captures(node: JavaNode, ctx: TranslationContext) -> tuple[st
             if params is not None:
                 for raw, name, hint in _lambda_parameters(params, ctx):
                     if raw in referenced:
+                        # An earlier map or flatMap may have changed the element's
+                        # Java width. Python annotations cannot distinguish int and long.
+                        if raw not in ctx.variable_java_types:
+                            return None
                         alias = ctx.expression_aliases.get(raw, name)
                         captures[alias] = hint or ctx.variable_types.get(raw, "Any")
         parent = parent.parent
@@ -246,7 +256,7 @@ def _translate_filter_intermediate(
     if bound is None:
         return None
     state = bound
-    predicate = _stream_map_expression(arg, state.item_name, ctx, state.capture_type(arg))
+    predicate = _stream_map_expression(arg, state.item_name, ctx, state.element_java_type)
     if predicate is None:
         return None
     return state.with_filter(predicate)

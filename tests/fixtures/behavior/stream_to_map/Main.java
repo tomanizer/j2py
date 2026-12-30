@@ -43,6 +43,18 @@ public class Main {
         return rows.stream().collect(Collectors.toMap(k -> k % 2, v -> v * 10));
     }
 
+    static Map<Integer, Integer> magnitudes(List<Integer> rows) {
+        return rows.stream().collect(Collectors.toMap(k -> k, v -> Math.abs(v)));
+    }
+
+    static Map<Boolean, String> flags(List<Boolean> rows) {
+        return rows.stream().collect(Collectors.toMap(k -> k, String::valueOf));
+    }
+
+    static Map<Character, Integer> forwarded(List<Character> rows, Main f) {
+        return rows.stream().collect(Collectors.toMap(k -> k, v -> f.number(v)));
+    }
+
     static Map<Integer, Integer> nullOnDuplicate(List<Integer> rows) {
         return rows.stream().collect(Collectors.toMap(k -> 1, v -> v == 2 ? null : v));
     }
@@ -68,6 +80,12 @@ public class Main {
         System.out.println(references(Arrays.asList(5), new Main()).get(5));
         Main bound = new Main();
         System.out.println(chars(Arrays.asList('a'), bound).get('a'));
+        System.out.println(forwarded(Arrays.asList('a'), bound).get('a'));
+        System.out.println(magnitudes(Arrays.asList(-2147483648)).get(-2147483648));
+        Map<Boolean, String> names = flags(Arrays.asList(true, false, null));
+        System.out.println(names.get(true));
+        System.out.println(names.get(false));
+        System.out.println(names.get(null));
         System.out.println(bound.choices(Arrays.asList(2)).get(2));
         try {
             bound.choices(Arrays.asList(2, null));
