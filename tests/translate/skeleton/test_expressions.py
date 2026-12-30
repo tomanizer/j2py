@@ -1797,6 +1797,29 @@ def test_is_empty_dispatches_on_project_stream_elements(snake_case: bool) -> Non
     assert subject.present([subject.Token()]) == []
 
 
+@pytest.mark.parametrize("snake_case", [True, False])
+def test_is_empty_keeps_the_value_of_an_untyped_stream_method(snake_case: bool) -> None:
+    cfg = CFG.model_copy(update={"snake_case_methods": snake_case})
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+        import java.util.stream.Collectors;
+        class Marks {
+            static class Token {
+                String isEmpty() { return "N"; }
+            }
+            static List<String> labels(List<Token> tokens) {
+                return tokens.stream().map(t -> t.isEmpty()).collect(Collectors.toList());
+            }
+        }
+        """,
+        cfg,
+    )
+    subject = assert_module_executes(result.source)["Marks"]
+    assert subject.labels([subject.Token()]) == ["N"]
+    assert not result.diagnostics.unhandled
+
+
 def test_is_empty_keeps_project_static_dispatch() -> None:
     result = translate_source_with_diagnostics(
         """

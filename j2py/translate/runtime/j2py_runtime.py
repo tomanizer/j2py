@@ -426,14 +426,14 @@ def _j2py_index(index: int) -> int:
 
 def _j2py_is_empty(
     value: object, *, snake_case: bool = True, null_error: type[Exception] = AttributeError
-) -> bool:
-    """Check one receiver, respecting project methods on untyped stream elements."""
+) -> Any:
+    """Return a boolean for sized values or the project's own isEmpty result."""
     if value is None:
         raise null_error("null isEmpty receiver")
     method = "is_empty" if snake_case else "isEmpty"
     predicate = getattr(value, method, None)
     if callable(predicate):
-        return bool(predicate())
+        return predicate()
     if isinstance(value, Sized):
         return len(value) == 0
     raise TypeError(f"isEmpty requires a sized value or a {method} method")

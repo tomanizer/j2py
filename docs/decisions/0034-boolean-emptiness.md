@@ -26,7 +26,9 @@ the translated expression so the receiver runs once, only when reached.
 Keep direct dispatch for declared project methods. An untyped stream
 element can also carry a project method. For that case the helper looks
 for the configured method name (`is_empty` or `isEmpty`) before using
-the object's length. A receiver with neither raises `TypeError`.
+the object's length. A project method can return a different type.
+Keep its actual value, even when the stream element type is unknown.
+A receiver with neither raises `TypeError`.
 
 ## Consequences
 
