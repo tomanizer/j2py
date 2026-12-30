@@ -7,6 +7,22 @@ public final class StringCompare {
         return left.substring(1).compareTo(right);
     }
 
+    public static int formatted(String value, String other) {
+        return String.format("%s", value).compareTo(other);
+    }
+
+    public static int joined(String[] values, String other) {
+        return String.join(",", values).compareTo(other);
+    }
+
+    public static int characters(Character left, java.lang.Character right) {
+        return left.compareTo(right);
+    }
+
+    public static int boxed(char left, Character right) {
+        return Character.valueOf(left).compareTo(right);
+    }
+
     public static int objects(Object left, Object right) {
         return left.toString().compareTo(right.toString());
     }

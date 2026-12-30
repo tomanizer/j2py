@@ -1679,6 +1679,136 @@ def test_string_compare_to_matches_java(left: str, right: str, expected: int) ->
     assert subject.suffix("x" + left, right) == expected
 
 
+@pytest.mark.parametrize(
+    ("method", "value", "other", "expected"),
+    [
+        ("formatted", "😀", "\ue000", -1987),
+        ("joined", ["alpha", "zeta"], "alpha,alpha", 25),
+        ("formatted", None, "null", 0),
+        ("joined", ["a", None, "b"], "a,null,b", 0),
+    ],
+)
+def test_compare_to_string_factory_result(
+    method: str, value: str | list[str | None] | None, other: str, expected: int
+) -> None:
+    result = translate_source_with_diagnostics((FIXTURES / "java/StringCompare.java").read_text())
+    subject = assert_module_executes(result.source)["StringCompare"]
+    compare = getattr(subject, method)
+    assert compare(value, other) == expected
+    with pytest.raises(AttributeError):
+        compare(value, None)
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize("form", ["many", "one", "array"])
+def test_compare_to_joined_string_preserves_nulls(form: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Names {
+            static int one(String d, String a) {
+                return String.join(d, a).compareTo("null");
+            }
+            static int many(String d, String a) {
+                return String.join(d, a, "x").compareTo("null-x");
+            }
+            static int array(String d, String[] a) {
+                return String.join(d, a).compareTo("null");
+            }
+        }
+        """,
+        CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}}),
+    )
+    compare = getattr(assert_module_executes(result.source)["Names"], form)
+    value = [None] if form == "array" else None
+    assert compare("-", value) == 0
+    with pytest.raises(ValueError):
+        compare(None, value)
+    if form == "array":
+        with pytest.raises(ValueError):
+            compare("-", None)
+
+
+@pytest.mark.parametrize("method", ["characters", "boxed"])
+def test_compare_to_character_uses_the_code_unit_difference(method: str) -> None:
+    cfg = CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}})
+    result = translate_source_with_diagnostics(
+        (FIXTURES / "java/StringCompare.java").read_text(), cfg
+    )
+    subject = assert_module_executes(result.source)["StringCompare"]
+    compare = getattr(subject, method)
+    assert compare("a", "z") == -25
+    assert compare("\ud803", "\ud800") == 3
+    assert compare("\uffff", "\x00") == 65535
+    assert compare("a", "a") == 0
+    with pytest.raises(ValueError):
+        compare("a", None)
+    if method == "characters":
+        with pytest.raises(ValueError):
+            compare(None, "a")
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize(
+    "expression", ['String.format("%s", another)', 'String.join(",", another)']
+)
+def test_compare_to_keeps_project_string_factories(expression: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static class String {
+                int compareTo(String value) { return 17; }
+                static String format(java.lang.String spec, String value) { return value; }
+                static String join(java.lang.String delimiter, String value) { return value; }
+            }
+            static int compare(String another) {
+                return EXPR.compareTo(another);
+            }
+        }
+        """.replace("EXPR", expression),
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare(subject.String()) == 17
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_keeps_project_value_named_string() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static class Factory {
+                Factory format(java.lang.String spec, Factory other) { return other; }
+                int compareTo(Factory other) { return 17; }
+            }
+            static int compare(Factory String, Factory other) {
+                return String.format("%s", other).compareTo(other);
+            }
+        }
+        """,
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare(subject.Factory(), subject.Factory()) == 17
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_keeps_project_character_value_of() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static class Character {
+                int compareTo(Character value) { return 17; }
+                static Character valueOf(Character[] values) { return values[0]; }
+            }
+            static int compare(Character[] values) {
+                return Character.valueOf(values).compareTo(values[0]);
+            }
+        }
+        """,
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare([subject.Character()]) == 17
+    assert not result.diagnostics.unhandled
+
+
 @pytest.mark.parametrize("custom", [False, True])
 def test_string_compare_to_evaluates_once_in_order_before_null_check(custom: bool) -> None:
     cfg = CFG.model_copy(deep=True)
@@ -1714,7 +1844,7 @@ def test_string_compare_to_evaluates_once_in_order_before_null_check(custom: boo
         assert calls == [0, 1]
 
 
-@pytest.mark.parametrize("name", ["Rank", "String"])
+@pytest.mark.parametrize("name", ["Rank", "String", "Character"])
 def test_compare_to_calls_the_project_method(name: str) -> None:
     result = translate_source_with_diagnostics(
         """
@@ -2074,7 +2204,7 @@ def test_compare_to_ignores_caller_shadowing_on_another_types_field() -> None:
     assert not result.diagnostics.unhandled
 
 
-@pytest.mark.parametrize("name", ["String", "Integer"])
+@pytest.mark.parametrize("name", ["String", "Integer", "Character"])
 def test_compare_to_recognizes_a_type_parameter_shadowing_java_lang(name: str) -> None:
     result = translate_source_with_diagnostics(
         """

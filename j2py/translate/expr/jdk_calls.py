@@ -52,8 +52,11 @@ def translate_known_static_method_invocation(
     ctx: TranslationContext,
 ) -> str | None:
     receiver = _receiver_simple_name(raw_receiver)
-    if receiver == "String" and reference_type_name(raw_receiver, ctx) != "java.lang.String":
-        return None
+    if receiver in {"String", "Character"}:
+        target = node.child_by_field("object")
+        owner = resolved_reference_type(target, ctx) if target is not None else None
+        if (owner or reference_type_name(raw_receiver, ctx)) != f"java.lang.{receiver}":
+            return None
     translator = _STATIC_CALL_TRANSLATORS.get(receiver)
     if translator is None:
         return None
@@ -238,12 +241,27 @@ def _translate_string_static_call(
         format_arg_nodes = (
             arg_nodes[1:] if arg_nodes and _is_locale_argument(arg_nodes[0]) else arg_nodes
         )
+        if (
+            len(format_args) == 2
+            and format_args[0] == '"%s"'
+            and resolved_reference_type(format_arg_nodes[1], ctx) == "java.lang.String"
+        ):
+            # A single String argument is already formatted except for Java null.
+            ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_value")
+            return f"_j2py_string_value({format_args[1]})"
         return translate_string_format(format_args, arg_nodes=format_arg_nodes, ctx=ctx)
     if method_name == "join" and len(args) >= 2:
-        if len(args) == 2:
-            ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_join")
-            return f"_j2py_string_join({args[0]}, {args[1]})"
-        return f"{args[0]}.join([{', '.join(args[1:])}])"
+        # A single String is one vararg, even when null. A null array is an error.
+        element_type = resolved_reference_type(arg_nodes[1], ctx)
+        single = element_type in {
+            "java.lang.String",
+            "java.lang.CharSequence",
+            "java.lang.StringBuilder",
+        }
+        if element_type in {"CharSequence", "StringBuilder"}:
+            single = element_type not in ctx.name_resolver.bindings.declared_classes
+        elements = f"[{', '.join(args[1:])}]" if len(args) > 2 or single else args[1]
+        return _checked_read(node, "_j2py_string_join", [args[0], elements], ctx)
     return None
 
 
@@ -662,7 +680,8 @@ def _translate_compare_to_call(
         return None
     target = receiver_nodes[0]
     java_type = resolved_reference_type(target, ctx)
-    if java_type == "java.lang.String":
+    if java_type in {"java.lang.String", "java.lang.Character"}:
+        # A Java Character is exactly one UTF-16 code unit, including lone surrogates.
         return _checked_read(node, "_j2py_utf16_compare", [receiver, *arg_expressions], ctx)
     if java_type in {
         "java.lang.Byte",

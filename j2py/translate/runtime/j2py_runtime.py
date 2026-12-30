@@ -578,17 +578,21 @@ def _j2py_string_value(value: Any) -> str:
     return "null" if value is None else str(value)
 
 
-def _j2py_string_join(delimiter: str, elements: Any) -> str:
-    """Return Java ``String.join(delimiter, elements)`` for iterable or single strings."""
+def _j2py_string_join(
+    delimiter: str | None, elements: Any, *, null_error: type[Exception] = AttributeError
+) -> str:
+    """Join Java character sequences, spelling each null element as "null"."""
+    if delimiter is None or elements is None:
+        raise null_error("null String.join delimiter or elements")
     if isinstance(elements, str):
-        return delimiter.join([elements])
+        return elements
     if (
         isinstance(elements, (list, tuple))
         and len(elements) == 1
         and isinstance(elements[0], (list, tuple))
     ):
         elements = elements[0]
-    return delimiter.join(elements)
+    return str(delimiter).join("null" if item is None else str(item) for item in elements)
 
 
 def _j2py_marker(target: Any, name: str, **metadata: Any) -> Any:

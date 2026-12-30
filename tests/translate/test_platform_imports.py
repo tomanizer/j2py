@@ -16,7 +16,12 @@ from j2py.translate.name_resolution import (
 from j2py.translate.rules.imports import java_import_policy
 from j2py.translate.skeleton import translate_skeleton_with_diagnostics
 from tests.conftest import CORPUS_CONSTRUCT_FIXTURES
-from tests.translate.skeleton.helpers import CFG, FIXTURES, translate_source_with_diagnostics
+from tests.translate.skeleton.helpers import (
+    CFG,
+    FIXTURES,
+    assert_module_executes,
+    translate_source_with_diagnostics,
+)
 
 
 @pytest.mark.parametrize(
@@ -294,11 +299,11 @@ def test_implicit_java_lang_jdk_calls_do_not_become_same_package_imports() -> No
     assert "parsed = int(value)" in result.source
     assert "return _j2py_signed((parsed + 1), 64, checked=True)" in result.source
     assert "return _j2py_long_hash_code(value)" in result.source
-    assert (
-        'return _j2py_string_value(".".join([a, b])) + _j2py_string_value(str(builder))'
-        in result.source
-    )
-    assert 'return _j2py_string_join("-", a)' in result.source
+    refs = assert_module_executes(result.source)["JdkRefs"]()
+    assert refs.join("a", "b") == "a.ba"
+    assert refs.join("a", None) == "a.nulla"
+    assert refs.join_one("text") == "text"
+    assert refs.join_one(None) == "null"
     assert 'return "".join(chars)' in result.source
     assert "_j2py_arraycopy(src, 0, dest, 1, 2)" in result.source
 

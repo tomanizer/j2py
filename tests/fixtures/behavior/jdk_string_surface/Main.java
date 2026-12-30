@@ -27,6 +27,22 @@ public class Main {
         return left.compareTo(right);
     }
 
+    static int formatted(String value, String other) {
+        return String.format("%s", value).compareTo(other);
+    }
+
+    static int joined(String[] values, String other) {
+        return String.join(",", values).compareTo(other);
+    }
+
+    static int characters(Character left, java.lang.Character right) {
+        return left.compareTo(right);
+    }
+
+    static int boxed(char left, Character right) {
+        return Character.valueOf(left).compareTo(right);
+    }
+
     static int objectDifference(Object left, Object right) {
         return left.toString().compareTo(right.toString());
     }
@@ -36,6 +52,22 @@ public class Main {
     }
 
     public static void main(String[] args) {
+        System.out.println(formatted("\uD83D\uDE00", "\uE000"));
+        System.out.println(joined(new String[] {"alpha", "zeta"}, "alpha,alpha"));
+        System.out.println(formatted(null, "null"));
+        System.out.println(joined(new String[] {"a", null, "b"}, "a,null,b"));
+        try {
+            joined(null, "other");
+        } catch (NullPointerException expected) {
+            System.out.println("null elements array");
+        }
+        System.out.println(characters('a', 'z'));
+        System.out.println(boxed("\uD803".charAt(0), "\uD800".charAt(0)));
+        try {
+            characters(null, 'x');
+        } catch (NullPointerException expected) {
+            System.out.println("null character receiver");
+        }
         System.out.println(erased("alpha", "zeta"));
         System.out.println(erased("\uD83D\uDE00", "\uE000"));
         System.out.println(erased(2, 10));

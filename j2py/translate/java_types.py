@@ -207,7 +207,9 @@ def field_access_java_type(node: JavaNode, ctx: TranslationContext) -> str | Non
     return type_fields.get(field_name)
 
 
-_BOXED_NAMES = frozenset({"Byte", "Short", "Integer", "Long", "Float", "Double", "Boolean"})
+_BOXED_NAMES = frozenset(
+    {"Byte", "Short", "Integer", "Long", "Float", "Double", "Boolean", "Character"}
+)
 
 
 def is_type_parameter(target: JavaNode, raw: str) -> bool:
@@ -323,6 +325,8 @@ def resolved_reference_type(node: JavaNode, ctx: TranslationContext) -> str | No
     if not owner:
         return None
     if owner == "java.lang.String" and name.text in {
+        "format",
+        "join",
         "valueOf",
         "substring",
         "trim",

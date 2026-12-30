@@ -20,6 +20,12 @@ vendored `_j2py_utf16_compare` helper. Evaluate the receiver and argument
 once in source order, then apply the configured `NullPointerException`
 mapping to either null operand.
 
+The existing `String.format` and `String.join` rules produce strings as well.
+Resolve the owner before using a JDK factory so project classes and values
+with the same name keep their own methods. A boxed `java.lang.Character`
+contains one UTF-16 code unit. Reuse the same helper for its `compareTo`
+to preserve the exact difference, including for an isolated surrogate.
+
 An explicit no-argument `toString()` returns a Java string. When it forms
 either operand, check its receiver as part of the conversion. A null object
 on the left must throw before evaluating the expression on the right.
@@ -51,6 +57,11 @@ Callers can inspect the full difference as well as its sign. A comparison
 allocates two temporary UTF-16 buffers. Receiver recognition depends on
 available declarations and known calls. The translator cannot infer every
 runtime implementation of `Comparable`.
+
+For the literal format `"%s"` with one String argument, render null as
+`"null"`. A null element of `String.join` also contributes `"null"`. A
+null delimiter or elements array throws. General Formatter patterns
+and locale-specific formatting retain their existing limitations.
 
 The guarded qualifier probe now runs in the regular suite. Exact-value
 checks on the original Jackson class supplement the upstream ordering tests.
