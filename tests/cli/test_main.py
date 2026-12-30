@@ -2936,6 +2936,125 @@ def test_incremental_runtime_missing_for_skipped_caller_is_generated(runtime_pro
     assert state["runtime"]["output_sha256"] == hashlib.sha256(helper.read_bytes()).hexdigest()
 
 
+@pytest.mark.parametrize(
+    ("mode", "package", "statement", "required"),
+    [
+        ("json", "", "from .j2py_runtime import _j2py_idiv", True),
+        ("watch", "p", "from ..j2py_runtime import _j2py_idiv", True),
+        ("json", "p.q", "from ... import j2py_runtime as rt", True),
+        ("json", "p", "from .j2py_runtime import _j2py_idiv", False),
+    ],
+)
+def test_incremental_runtime_package_relative_import(
+    runtime_project, monkeypatch, mode: str, package: str, statement: str, required: bool
+) -> None:
+    from j2py.translate.runtime import runtime_module_source
+
+    java, output, args = runtime_project
+    if package:
+        java.write_text(f"package {package};\n" + java.read_text())
+        assert _runtime_upgrade(args, "json", monkeypatch).exit_code == 0
+    caller = output.joinpath(*package.split(".")) / "Probe.py"
+    caller.write_text(f"{statement}\n# reviewed package import\n")
+    previous = caller.read_bytes()
+    helper = output / "j2py_runtime.py"
+    helper.unlink()
+
+    result = _runtime_upgrade(args, mode, monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert caller.read_bytes() == previous
+    if mode == "json":
+        assert json.loads(result.output)["skipped"] == 1
+    assert helper.exists() == required
+    state = json.loads((output / ".j2py-state.json").read_text())
+    if required:
+        assert helper.read_bytes() == runtime_module_source().encode()
+        assert state["runtime"]["output_sha256"] == hashlib.sha256(helper.read_bytes()).hexdigest()
+    else:
+        assert "runtime" not in state
+
+
+@pytest.mark.parametrize(
+    ("mode", "field", "damage"),
+    [
+        ("json", "validation", "missing"),
+        ("json", "validation", {"syntax_ok": "false", "ruff_ok": True, "mypy_ok": True}),
+        ("json", "validation", {"syntax_errors": "wrong type"}),
+        ("watch", "findings", [{}]),
+        ("json", "structure", {"unexpected": 1}),
+        ("watch", "warnings", [None]),
+        ("json", "handled", "bad"),
+    ],
+)
+def test_incremental_runtime_rejects_damaged_cached_evidence(
+    runtime_project, monkeypatch, mode: str, field: str, damage: object
+) -> None:
+    _, output, args = runtime_project
+    state = output / ".j2py-state.json"
+    data = json.loads(state.read_text())
+    evidence = data["files"]["Probe.java"]["evidence"]
+    if damage == "missing":
+        del evidence[field]
+    else:
+        evidence[field] = damage
+    state.write_text(json.dumps(data))
+    before = _output_tree(output)
+
+    result = _runtime_upgrade(args, mode, monkeypatch)
+    assert result.exit_code == 1 and _output_tree(output) == before
+    if mode == "json":
+        assert state.name in json.loads(result.output)["conflicts"]
+    else:
+        assert state.name in result.output
+
+
+@pytest.mark.parametrize(
+    ("mode", "target", "overwrite", "link"),
+    [
+        ("json", "j2py_runtime.py", False, "symlink"),
+        ("watch", "Probe.py", False, "symlink"),
+        ("json", "Probe.py", True, "symlink"),
+        ("json", "reviewed.json", True, "hardlink"),
+    ],
+)
+def test_incremental_runtime_rejects_linked_wiring_sidecar_before_writing(
+    runtime_project, cfg, monkeypatch, mode: str, target: str, overwrite: bool, link: str
+) -> None:
+    from tests.fixtures.framework.reference_plugin import ReferenceFrameworkPlugin
+
+    java, output, args = runtime_project
+    cfg = cfg.model_copy(
+        update={"framework_plugins": [ReferenceFrameworkPlugin()], "emit_wiring_metadata": True}
+    )
+    for command in ("translate", "watch"):
+        monkeypatch.setattr(f"j2py.cli.{command}.load_config", lambda *_: cfg)
+    orders = java.parent / "Orders.java"
+    orders.write_text("@MappedController public class Orders {}")
+    assert _runtime_upgrade(args, "json", monkeypatch).exit_code == 0
+    sidecar = output / "Orders.wiring.json"
+    assert json.loads(sidecar.read_text())["elements"]
+    sidecar.unlink()
+    if link == "hardlink":
+        (output / target).write_text("reviewed\n")
+        sidecar.hardlink_to(output / target)
+    else:
+        sidecar.symlink_to(output / target)
+    caller = output / "Probe.py"
+    caller.write_text(caller.read_text() + "# reviewed caller\n")
+    orders.write_text("@MappedController public class Orders { int id; }")
+    before = _output_tree(output)
+
+    if overwrite:
+        args = [*args, "--overwrite-edits"]
+    result = _runtime_upgrade(args, mode, monkeypatch)
+    assert _output_tree(output) == before and sidecar.samefile(output / target)
+    assert result.exit_code == 1, result.output
+    if mode == "json":
+        assert sidecar.name in json.loads(result.output)["conflicts"]
+    else:
+        assert sidecar.name in result.output
+
+
 def test_incremental_runtime_unused_never_adopts_edits(runtime_project) -> None:
     _, output, args = runtime_project
     helper = output / "j2py_runtime.py"

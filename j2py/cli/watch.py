@@ -150,7 +150,9 @@ def run_watch_translation(
             workers=cfg.workers,
             llm_concurrency=cfg.llm_concurrency,
         )
-        runtime = check_incremental_outputs(batch, source, output)
+        runtime = check_incremental_outputs(
+            batch, source, output, emit_wiring_metadata=cfg.emit_wiring_metadata
+        )
         output.mkdir(parents=True, exist_ok=True)
         runtime.write(output)
         write_directory_translation_results(batch, cfg)

@@ -80,6 +80,54 @@ def safe_output(path: Path, output_root: Path) -> bool:
     return not path.exists() or (path.is_file() and path.stat().st_nlink == 1)
 
 
+def _valid_cached_evidence(evidence: object) -> bool:
+    """Ensure the saved checks can be restored before the pipeline skips a caller."""
+    if evidence is None:
+        return True  # Older entries without cached checks are regenerated.
+    if (
+        not isinstance(evidence, dict)
+        or not isinstance(evidence.get("parse_ok"), bool)
+        or type(evidence.get("handled")) is not int
+        or evidence["handled"] < 0
+        or not all(isinstance(evidence.get(k), list) for k in ("warnings", "unhandled", "findings"))
+    ):
+        return False
+
+    from j2py.llm.review import LlmReviewFinding
+    from j2py.translate.diagnostics import TranslationDiagnostic
+    from j2py.validate.checks import ValidationResult
+    from j2py.verify.structure import StructuralVerificationResult
+
+    # Use the same constructors as skipped_result so partial or unknown fields
+    # cannot raise during restoration. Validation paths are never stored.
+    errors = []
+    try:
+        for key in ("warnings", "unhandled"):
+            for diagnostic in evidence[key]:
+                TranslationDiagnostic(**diagnostic)
+        for finding in evidence["findings"]:
+            LlmReviewFinding(**finding)
+        if evidence["validation"] is not None:
+            checks = ValidationResult(path=Path(), **evidence["validation"])
+            # A nonempty string such as "false" must never pass a cached check.
+            flags = (checks.syntax_ok, checks.ruff_ok, checks.mypy_ok)
+            reasons = (checks.ruff_skipped_reason, checks.mypy_skipped_reason)
+            if (
+                not all(isinstance(flag, bool) for flag in flags)
+                or any(reason not in (None, "tier", "unavailable") for reason in reasons)
+                or checks.tier not in ("syntax", "lint", "full")
+            ):
+                return False
+            errors.extend([checks.syntax_errors, checks.ruff_errors, checks.mypy_errors])
+        if evidence["structure"] is not None:
+            errors.append(StructuralVerificationResult(**evidence["structure"]).errors)
+    except (KeyError, TypeError):
+        return False
+    return all(
+        isinstance(group, list) and all(isinstance(s, str) for s in group) for group in errors
+    )
+
+
 def read_state_manifest(output_root: Path) -> dict[str, Any] | None:
     """Distinguish an absent state file from one that cannot safely be used."""
     path = state_path(output_root)
@@ -104,7 +152,7 @@ def read_state_manifest(output_root: Path) -> dict[str, Any] | None:
             or not isinstance(entry.get("output_path"), str)
             or not isinstance(entry.get("output_sha256"), str | None)
             or not isinstance(entry.get("confidence", 0), int | float)
-            or not isinstance(entry.get("evidence"), dict | None)
+            or not _valid_cached_evidence(entry.get("evidence"))
             or any(type(entry.get(field, 0)) is not int for field in counts)
         ):
             return None

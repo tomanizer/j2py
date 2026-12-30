@@ -288,10 +288,10 @@ class _RuntimeUpdate:
             console.print(f"[green]Written:[/green] {path} (j2py runtime helpers)")
 
 
-def _runtime_update(sources: Iterable[str]) -> _RuntimeUpdate:
+def _runtime_update(sources: Iterable[tuple[str, int]]) -> _RuntimeUpdate:
     from j2py.translate.runtime import imports_runtime, runtime_module_source
 
-    if not any(imports_runtime(source) for source in sources):
+    if not any(imports_runtime(source, depth=depth) for source, depth in sources):
         return _RuntimeUpdate()
     content = runtime_module_source().encode("utf-8")
     return _RuntimeUpdate(content, hashlib.sha256(content).hexdigest())
@@ -299,7 +299,7 @@ def _runtime_update(sources: Iterable[str]) -> _RuntimeUpdate:
 
 def emit_runtime_module(output_root: Path, sources: list[str], *, quiet: bool = False) -> None:
     """Vendor j2py_runtime.py next to translated output when runtime helpers are used."""
-    _runtime_update(sources).write(output_root, quiet=quiet)
+    _runtime_update((source, 0) for source in sources).write(output_root, quiet=quiet)
 
 
 def write_translation_result(
@@ -387,9 +387,11 @@ def check_incremental_outputs(
     output_root: Path,
     *,
     protect_edits: bool = True,
+    emit_wiring_metadata: bool = False,
     json_output: bool = False,
 ) -> _RuntimeUpdate:
     """Check the entire write set before replacing any translated file or state."""
+    from j2py.pipeline import wiring_metadata_sidecar_path
     from j2py.state import (
         RUNTIME_FILE_NAME,
         STATE_FILE_NAME,
@@ -408,7 +410,11 @@ def check_incremental_outputs(
     except ValueError:
         unsafe.add(STATE_FILE_NAME)
         previous = None
-    runtime = _runtime_update(result.python_source for result in batch.files)
+    runtime = _runtime_update(
+        (result.python_source, len(result.output_path.parent.relative_to(output_root).parts))
+        for result in batch.files
+        if result.output_path is not None
+    )
     entries = load_state(output_root) if protect_edits else {}
     for result in batch.files:
         path = result.output_path
@@ -424,6 +430,11 @@ def check_incremental_outputs(
         if not safe_output(path, output_root):
             unsafe.add(key)
             continue
+        if emit_wiring_metadata:
+            # A sidecar write must not follow an alias into a skipped caller or helper.
+            sidecar = wiring_metadata_sidecar_path(path)
+            if not safe_output(sidecar, output_root):
+                unsafe.add(output_key(sidecar, output_root))
         if not protect_edits or not path.exists():
             continue
         entry = entries.get(source_key(result.source_path, source_root))
@@ -593,6 +604,7 @@ def _translate_dir(
             source,
             output,
             protect_edits=incremental and not overwrite_edits,
+            emit_wiring_metadata=cfg.emit_wiring_metadata,
             json_output=json_output,
         )
     if json_output:

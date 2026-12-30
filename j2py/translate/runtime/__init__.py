@@ -101,8 +101,8 @@ __all__ = [
 ]
 
 
-def imports_runtime(source: str) -> bool:
-    """Check actual imports, including in skipped callers edited by reviewers."""
+def imports_runtime(source: str, *, depth: int = 0) -> bool:
+    """Check static imports of the root helper, even in skipped, edited callers."""
     if RUNTIME_MODULE_NAME not in source:
         return False
     try:
@@ -111,12 +111,14 @@ def imports_runtime(source: str) -> bool:
         # Keep the generated import check for incomplete translations.
         return f"from {RUNTIME_MODULE_NAME} import " in source
     for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.ImportFrom)
-            and not node.level
-            and node.module == RUNTIME_MODULE_NAME
-        ):
-            return True
+        if isinstance(node, ast.ImportFrom):
+            # A relative import climbs one directory for each dot after the first.
+            if node.level not in {0, depth + 1}:
+                continue
+            if node.module == RUNTIME_MODULE_NAME:
+                return True
+            if node.module is None and any(n.name == RUNTIME_MODULE_NAME for n in node.names):
+                return True
         if isinstance(node, ast.Import) and any(n.name == RUNTIME_MODULE_NAME for n in node.names):
             return True
     return False
