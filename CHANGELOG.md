@@ -22,6 +22,14 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 - Building the 0.11.0 candidate from a checkout with a shared uv cache now
   excludes cached sources and unrelated nested projects. The distribution
   check rejects unexpected roots and nested `.uv-cache` directories (#940).
+- Streams apply supported two-argument comparators in `sorted` and report
+  unsupported comparators. Previously a descending comparator could silently
+  sort in ascending order. `Integer.compare` keeps its grouping under
+  negation and evaluates computed keys once. Project comparators that
+  shadow JDK types report a gap. Explicit `String::compareTo` sorting
+  compares Java UTF-16 units. A String parameter's `indexOf` key uses those
+  same units. Shift-based keys need manual review. If another step prevents
+  a rewrite, its unused helpers and imports are discarded (#952).
 - `Type.class::isInstance` and `Type.class::isAssignableFrom` no longer emit
   invalid Python, or drop the type inside a stream. They become `isinstance`
   and `issubclass` tests for classes, enums and records declared in the same
@@ -30,6 +38,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 - Nested Java conditionals and lambda branches keep their grouping. Before,
   `p ? (q ? 1 : 2) : 3` became `1 if q else 2 if p else 3`, which could return
   the wrong branch without a warning (#938).
+- Consecutive stream filters preserve the grouping of each predicate in
+  comprehensions and collector helpers. Conditional predicates also produce
+  valid Python when used alone. Arithmetic in filters keeps the Java integer
+  width when the stream element type is known (#953).
 - Stream steps after a `map` now use the mapped value. Before,
   `.map(x -> x + 1).map(y -> y * 2)` silently dropped the first step, and a
   following `filter` could regroup the expression. Each mapped value is now
@@ -37,6 +49,24 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `groupingBy` and `toMap` after `flatMap` looped over the unflattened source;
   they are now reported as a gap. A generated stream loop name no longer hides
   a captured variable or the item of an enclosing stream (#946).
+- Two-argument `Collectors.toMap` applies the key and value mappers in
+  order. Duplicate keys and null values now raise the mapped Java exceptions.
+  Method references and expressions such as `v -> Math.abs(v) < 0` preserve
+  the signed minimum at the selected Java width. Declared mappers receive
+  integral arguments rounded once to their `float` or `double` parameter.
+  Comparing a primitive floating value with a known integral operand now
+  rounds both sides to the Java comparison width. A high bit in a binary,
+  octal or hexadecimal integer literal retains its Java sign before widening.
+  `Math::round` on integer streams selects the Java `float` overload and
+  clamps to the signed int range. Floor and ceiling return doubles.
+  A lambda such as `map(v -> Math.round(v))` uses the same overload.
+  Explicit lambda parameter types determine the overload. On a stream of
+  character arrays, `(Object v) -> String.valueOf(v)` returns `"null"` for
+  null and flags non-null arrays that require a JVM identity string.
+  `String.valueOf` renders booleans as `true` and `false` and rejects a null
+  `char[]`. Unsupported collection rendering, floating conversions inside
+  larger expressions and ambiguous JDK names report a mapper gap. Generated
+  runtime imports wrap at the validator's 88-column limit (#951).
 
 ## 0.11.0 - candidate
 

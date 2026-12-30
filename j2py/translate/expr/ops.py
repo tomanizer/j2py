@@ -78,7 +78,11 @@ def _translate_unary_expression(node: JavaNode, ctx: TranslationContext) -> str:
         return f"not {operand}"
     if operator in {"+", "-", "~"}:
         operand = _translate_unary_operand(operand_node, ctx)
-        if operator == "-" and not operand_node.type.endswith("_integer_literal"):
+        # Nondecimal literals can already be negative at their Java width.
+        # Negating MIN_VALUE wraps back to MIN_VALUE.
+        if operator == "-" and operand_node.type != "decimal_integer_literal":
+            if operand.startswith("-"):
+                operand = f"({operand})"
             width = java_integral_width(operand_node, ctx)
             if width:
                 ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_signed")

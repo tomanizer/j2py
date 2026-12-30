@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import ast
 import builtins
+from typing import TYPE_CHECKING
 
+from j2py.config.default import JDK_EXCEPTION_MAP
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_types import translate_type_annotation
 from j2py.translate.comments import is_comment
@@ -29,6 +31,9 @@ from j2py.translate.rules.naming import (
     translate_field_name,
 )
 from j2py.translate.rules.types import java_default_value, translate_type
+
+if TYPE_CHECKING:
+    from j2py.analyze.symbols import ClassSymbol
 
 _JDK_INTEGRAL_STATIC_FIELD_VALUES = {
     "Byte": {"SIZE": "8", "BYTES": "1", "MIN_VALUE": "-128", "MAX_VALUE": "127"},
@@ -108,19 +113,64 @@ def _is_qualified_this_access(node: JavaNode) -> bool:
     )
 
 
-def _checked_read(node: JavaNode, helper: str, args: list[str], ctx: TranslationContext) -> str:
-    """Use the JDK null mapping for implicit dereferences, even with a shadowing import."""
-    ctx.diagnostics.imports.need_line(f"from j2py_runtime import {helper}")
-    _, mapped = ctx.name_resolver.exception_binding("java.lang.NullPointerException", ctx.cfg)
-    if mapped and mapped != "AttributeError":
+def record_component_read(
+    node: JavaNode, declaration: ClassSymbol, method: str, receiver: str, ctx: TranslationContext
+) -> str | None:
+    """Only implicit accessors survive as fields on a translated frozen dataclass."""
+    if not any(f.name == method and not f.is_static for f in declaration.fields):
+        return None
+    if any(m.name == method and not m.param_types for m in declaration.methods):
+        ctx.diagnostics.record(
+            node, supported=False, reason="custom record accessor needs its body"
+        )
+        ctx.diagnostics.imports.need_todo_sentinel()
+        return f"__j2py_todo__({node.text!r})"
+    field = translate_field_name(method, snake_case=ctx.cfg.snake_case_fields)
+    return f"{receiver}.{field}"
+
+
+def implicit_exception_type(node: JavaNode, name: str, ctx: TranslationContext) -> str:
+    """Resolve an implicit JDK exception independently of shadowing imports."""
+    qualified = f"java.lang.{name}"
+    _, mapped = ctx.name_resolver.exception_binding(qualified, ctx.cfg)
+    if mapped:
         error = getattr(builtins, mapped, None)
         if isinstance(error, type) and issubclass(error, Exception):
-            args = [*args, f"null_error={mapped}"]
-        else:
-            ctx.diagnostics.warn(
-                node, reason="implicit NullPointerException needs a built-in exception"
-            )
+            return mapped
+        ctx.diagnostics.warn(node, reason=f"implicit {name} needs a built-in exception")
+    return JDK_EXCEPTION_MAP[qualified]
+
+
+def _checked_read(node: JavaNode, helper: str, args: list[str], ctx: TranslationContext) -> str:
+    ctx.diagnostics.imports.need_line(f"from j2py_runtime import {helper}")
+    mapped = implicit_exception_type(node, "NullPointerException", ctx)
+    if mapped != "AttributeError":
+        args = [*args, f"null_error={mapped}"]
     return f"{helper}({', '.join(args)})"
+
+
+def _unbox_argument(
+    node: JavaNode,
+    value: str,
+    java_type: str | None,
+    ctx: TranslationContext,
+    *,
+    promote_char: bool = True,
+) -> str:
+    """Check for null before widening a Java character to a numeric argument."""
+    unboxed = _checked_read(node, "_j2py_unbox", [value], ctx)
+    if promote_char and java_type in {"Character", "java.lang.Character"}:
+        return f"ord({unboxed})"
+    return unboxed
+
+
+def _widen_integral(value: str, target: str, ctx: TranslationContext) -> str:
+    """Java widens an integer directly to the selected floating-point width."""
+    if target == "float":
+        # Converting a long through Python float first can round twice.
+        ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_int_to_float")
+        return f"_j2py_int_to_float({value})"
+    return f"float({value})"
 
 
 def _checked_index(index: str, ctx: TranslationContext) -> str:
@@ -345,6 +395,17 @@ def _translate_cast_expression(node: JavaNode, ctx: TranslationContext) -> str:
 
     if type_node.type == "floating_point_type":
         ctx.diagnostics.record(node, supported=True, reason="translated numeric cast")
+        if ctx.expression_aliases and java_integral_width(value_node, ctx):
+            source = java_expression_type(value_node, ctx)
+            value_expr = _unbox_argument(node, value_expr, source, ctx)
+            if source == "char":
+                value_expr = f"ord({value_expr})"
+            return _widen_integral(value_expr, type_node.text, ctx)
+        if ctx.expression_aliases and type_node.text == "float":
+            source = java_expression_type(value_node, ctx)
+            value_expr = _unbox_argument(node, value_expr, source, ctx)
+            ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_float32")
+            return f"_j2py_float32({value_expr})"
         src = java_type_of_value(value_node, ctx)
         if src in {"char", "Character"}:
             return f"float(ord({value_expr}))"
