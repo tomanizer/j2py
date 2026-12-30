@@ -528,7 +528,9 @@ def test_to_map_checked_math_reference(
     assert not result.diagnostics.unhandled
 
 
-@pytest.mark.parametrize("mapper", ["C::pick", "Math::incrementExact"])
+@pytest.mark.parametrize(
+    "mapper", ["C::pick", "Math::incrementExact", "Integer::valueOf", "Long::valueOf"]
+)
 def test_to_map_does_not_guess_static_mapper_width(mapper: str) -> None:
     result = translate_source_with_diagnostics(
         """
@@ -914,6 +916,180 @@ def test_to_map_honors_exception_mappings_and_allows_a_null_key() -> None:
         run([0, 0])
     with pytest.raises(TypeError):
         run([None])
+
+
+@pytest.mark.parametrize("hints", [False, True])
+@pytest.mark.parametrize("error", [AttributeError, ValueError])
+def test_to_map_binds_each_receiver_before_iteration(hints: bool, error: type[Exception]) -> None:
+    cfg = CFG.model_copy(deep=True)
+    cfg.emit_type_hints = hints
+    cfg.exception_map["java.lang.NullPointerException"] = error.__name__
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Map<Integer, Integer> run(List<Integer> rows, Mapper f, Mapper g) {
+                return rows.stream().filter(x -> x > 0)
+                    .collect(Collectors.toMap(f::key, g::value));
+            }
+        }
+        """,
+        cfg,
+    )
+    run = assert_module_executes(result.source)["C"].run
+    assert not result.diagnostics.unhandled
+    events: list[str] = []
+
+    class Mapper:
+        @property
+        def key(self):
+            events.append("bind key")
+            return lambda x: x
+
+        @property
+        def value(self):
+            events.append("bind value")
+            return lambda x: x * 10
+
+    class Rows(list):
+        def __iter__(self):
+            events.append("iterate")
+            return super().__iter__()
+
+    mapper = Mapper()
+    with pytest.raises(error):
+        run(Rows(), None, mapper)
+    assert events == []
+    with pytest.raises(error):
+        run(Rows([-1]), mapper, None)
+    assert events == ["bind key"]
+    events.clear()
+    assert run(Rows([-1, 2, 3]), mapper, mapper) == {2: 20, 3: 30}
+    assert events == ["bind key", "bind value", "iterate"]
+
+
+@pytest.mark.parametrize(
+    ("element", "mapper", "expected"),
+    [
+        ("Integer", "Integer::valueOf", -1),
+        ("? extends Integer", "java.lang.Integer::valueOf", -1),
+        ("Short", "Integer::toString", "-1"),
+        ("Integer", "Integer::toHexString", "ffffffff"),
+        ("Integer", "Integer::toBinaryString", "1" * 32),
+        ("Long", "java.lang.Long::valueOf", -1),
+        ("Integer", "Long::valueOf", -1),
+        ("Integer", "Long::hashCode", 0),
+        ("Integer", "v -> Integer.valueOf(v)", -1),
+    ],
+)
+def test_to_map_unboxes_numeric_jdk_arguments(element: str, mapper: str, expected: object) -> None:
+    cfg = CFG.model_copy(deep=True)
+    cfg.exception_map["java.lang.NullPointerException"] = "LookupError"
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Map<?, ?> run(List<ELEMENT> rows) {
+                return rows.stream().collect(Collectors.toMap(k -> k, MAPPER));
+            }
+        }
+        """.replace("ELEMENT", element).replace("MAPPER", mapper),
+        cfg,
+    )
+    run = assert_module_executes(result.source)["C"].run
+    assert not result.diagnostics.unhandled
+    assert run([-1]) == {-1: expected}
+    with pytest.raises(LookupError):
+        run([None])
+
+
+@pytest.mark.parametrize("mapper", ["Integer::valueOf", "Long::valueOf", "Double::parseDouble"])
+def test_to_map_does_not_treat_string_parsing_as_unboxing(mapper: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Map<?, ?> run(List<String> rows) {
+                return rows.stream().collect(Collectors.toMap(k -> k, MAPPER));
+            }
+        }
+        """.replace("MAPPER", mapper),
+    )
+    assert any("value mapper" in d.reason for d in result.diagnostics.unhandled)
+    with pytest.raises(NotImplementedError):
+        assert_module_executes(result.source)["C"].run([" 1"])
+
+
+@pytest.mark.parametrize(
+    ("element", "mapper", "value", "expected"),
+    [
+        ("Character", "f::number", "a", 97),
+        ("Character", "this::letter", "a", "a"),
+        ("Integer", "this::constant", 2, 1),
+        ("Integer", "this::choose", 2, "int"),
+        ("Long", "f::choose", 2, "long"),
+    ],
+)
+def test_to_map_uses_declared_bound_parameters(
+    element: str, mapper: str, value: object, expected: object
+) -> None:
+    cfg = CFG.model_copy(deep=True)
+    cfg.exception_map["java.lang.NullPointerException"] = "ValueError"
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            int number(int x) { return x; }
+            char letter(char x) { return x; }
+            int constant(int x) { return 1; }
+            String choose(int x) { return "int"; }
+            String choose(long x) { return "long"; }
+            Integer boxed(Integer x) { return x; }
+
+            Map<Object, Integer> run(List<ELEMENT> rows, C f) {
+                return rows.stream().collect(
+                    Collectors.<ELEMENT, Object, Integer>toMap(MAPPER, v -> 1));
+            }
+
+            Map<Integer, Integer> nullable(List<Integer> rows) {
+                return rows.stream().collect(Collectors.toMap(this::boxed, v -> 1));
+            }
+        }
+        """.replace("ELEMENT", element).replace("MAPPER", mapper),
+        cfg,
+    )
+    assert not result.diagnostics.unhandled
+    cls = assert_module_executes(result.source)["C"]
+    assert cls().run([value], cls()) == {expected: 1}
+    assert cls().nullable([None]) == {None: 1}
+    with pytest.raises(ValueError):
+        cls().run([None], cls())
+
+
+def test_to_map_bound_string_method_requires_a_java_rule() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        import java.util.stream.Collectors;
+
+        class C {
+            static Map<Integer, Character> run(List<Integer> rows, String text) {
+                return rows.stream().collect(Collectors.toMap(k -> k, text::charAt));
+            }
+        }
+        """,
+    )
+    assert any("value mapper" in d.reason for d in result.diagnostics.unhandled)
+    with pytest.raises(NotImplementedError):
+        assert_module_executes(result.source)["C"].run([0], "abc")
 
 
 def test_to_map_checks_the_value_before_rejecting_a_duplicate_key() -> None:

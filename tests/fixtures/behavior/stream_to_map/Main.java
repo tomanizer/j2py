@@ -19,6 +19,26 @@ public class Main {
         return rows.stream().collect(Collectors.toMap(Math::abs, Math::incrementExact));
     }
 
+    Integer keep(Integer row) {
+        return row;
+    }
+
+    static Map<Integer, Integer> references(List<Integer> rows, Main f) {
+        return rows.stream().collect(Collectors.toMap(f::keep, Integer::valueOf));
+    }
+
+    int number(int row) { return row; }
+    String choose(int row) { return "int"; }
+    String choose(long row) { return "long"; }
+
+    static Map<Character, Integer> chars(List<Character> rows, Main f) {
+        return rows.stream().collect(Collectors.<Character, Character, Integer>toMap(k -> k, f::number));
+    }
+
+    Map<Integer, String> choices(List<Integer> rows) {
+        return rows.stream().collect(Collectors.toMap(k -> k, this::choose));
+    }
+
     static Map<Integer, Integer> index(List<? extends Integer> rows) {
         return rows.stream().collect(Collectors.toMap(k -> k % 2, v -> v * 10));
     }
@@ -35,6 +55,25 @@ public class Main {
     }
 
     public static void main(String[] args) {
+        try {
+            references(Arrays.asList(), null);
+        } catch (NullPointerException missing) {
+            System.out.println("null receiver on empty input");
+        }
+        try {
+            references(Arrays.asList(1, null), new Main());
+        } catch (NullPointerException missing) {
+            System.out.println("null in Integer.valueOf");
+        }
+        System.out.println(references(Arrays.asList(5), new Main()).get(5));
+        Main bound = new Main();
+        System.out.println(chars(Arrays.asList('a'), bound).get('a'));
+        System.out.println(bound.choices(Arrays.asList(2)).get(2));
+        try {
+            bound.choices(Arrays.asList(2, null));
+        } catch (NullPointerException missing) {
+            System.out.println("null in bound primitive");
+        }
         Map<Integer, Integer> units = codes(Arrays.asList('a', (char) 0, (char) 55296, (char) 65535));
         System.out.println(units.get(97));
         System.out.println(units.get(0));

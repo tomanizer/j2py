@@ -51,11 +51,32 @@ def translate_known_static_method_invocation(
     reference_arg_type: str | None = None,
 ) -> str | None:
     receiver = _receiver_simple_name(raw_receiver)
-    if len(args) == 1 and (receiver in {"Integer", "Long"} or (receiver == "Math" and arg_nodes)):
+    if len(args) == 1 and receiver in {"Integer", "Long", "Double"}:
         argument_type = java_expression_type(arg_nodes[0], ctx) if arg_nodes else reference_arg_type
-        if argument_type in {"Character", "java.lang.Character"}:
-            args = [_unbox_argument(node, args[0], argument_type, ctx)]
+        boxed = (argument_type or "").removeprefix("java.lang.")
+        narrow = boxed in {"Byte", "Short", "Character", "Integer"}
+        if (
+            receiver == "Integer"
+            and narrow
+            and method_name in {"valueOf", "toString", "toHexString", "toBinaryString"}
+        ) or (
+            receiver == "Long"
+            and (narrow or boxed == "Long")
+            and method_name in {"valueOf", "hashCode"}
+        ):
+            value = _unbox_argument(node, args[0], argument_type, ctx)
+            if method_name in {"toHexString", "toBinaryString"}:
+                value = f"({value} & 0xFFFFFFFF)"
+            args = [value]
+        elif node.type == "method_reference":
+            # String parsing is a different overload, with its own syntax,
+            # ranges and exceptions. Do not treat it as primitive unboxing.
+            return None
     if receiver == "Math":
+        if len(arg_nodes) == 1:
+            argument_type = java_expression_type(arg_nodes[0], ctx)
+            if argument_type in {"Character", "java.lang.Character"}:
+                args = [_unbox_argument(node, args[0], argument_type, ctx)]
         return _translate_math_static_call(
             node, method_name, arg_nodes, args, ctx, reference_arg_type
         )

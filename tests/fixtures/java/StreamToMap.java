@@ -11,6 +11,14 @@ public class StreamToMap {
         return rows.stream().collect(Collectors.toMap(Math::abs, Math::incrementExact));
     }
 
+    Integer keep(Integer row) {
+        return row;
+    }
+
+    static Map<Integer, Integer> references(List<Integer> rows, StreamToMap f) {
+        return rows.stream().collect(Collectors.toMap(f::keep, Integer::valueOf));
+    }
+
     public static Map<Long, Long> magnitudes(List<Long> rows) {
         return rows.stream().collect(Collectors.toMap(k -> k, Math::abs));
     }

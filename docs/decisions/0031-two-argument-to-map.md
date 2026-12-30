@@ -43,6 +43,17 @@ overload inside a lambda. A boxed `Character` becomes its unsigned UTF-16
 code unit for a numeric parameter. Keep the one-character Python string
 when Java expects a `char`.
 
+Bind each simple receiver such as `f` in `f::key` once before iteration.
+Check receivers for null in argument order, including on empty streams.
+Use the same parameter and overload checks for methods declared in the
+source file, whether bound to a receiver or static. A Java method bound
+to a converted type such as `String` needs a separate rule. Record a
+gap instead of binding that name on the Python built-in.
+Use the stream element type to distinguish primitive `Integer` and `Long`
+mappers from parsing overloads. Report a gap for string parsing and
+unknown types. Java binary and hexadecimal rendering of an `int` uses
+its unsigned 32-bit representation.
+
 ## Consequences
 
 Reviewers can inspect each mapper and exception check separately. The helper

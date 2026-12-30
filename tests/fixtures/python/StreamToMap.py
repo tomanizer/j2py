@@ -40,6 +40,29 @@ class StreamToMap:
             return result
         return _j2py_to_map_1(rows)
 
+    def keep(self, row: int) -> int:
+        return row
+
+    @staticmethod
+    def references(rows: list[int], f: StreamToMap) -> dict[int, int]:
+
+        def _j2py_to_map_1(source: Iterable[int]) -> dict[int, int]:
+            key_mapper_receiver = f
+            if key_mapper_receiver is None:
+                raise AttributeError("null receiver in Collectors.toMap")
+            key_mapper = key_mapper_receiver.keep
+            result = {}
+            for row in source:
+                key = key_mapper(row)
+                value = int(_j2py_unbox(row))
+                if value is None:
+                    raise AttributeError("null value in Collectors.toMap")
+                if key in result:
+                    raise RuntimeError("duplicate key in Collectors.toMap")
+                result[key] = value
+            return result
+        return _j2py_to_map_1(rows)
+
     @staticmethod
     def magnitudes(rows: list[int]) -> dict[int, int]:
 

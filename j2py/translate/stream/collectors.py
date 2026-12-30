@@ -24,7 +24,7 @@ from j2py.translate.expr.lambdas import (
     _lambda_body_expression,
     is_class_literal_reference,
 )
-from j2py.translate.java_types import java_type_simple_name
+from j2py.translate.java_types import java_expression_type, java_type_simple_name
 from j2py.translate.member_resolution import source_overload_target
 from j2py.translate.node_utils import first_child_by_type, unwrap_parens
 from j2py.translate.rules.naming import translate_field_name, translate_method_name
@@ -266,8 +266,9 @@ def _translate_to_map_collector(
     # The mappers can introduce helpers that need the current loop variable.
     # Keep those helpers inside the collector, where the variable is bound.
     start = len(ctx.pending_local_helpers)
-    key_mapper = _to_map_mapper(key_arg, state.item_name, element_type, ctx)
-    value_mapper = _to_map_mapper(value_arg, state.item_name, element_type, ctx)
+    bindings: dict[str, tuple[str, str]] = {}
+    key_mapper = _to_map_mapper(key_arg, state, ctx, bindings, "key_mapper")
+    value_mapper = _to_map_mapper(value_arg, state, ctx, bindings, "value_mapper")
     nested_helpers = ctx.pending_local_helpers[start:]
     del ctx.pending_local_helpers[start:]
     if key_mapper is None or value_mapper is None:
@@ -315,9 +316,25 @@ def _translate_to_map_collector(
     helper_lines = [
         f"        def {helper_name}({parameter}){returns}:",
         *("    " + line if line else "" for helper in nested_helpers for line in helper),
-        f"            {result} = {{}}",
-        f"            for {state.item_name} in {items}:",
     ]
+    # Java evaluates the bound references left to right when the collector
+    # is created, even for an empty stream or when every item is filtered out.
+    for mapper, (receiver, method) in bindings.items():
+        target = state.unused_name(f"{mapper}_receiver")
+        helper_lines.extend(
+            [
+                f"            {target} = {receiver}",
+                f"            if {target} is None:",
+                f'                raise {null_error}("null receiver in Collectors.toMap")',
+                f"            {mapper} = {target}.{method}",
+            ]
+        )
+    helper_lines.extend(
+        [
+            f"            {result} = {{}}",
+            f"            for {state.item_name} in {items}:",
+        ]
+    )
     if filter_conds:
         helper_lines.append(f"                if not ({filter_conds}):")
         helper_lines.append("                    continue")
@@ -357,9 +374,15 @@ def _to_map_output_type(node: JavaNode, ctx: TranslationContext) -> str:
 
 
 def _to_map_mapper(
-    arg: JavaNode, item: str, element_type: str | None, ctx: TranslationContext
+    arg: JavaNode,
+    state: StreamPipelineState,
+    ctx: TranslationContext,
+    bindings: dict[str, tuple[str, str]],
+    role: str,
 ) -> str | None:
     arg = unwrap_parens(arg)
+    item = state.item_name
+    element_type = state.element_java_type
     if arg.type == "method_invocation" and _is_function_identity(arg):
         return item
     if arg.type == "lambda_expression" and any(
@@ -367,13 +390,93 @@ def _to_map_mapper(
     ):
         return None
     if arg.type == "method_reference" and arg.named_children:
-        return _to_map_method_reference(arg, item, element_type, ctx)
+        owner = unwrap_parens(arg.named_children[0])
+        receiver_type = (
+            ctx.containing_class_name if owner.type == "this" else java_expression_type(owner, ctx)
+        )
+        if owner.type == "this" or (
+            owner.type == "identifier"
+            and (
+                receiver_type is not None
+                or owner.text in ctx.expression_aliases
+                or owner.text in ctx.local_names
+                or owner.text in ctx.param_names
+            )
+        ):
+            types = ctx.name_resolver.bindings
+            raw = (receiver_type or "").split("<", 1)[0]
+            target = types.concrete_type_paths.get(raw, raw)
+            simple = java_type_simple_name(raw)
+            if target in types.declared_classes:
+                call = _declared_mapper_binding(arg, target, state, ctx, is_static=False)
+                if call is None:
+                    return None
+                method, argument = call
+            elif simple in ctx.cfg.type_map or simple in ctx.cfg.collection_map:
+                # A lowered receiver such as str has no Java charAt method to bind.
+                return None
+            else:
+                method = translate_method_name(
+                    arg.children[-1].text, snake_case=ctx.cfg.snake_case_methods
+                )
+                argument = item
+            name = state.unused_name(role)
+            bindings[name] = (translate_expression(owner, ctx), method)
+            return f"{name}({argument})"
+        return _to_map_method_reference(arg, state, ctx)
     return _stream_map_expression(arg, item, ctx, element_type)
 
 
+def _declared_mapper_binding(
+    arg: JavaNode,
+    target: str,
+    state: StreamPipelineState,
+    ctx: TranslationContext,
+    *,
+    is_static: bool,
+) -> tuple[str, str] | None:
+    """Resolve a unary mapper and its argument before Python erases Java widths."""
+    method = arg.children[-1].text
+    declaration = ctx.name_resolver.bindings.declared_classes[target]
+    unary = [
+        m
+        for m in declaration.methods
+        if m.name == method and m.is_static == is_static and len(m.param_types) == 1
+    ]
+    if not unary:
+        return None
+    element_type = state.element_java_type
+    targets = ctx.overload_call_targets.get(method) if target == ctx.containing_class_name else None
+    promote_char = True
+    if targets or len(unary) > 1:
+        if not targets or not element_type:
+            return None
+        match = source_overload_target(targets, [element_type], ctx.cfg)
+        if match is None:
+            return None
+        branch, unbox = match
+        if branch.is_static != is_static:
+            return None
+        name = branch.helper_name
+    else:
+        name = translate_method_name(method, snake_case=ctx.cfg.snake_case_methods)
+        if is_static:
+            aliases = ctx.module_static_instance_static_aliases.get(declaration.name, {})
+            name = aliases.get(name, name)
+        parameter = unary[0].param_types[0]
+        promote_char = parameter != "char"
+        unbox = parameter in {"boolean", "byte", "char", "short", "int", "long", "float", "double"}
+    argument = state.item_name
+    if unbox:
+        argument = _unbox_argument(arg, argument, element_type, ctx, promote_char=promote_char)
+    return name, argument
+
+
 def _to_map_method_reference(
-    arg: JavaNode, item: str, element_type: str | None, ctx: TranslationContext
+    arg: JavaNode, state: StreamPipelineState, ctx: TranslationContext
 ) -> str | None:
+    item = state.item_name
+    element_type = state.element_java_type
     owner = arg.named_children[0]
     method = arg.children[-1].text
     # Binding computed receivers once (even for an empty stream) requires
@@ -389,9 +492,7 @@ def _to_map_method_reference(
     package, _, simple = owner.text.rpartition(".")
     qualified_jdk = package == "java.lang" or owner.text == "java.util.Objects"
     if not qualified_jdk and not owner.text[:1].isupper():
-        if package:
-            return None
-        return _stream_map_expression(arg, item, ctx)
+        return None
 
     bindings = ctx.name_resolver.bindings
     target = bindings.concrete_type_paths.get(owner.text, owner.text)
@@ -400,47 +501,13 @@ def _to_map_method_reference(
         if declaration.is_record:
             return record_component_read(arg, declaration, method, item, ctx)
         methods = [m for m in declaration.methods if m.name == method]
-        unary = [m for m in methods if m.is_static and len(m.param_types) == 1]
-        if unary:
+        if any(m.is_static and len(m.param_types) == 1 for m in methods):
             if any(not m.is_static and not m.param_types for m in methods):
                 return None
-            targets = (
-                ctx.overload_call_targets.get(method)
-                if target == ctx.containing_class_name
-                else None
-            )
-            promote_char = True
-            if targets or len(unary) > 1:
-                if not targets or not element_type:
-                    return None
-                match = source_overload_target(targets, [element_type], ctx.cfg)
-                if match is None:
-                    return None
-                branch, unbox = match
-                if not branch.is_static:
-                    return None
-                name = branch.helper_name
-            else:
-                name = translate_method_name(method, snake_case=ctx.cfg.snake_case_methods)
-                aliases = ctx.module_static_instance_static_aliases.get(declaration.name, {})
-                name = aliases.get(name, name)
-                parameter = unary[0].param_types[0]
-                promote_char = parameter != "char"
-                unbox = parameter in {
-                    "boolean",
-                    "byte",
-                    "char",
-                    "short",
-                    "int",
-                    "long",
-                    "float",
-                    "double",
-                }
-            argument = (
-                _unbox_argument(arg, item, element_type, ctx, promote_char=promote_char)
-                if unbox
-                else item
-            )
+            call = _declared_mapper_binding(arg, target, state, ctx, is_static=True)
+            if call is None:
+                return None
+            name, argument = call
             return f"{target}.{name}({argument})"
     elif (not package or qualified_jdk) and simple in {
         "String",
