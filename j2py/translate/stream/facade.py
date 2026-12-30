@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
-from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.diagnostics import ImportSet, TranslationContext
 from j2py.translate.expr.facade import translate_expression
 from j2py.translate.java_types import java_expression_type
 from j2py.translate.node_utils import first_child_by_type
@@ -44,25 +46,51 @@ def _translate_stream_pipeline(node: JavaNode, ctx: TranslationContext) -> str |
     if collector is None:
         return None
 
-    source = translate_expression(source_node, ctx)
+    # A later operation or collector can reject the whole rewrite. Keep the
+    # diagnostics, but only emit imports and helpers if their caller survives.
+    candidate = replace(
+        ctx,
+        diagnostics=replace(ctx.diagnostics, imports=ImportSet()),
+        # Lambda translation temporarily mutates these before restoring its
+        # bindings. Never expose a stream alias to a later Java declaration.
+        expression_aliases=ctx.expression_aliases.copy(),
+        local_names=ctx.local_names.copy(),
+        variable_types=ctx.variable_types.copy(),
+        variable_java_types=ctx.variable_java_types.copy(),
+        pending_local_helpers=ctx.pending_local_helpers.copy(),
+        body_local_imports=set(),
+        hoisted_pre_stmts=ctx.hoisted_pre_stmts.copy(),
+        pattern_bindings=ctx.pattern_bindings.copy(),
+        pending_expression_comments=ctx.pending_expression_comments.copy(),
+    )
+    source = translate_expression(source_node, candidate)
     element_type = java_element_type_from_java_container(
-        java_expression_type(source_node, ctx) or ""
+        java_expression_type(source_node, candidate) or ""
     )
     state = initial_stream_state(
-        source, element_type, _stream_item_name(source, ctx), operations, ctx
+        source, element_type, _stream_item_name(source, candidate), operations, candidate
     )
-    translated_state = translate_stream_intermediates(node, operations[:-1], state, ctx)
+    translated_state = translate_stream_intermediates(node, operations[:-1], state, candidate)
     if translated_state is None:
         return None
 
-    return translate_stream_terminal(
+    result = translate_stream_terminal(
         node,
         source=source,
         state=translated_state,
         collector=collector,
         terminal_arg=terminal_arg,
-        ctx=ctx,
+        ctx=candidate,
     )
+    if result is not None:
+        ctx.diagnostics.imports.update(candidate.diagnostics.imports)
+        ctx.pending_local_helpers[:] = candidate.pending_local_helpers
+        ctx.body_local_imports.update(candidate.body_local_imports)
+        ctx.hoisted_pre_stmts[:] = candidate.hoisted_pre_stmts
+        ctx.pattern_bindings[:] = candidate.pattern_bindings
+        ctx.pending_expression_comments[:] = candidate.pending_expression_comments
+        ctx.temporary_counter = candidate.temporary_counter
+    return result
 
 
 def _stream_chain(node: JavaNode) -> tuple[JavaNode, list[tuple[str, JavaNode | None]]] | None:

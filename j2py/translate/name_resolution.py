@@ -82,9 +82,11 @@ class TypeBinding:
 class FileNameBindings:
     package_name: str = ""
     imported_types: dict[str, TypeBinding] = field(default_factory=dict)
+    java_type_imports: dict[str, str] = field(default_factory=dict)
     compilation_unit_types: set[str] = field(default_factory=set)
     file_type_paths: dict[str, str] = field(default_factory=dict)
     concrete_type_paths: dict[str, str] = field(default_factory=dict)
+    declared_classes: dict[str, ClassSymbol] = field(default_factory=dict)
     enum_constant_paths: dict[str, str] = field(default_factory=dict)
     wildcard_static_method_owners: dict[str, str] = field(default_factory=dict)
     static_field_aliases: dict[str, str] = field(default_factory=dict)
@@ -352,13 +354,16 @@ def build_file_name_bindings(
     declared_type_method_return_types: dict[str, dict[str, str]] | None = None,
 ) -> FileNameBindings:
     compilation_unit_types = {translate_class_name(cls.name) for cls in symbols.classes}
-    file_type_paths = _file_type_paths(symbols)
+    file_type_paths, declared_classes = _file_type_index(symbols)
+    java_type_imports: dict[str, str] = {}
     return FileNameBindings(
         package_name=symbols.package,
-        imported_types=imported_type_bindings(parsed, cfg),
+        imported_types=imported_type_bindings(parsed, cfg, java_names=java_type_imports),
+        java_type_imports=java_type_imports,
         compilation_unit_types=compilation_unit_types,
         file_type_paths=file_type_paths,
         concrete_type_paths=_file_concrete_type_paths(parsed.root),
+        declared_classes=declared_classes,
         enum_constant_paths=_file_enum_constant_paths(parsed.root),
         wildcard_static_method_owners=_wildcard_static_method_owners(
             wildcard_static_imports or {},
@@ -442,8 +447,8 @@ def _file_concrete_type_paths(root: JavaNode) -> dict[str, str]:
     return result
 
 
-def _file_type_paths(symbols: FileSymbols) -> dict[str, str]:
-    """Map each *nested* file-declared type's simple Python name to its enclosing path.
+def _file_type_index(symbols: FileSymbols) -> tuple[dict[str, str], dict[str, ClassSymbol]]:
+    """Index nested type paths and all declared classes by their qualified Python path.
 
     Nested classes are not module globals in Python: a reference to ``Inner`` from
     anywhere other than its own class body resolves through the enclosing class
@@ -451,18 +456,20 @@ def _file_type_paths(symbols: FileSymbols) -> dict[str, str]:
     module as its encloser. This map records that enclosing-qualified path for every
     nested type so the resolver can qualify references and suppress bogus imports.
 
-    Top-level types are intentionally excluded: the project emits one module per
+    Top-level types are excluded from the nested-name map: the project emits one module per
     top-level class, so their resolution (bare reference vs. ``from X import X``) is
     owned by the existing containing/package/compilation-unit handling. Simple names
     that collide across distinct paths are dropped so the resolver falls back rather
     than guessing a qualification.
     """
     paths: dict[str, str] = {}
+    classes: dict[str, ClassSymbol] = {}
     collisions: set[str] = set()
 
     def walk(cls: ClassSymbol, prefix: str) -> None:
         py_name = translate_class_name(cls.name)
         qualified = f"{prefix}.{py_name}" if prefix else py_name
+        classes[qualified] = cls
         if prefix:
             if py_name in paths and paths[py_name] != qualified:
                 collisions.add(py_name)
@@ -474,7 +481,7 @@ def _file_type_paths(symbols: FileSymbols) -> dict[str, str]:
         walk(cls, "")
     for name in collisions:
         paths.pop(name, None)
-    return paths
+    return paths, classes
 
 
 _TYPE_DECLARATION_NODES = frozenset(
@@ -487,6 +494,24 @@ _TYPE_DECLARATION_NODES = frozenset(
     }
 )
 _NON_CLASS_DECLARATION_NODES = frozenset({"interface_declaration", "annotation_type_declaration"})
+
+
+def has_local_type_before(node: JavaNode, name: str) -> bool:
+    """Check enclosing blocks for a local type visible at this use site."""
+    if "." in name:
+        return False
+    current = node.node
+    while (parent := current.parent) is not None:
+        if parent.type in {"block", "constructor_body", "switch_block_statement_group"}:
+            sibling = current.prev_named_sibling
+            while sibling is not None:
+                if sibling.type in _TYPE_DECLARATION_NODES:
+                    declared = sibling.child_by_field_name("name")
+                    if declared is not None and declared.text == name.encode():
+                        return True
+                sibling = sibling.prev_named_sibling
+        current = parent
+    return False
 
 
 def _file_enum_constant_paths(root: JavaNode) -> dict[str, str]:
@@ -548,6 +573,8 @@ def _file_enum_constant_paths(root: JavaNode) -> dict[str, str]:
 def imported_type_bindings(
     parsed: ParsedFile,
     cfg: TranslationConfig,
+    *,
+    java_names: dict[str, str] | None = None,
 ) -> dict[str, TypeBinding]:
     bindings: dict[str, TypeBinding] = {}
     for java_import in parsed.root.find_all("import_declaration"):
@@ -557,6 +584,9 @@ def imported_type_bindings(
         if not imported_name:
             continue
         raw_name = imported_name.rsplit(".", 1)[-1]
+        # A mapping that suppresses a Python import still shadows an implicit JDK type.
+        if java_names is not None and not java_import.children_by_type("asterisk"):
+            java_names[raw_name] = imported_name
         policy = java_import_policy(imported_name, cfg)
         if policy is not None:
             if policy.source == "import_map" and not policy.import_lines:
