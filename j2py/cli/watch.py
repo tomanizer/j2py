@@ -150,16 +150,20 @@ def run_watch_translation(
             workers=cfg.workers,
             llm_concurrency=cfg.llm_concurrency,
         )
+        runtime = check_incremental_outputs(
+            batch, source, output, emit_wiring_metadata=cfg.emit_wiring_metadata
+        )
         output.mkdir(parents=True, exist_ok=True)
-        check_incremental_outputs(batch, source, output)
+        runtime.write(output)
         write_directory_translation_results(batch, cfg)
-        emit_runtime_module(output, [result.python_source for result in batch.files])
         from j2py.state import stale_outputs, stale_status
 
         active = {r.output_path for r in batch.files if r.output_path is not None}
         for key, digest in stale_outputs(output, active).items():
             typer.echo(f"Stale output ({stale_status(output, key, digest)}): {key}")
-        refresh_directory_state(batch, source_root=source, output_root=output)
+        refresh_directory_state(
+            batch, source_root=source, output_root=output, runtime_sha256=runtime.digest
+        )
         timestamp = time.strftime("%H:%M:%S")
         console.print(
             f"[{timestamp}] {batch.skipped_count} files skipped, "

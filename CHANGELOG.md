@@ -8,28 +8,110 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 ## Unreleased
 
 ### Added
+- Verification reports show up to five distinct failures per method,
+  including examples with opposite integer signs, and give the omitted
+  count and retained evidence path. Compressed domains that lack individual
+  observations are identified (#931).
 - `j2py verify SOURCE --baseline OLD --evidence NEW` compares two retained
   `--export-tests` directories by Java signature and typed input. It shows
   expected Java outcomes that changed even when both translations match, apart
   from translation divergences, policy changes and stale, missing or
   inconsistent evidence. It runs nothing, edits neither directory and exits 1
   when an expectation changed (#932).
+- `j2py translate DIR --incremental --dry-run --baseline OLD --evidence NEW`
+  shows the same Java expectation changes beside edited and stale Python
+  outputs. It reads saved evidence without running either project, calling a
+  provider or writing files. Exit 1 flags changes and gaps for review (#932).
 
 ### Fixed
 - `j2py translate --json` keeps directory results readable when verification
   fails. Diagnostics stay in the JSON and the command still exits 1, including
   on unchanged incremental runs (#913).
+- A cached mypy error can no longer turn into a pass when it names an old
+  temporary directory. j2py rechecks those files without the cache and reports
+  incomplete validation if it cannot account for a checker failure. Incremental
+  runs refresh checks when a sibling module or the bundled runtime changes.
+  Package imports stay visible, including in a new temporary directory when
+  the mypy daemon is enabled (#965).
+- Tests now write stubbed LLM repairs and usage to per-test temporary files.
+  Ordinary runs leave the checkout's harvest logs unchanged. Explicit
+  `live_llm` tests retain their configured log destinations (#944).
+- Negating `isEmpty()` on a string or collection returns a boolean even
+  when the result is assigned or returned. The receiver runs once and a
+  null receiver raises the configured exception. The same checks cover
+  mapped collections, `Optional` and `StringBuilder`. Comparisons with
+  `equals` or `contains` keep their Java grouping. `StringBuilder` now
+  distinguishes character capacities from initial text, checks negative
+  capacities and counts UTF-16 units in ranged appends (#921).
 - Building the 0.11.0 candidate from a checkout with a shared uv cache now
   excludes cached sources and unrelated nested projects. The distribution
   check rejects unexpected roots and nested `.uv-cache` directories (#940).
+- Streams apply supported two-argument comparators in `sorted` and report
+  unsupported comparators. Previously a descending comparator could silently
+  sort in ascending order. `Integer.compare` keeps its grouping under
+  negation and evaluates computed keys once. Project comparators that
+  shadow JDK types report a gap. Explicit `String::compareTo` sorting
+  compares Java UTF-16 units. A String parameter's `indexOf` key uses those
+  same units. Shift-based keys need manual review. If another step prevents
+  a rewrite, its unused helpers and imports are discarded (#952).
 - `Type.class::isInstance` and `Type.class::isAssignableFrom` no longer emit
   invalid Python, or drop the type inside a stream. They become `isinstance`
   and `issubclass` tests for classes, enums and records declared in the same
   file. For other types and other `Class` methods j2py now emits an explicit
   `__j2py_todo__` and reports the gap (#938).
+- Enum translation tests now run independently. Test helpers make
+  `j2py_runtime` available while loading translated code and restore the
+  previous import state even when loading fails (#948).
+- `String.hashCode()` and `Objects.hashCode(s)` now use Java UTF-16 units
+  and signed 32-bit arithmetic for strings. A null argument to the latter
+  returns zero. Supported `getClass()` comparisons distinguish a class from
+  its subclasses, restoring Jackson Version equality and hashing (#923, #924).
 - Nested Java conditionals and lambda branches keep their grouping. Before,
   `p ? (q ? 1 : 2) : 3` became `1 if q else 2 if p else 3`, which could return
   the wrong branch without a warning (#938).
+- Consecutive stream filters preserve the grouping of each predicate in
+  comprehensions and collector helpers. Conditional predicates also produce
+  valid Python when used alone. Arithmetic in filters keeps the Java integer
+  width when the stream element type is known (#953).
+- Directory translation records the generated runtime digest. Incremental
+  translation and watch can now upgrade an unchanged `j2py_runtime.py` while
+  protecting edited helpers and classes across the whole batch. Changes to
+  built-in translation rules also schedule regeneration when two builds
+  report the same version. Watch picks up edits saved during translation.
+  Conflicting report destinations and contradictory saved checks block a
+  write before any file changes (#934).
+- Stream steps after a `map` now use the mapped value. Before,
+  `.map(x -> x + 1).map(y -> y * 2)` silently dropped the first step, and a
+  following `filter` could regroup the expression. Each mapped value is now
+  computed once per element, and filters run before the steps they guard.
+  `groupingBy` and `toMap` after `flatMap` looped over the unflattened source;
+  they are now reported as a gap. A generated stream loop name no longer hides
+  a captured variable or the item of an enclosing stream (#946).
+- Two-argument `Collectors.toMap` applies the key and value mappers in
+  order. Duplicate keys and null values now raise the mapped Java exceptions.
+  Method references and expressions such as `v -> Math.abs(v) < 0` preserve
+  the signed minimum at the selected Java width. Declared mappers receive
+  integral arguments rounded once to their `float` or `double` parameter.
+  Comparing a primitive floating value with a known integral operand now
+  rounds both sides to the Java comparison width. A high bit in a binary,
+  octal or hexadecimal integer literal retains its Java sign before widening.
+  `Math::round` on integer streams selects the Java `float` overload and
+  clamps to the signed int range. Floor and ceiling return doubles.
+  A lambda such as `map(v -> Math.round(v))` uses the same overload.
+  Explicit lambda parameter types determine the overload. On a stream of
+  character arrays, `(Object v) -> String.valueOf(v)` returns `"null"` for
+  null and flags non-null arrays that require a JVM identity string.
+  `String.valueOf` renders booleans as `true` and `false` and rejects a null
+  `char[]`. Unsupported collection rendering, floating conversions inside
+  larger expressions and ambiguous JDK names report a mapper gap. Generated
+  runtime imports wrap at the validator's 88-column limit (#951).
+
+### Changed
+- `String.compareTo` now returns the first unequal UTF-16 unit difference
+  or the exact length difference for equal prefixes. This fixes the reversed
+  order of U+1F600 and U+E000 in Jackson version qualifiers. Typed map
+  lookups and string factories keep their Java null handling. A missing
+  enclosing instance in a comparison now produces a review diagnostic (#922).
 
 ## 0.11.0 - candidate
 

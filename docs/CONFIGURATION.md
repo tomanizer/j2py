@@ -167,7 +167,8 @@ validation_use_mypy_daemon = true
 
 The environment variable `J2PY_VALIDATE_DAEMON=1` enables the same behavior without a
 config file. If `dmypy` is unavailable or fails without normal mypy diagnostics, j2py
-falls back to plain mypy.
+falls back to plain mypy. Batches with imports between translated modules
+also use plain mypy so the checker sees the current temporary package tree.
 
 ## Configuration, plugins, and wiring
 

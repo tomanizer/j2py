@@ -9,6 +9,7 @@ from j2py.translate.annotation_types import translate_type_annotation
 from j2py.translate.comments import is_comment, translate_comment
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.facade import infer_expression_py_type, translate_expression
+from j2py.translate.java_types import BOXED_JAVA_TYPES, resolved_reference_type
 from j2py.translate.node_utils import direct_children_by_type, first_child_by_type, unwrap_parens
 from j2py.translate.rules.naming import translate_field_name
 from j2py.translate.rules.types import is_var_type
@@ -147,12 +148,22 @@ def _translate_return_statement(
     ctx.diagnostics.record(node, supported=True, reason="translated return statement")
     if not node.named_children:
         return [f"{indent}return"]
-    value_expr = _return_value_expression(node.named_children[0], ctx)
+    value_expr = _return_value_expression(node.named_children[0], ctx, indent)
     pre = _flush_hoisted_pre_stmts(ctx, indent)
     return pre + [_with_expression_comments(f"{indent}return {value_expr}", ctx)]
 
 
-def _return_value_expression(node: JavaNode, ctx: TranslationContext) -> str:
+def _return_value_expression(node: JavaNode, ctx: TranslationContext, indent: str) -> str:
+    if node.type == "binary_expression":
+        operator = node.child_by_field("operator")
+        if operator is not None and operator.text in {"&&", "||"}:
+            from j2py.translate.expr.binary import _translate_binary_expression
+
+            return _translate_binary_expression(node, ctx, return_indent=indent)
+    if node.type == "ternary_expression":
+        from j2py.translate.expr.ops import _translate_ternary_expression
+
+        return _translate_ternary_expression(node, ctx, return_indent=indent)
     inner = unwrap_parens(node)
     if inner.type in {"assignment_expression", "update_expression"}:
         from j2py.translate.expr.ops import _desugar_embedded_assign
@@ -416,6 +427,16 @@ def _translate_local_variable_declaration(
         if is_var_type(java_type):
             inferred = infer_expression_py_type(value_node, ctx) if value_node is not None else None
             py_type = inferred or "object"
+            if value_node is not None:
+                # Preserve the resolved Java type when Python erases distinct
+                # receivers such as Character and String to the same str.
+                reference = resolved_reference_type(value_node, ctx)
+                if (
+                    reference == "java.lang.String"
+                    or reference in BOXED_JAVA_TYPES
+                    or reference in ctx.name_resolver.bindings.declared_classes
+                ):
+                    java_type = reference
         else:
             py_type = translate_type_annotation(java_type, ctx)
         if ctx.cfg.emit_type_hints:

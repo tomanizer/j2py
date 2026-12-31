@@ -11,6 +11,7 @@ import anthropic
 import pytest
 
 import j2py.llm.client as client_mod
+from j2py.llm.usage import usage_log_path
 
 
 class FakeCache:
@@ -704,7 +705,14 @@ def test_translate_with_llm_retries_transient_client_failure(monkeypatch) -> Non
     assert calls["count"] == 2
 
 
-def test_translate_with_llm_calls_gemini_and_writes_cache(monkeypatch) -> None:
+def test_translate_with_llm_calls_gemini_and_writes_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("J2PY_LLM_USAGE", "1")
+    log = usage_log_path()
+    assert log.is_relative_to(tmp_path)
+
     cache = FakeCache()
     observed: dict[str, Any] = {}
 
@@ -737,6 +745,8 @@ def test_translate_with_llm_calls_gemini_and_writes_cache(monkeypatch) -> None:
 
     assert result == "translated python"
     assert observed["model"] == "gemini-test"
+    assert not (tmp_path / ".j2py" / "harvest").exists()
+    assert json.loads(log.read_text(encoding="utf-8"))["model"] == "gemini-test"
     assert "class A {}" in observed["contents"]
     assert "class A:" in observed["contents"]
     assert observed["config"].kwargs["max_output_tokens"] == client_mod.MAX_OUTPUT_TOKENS

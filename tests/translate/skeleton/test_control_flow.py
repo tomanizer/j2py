@@ -22,9 +22,7 @@ def _malformed_for_diagnostics(result) -> list:
 
 
 def _load_translated_class(source: str, class_name: str):
-    namespace: dict[str, object] = {}
-    exec(compile(source, "<translated>", "exec"), namespace)
-    return namespace[class_name]
+    return assert_module_executes(source)[class_name]
 
 
 def test_classic_for_statement_translates_to_range_loop() -> None:
@@ -273,7 +271,10 @@ def test_for_statement_expression_initializer_translates() -> None:
     assert result.coverage == 1.0
     assert not _malformed_for_diagnostics(result)
     assert "values.clear()" in result.source
-    assert "while values:" in result.source
+    assert "while not _j2py_is_empty(values):" in result.source
+    values = ["discarded"]
+    assert assert_module_executes(result.source)["Loops"]().drain(values) == 0
+    assert values == []
     assert "values.remove(0)" in result.source
     assert_valid_python(result.source)
 
@@ -977,7 +978,10 @@ def test_pattern_matching_switch_expression_uses_python_match_helper() -> None:
     assert not result.diagnostics.unhandled
     assert "match _j2py_subject:" in result.source
     assert "case int() as i:" in result.source
-    assert "case str() as s if not s:" in result.source
+    subject = assert_module_executes(result.source)["PatternMatchSwitch"]()
+    assert subject.describe("") == "empty string"
+    assert subject.describe("x") == "string: x"
+    assert "case str() as s if _j2py_is_empty(s):" in result.source
     assert "case None:" in result.source
     assert "case _:" in result.source
     assert "__j2py_todo__" not in result.source
