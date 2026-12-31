@@ -99,7 +99,9 @@ def _print_comparison(summary: dict[str, Any]) -> None:
                 f"  Before: {escape(show_side(change['before']))}"
                 f"  [dim]{change['before']['state']}[/dim]\n"
                 f"  After:  {escape(show_side(change['after']))}"
-                f"  [dim]{change['after']['state']}[/dim]"
+                f"  [dim]{change['after']['state']}[/dim]",
+                emoji=False,
+                soft_wrap=True,
             )
         if len(row["changes"]) > _SHOWN_CHANGES:
             console.print(
@@ -117,7 +119,9 @@ def _print_comparison(summary: dict[str, Any]) -> None:
             for side, folder in (("before", "baseline"), ("after", "evidence")):
                 if row[side] and row[side]["bundle"]:
                     replay = Path(comparison[folder]) / row[side]["bundle"] / "replay.py"
-                    console.print(f"  Test {side}: pytest {escape(str(replay))}")
+                    console.print(
+                        f"  Test {side}: pytest {escape(str(replay))}", emoji=False, soft_wrap=True
+                    )
     console.print(
         f"Expected outcomes changed: {comparison['changed_inputs']}. "
         f"Methods affected: {sum(bool(r['inputs']['changed']) for r in comparison['methods'])}. "
@@ -299,7 +303,9 @@ def verify(
         console.print(
             f"{escape(row['method'])} — {show_divergence_summary(row)}\n"
             f"  Retained evidence: {escape(str(bundles / sample['attempts']))}\n"
-            f"  Test: pytest {escape(str(bundles / sample['replay']))}"
+            f"  Test: pytest {escape(str(bundles / sample['replay']))}",
+            emoji=False,
+            soft_wrap=True,
         )
         for difference in row["divergences"]:
             inputs = ", ".join(show(value) for value in difference["inputs"])
@@ -307,7 +313,9 @@ def verify(
                 f"[red]divergent[/red] {escape(row['method'])} with ({escape(inputs)})\n"
                 f"  Java:   {escape(show(difference['expected']))}\n"
                 f"  Python: {escape(show(difference['observed']))}"
-                f"  [dim]{escape(difference['reason'])}[/dim]"
+                f"  [dim]{escape(difference['reason'])}[/dim]",
+                emoji=False,
+                soft_wrap=True,
             )
     comparison = summary.get("comparison")
     if comparison:

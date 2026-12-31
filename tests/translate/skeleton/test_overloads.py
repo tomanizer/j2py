@@ -1,7 +1,5 @@
 """Skeleton translator tests — overload translation."""
 
-import importlib
-import sys
 from pathlib import Path
 
 import pytest
@@ -1500,8 +1498,7 @@ def test_fixed_arity_beats_varargs_in_value_dispatcher() -> None:
     assert python_source.index("len(args) == 3") < python_source.index("len(args) >= 0")
     assert "NotImplementedError" not in python_source
     assert_valid_python(python_source)
-    namespace: dict[str, object] = {}
-    exec(compile(python_source, "<stats>", "exec"), namespace)
+    namespace = assert_module_executes(python_source, filename="<stats>")
     stats = namespace["Stats"]
     assert stats.run_three() == 3  # type: ignore[attr-defined]
     assert stats.run_varargs() == 4  # type: ignore[attr-defined]
@@ -1649,8 +1646,7 @@ def test_equivalent_varargs_erasure_collisions_collapse_to_value_dispatcher() ->
     assert "def max_(*args: object) -> int:" in python_source
     assert python_source.index("len(args) == 3") < python_source.index("len(args) >= 0")
     assert_valid_python(python_source)
-    namespace: dict[str, object] = {}
-    exec(compile(python_source, "<stats>", "exec"), namespace)
+    namespace = assert_module_executes(python_source, filename="<stats>")
     stats = namespace["Stats"]
     assert stats.run_three() == 3  # type: ignore[attr-defined]
     assert stats.run_varargs() == 7  # type: ignore[attr-defined]
@@ -2032,10 +2028,9 @@ def test_static_instance_collision_static_forwarding_group_keeps_static_call_sur
     assert "return Version.parse_valid_sem_ver_static(version, True)" in result.source
     assert "requires manual dispatch" not in result.source
     assert_valid_python(result.source)
-    runtime = importlib.import_module("j2py.translate.runtime.j2py_runtime")
-    sys.modules.setdefault("j2py_runtime", runtime)
-    namespace: dict[str, object] = {"__name__": "test_issue_674_version"}
-    exec(compile(result.source, "<version>", "exec"), namespace)
+    namespace = assert_module_executes(
+        result.source, {"__name__": "test_issue_674_version"}, filename="<version>"
+    )
     version = namespace["Version"]
     assert (  # type: ignore[attr-defined]
         version.parse_valid_sem_ver_static("1.2.3").text() == "1.2.3"

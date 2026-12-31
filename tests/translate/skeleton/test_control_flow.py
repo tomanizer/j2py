@@ -22,9 +22,7 @@ def _malformed_for_diagnostics(result) -> list:
 
 
 def _load_translated_class(source: str, class_name: str):
-    namespace: dict[str, object] = {}
-    exec(compile(source, "<translated>", "exec"), namespace)
-    return namespace[class_name]
+    return assert_module_executes(source)[class_name]
 
 
 def test_classic_for_statement_translates_to_range_loop() -> None:

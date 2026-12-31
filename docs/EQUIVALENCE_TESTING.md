@@ -580,7 +580,12 @@ the compressed domains are disjoint from each other and other cases. When
 mixed domains overlap, comparison bounds the count using their recorded
 totals, saved points and shared ranges. Two missing observations might
 describe the same input. If the overlap check reaches the comparison work
-limit, that export's sample is withheld.
+limit, that export's sample is withheld. Comparison rejects a saved example
+outside its declared domain, contradictory counts or incompatible records
+of the same Python outcome. A Python set or map can hold distinct strings
+that encode to the same UTF-16 units, such as a supplementary character
+and its two separate surrogate code points. The report retains both entries
+so the discrepancy stays visible.
 
 Run `pytest <bundle>/replay.py` only for a trusted bundle. To run several together, use
 `pytest --import-mode=importlib path/one/replay.py path/two/replay.py`.

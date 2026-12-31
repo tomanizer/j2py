@@ -30,7 +30,10 @@ _needs_jdk = pytest.mark.skipif(
 
 
 def _run(*args: object):
-    return CliRunner().invoke(app, ["verify", *map(str, args)], env={"COLUMNS": "600"})
+    # A dumb terminal forces Rich to 80 columns even when COLUMNS is set.
+    return CliRunner().invoke(
+        app, ["verify", *map(str, args)], env={"COLUMNS": "600", "TERM": "xterm-256color"}
+    )
 
 
 def _tree(root: Path) -> dict[str, bytes]:
@@ -89,6 +92,7 @@ def _compare(source: Path, before: Path, after: Path, *args: object) -> tuple[An
     path = source.parent / "comparison.json"
     result = _run(source, "--baseline", before, "--evidence", after, "--json", path, *args)
     assert result.exit_code in (0, 1), result.output
+    assert path.is_file(), result.exception
     return result, json.loads(path.read_text())
 
 
@@ -221,6 +225,158 @@ def test_translation_defect_is_separate_from_a_changed_expectation(
     assert row["inputs"]["changed"] == 0 and row["after"]["state"] == "divergent"
     assert summary["totals"]["divergent"] == 1
     assert "Expected outcomes changed: 0. Methods affected: 0." in " ".join(displayed.split())
+
+
+@pytest.mark.parametrize("side", ["before", "after"])
+def test_verified_method_cannot_claim_divergent_inputs(tmp_path: Path, side: str) -> None:
+    source, export = _gate(tmp_path / "good", _BEFORE, lambda a, b: a and not b)
+    copy = tmp_path / "damaged"
+    shutil.copytree(export, copy)
+    path = copy / "verification.json"
+    report = json.loads(path.read_bytes())
+    (row,) = report["methods"]
+    assert row["state"] == "verified"
+    row["inputs"]["divergent"] = 1
+    path.write_text(json.dumps(report))
+    before, after = (copy, export) if side == "before" else (export, copy)
+    originals = _tree(before), _tree(after)
+    result, summary = _compare(source, before, after)
+    assert (_tree(before), _tree(after)) == originals
+    assert result.exit_code == 1
+    assert _only(summary)["status"] == "inconsistent"
+    assert _only(summary)["reason"] == f"{side}:summary-changed"
+    assert "divergence_summary" not in summary["methods"][0]
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "exception",
+        "result",
+        "count",
+        "outside",
+        "integer",
+        "width",
+        "size",
+        "state",
+        "duplicate",
+        "matched",
+    ],
+)
+def test_divergence_sample_rejects_contradictory_attempt_details(
+    tmp_path: Path, damage: str
+) -> None:
+    java = "class Same { static int of(int n) { return n; } }"
+    case = _case([["int", "0", "4"]], ["return", "int", "0"], key="domain")
+    source, export = _export(tmp_path / "original", java, {"Same#of(I)I": [case]}, name="Same")
+    damaged = tmp_path / "damaged"
+    shutil.copytree(export, damaged)
+
+    def change(rows: list[dict[str, Any]]) -> None:
+        domain = next(row for row in rows if "domain" in row)
+        if damage in ("count", "size"):
+            domain["states"]["match"] += 1
+            if damage == "size":
+                domain["count"] += 1
+            return
+        if damage == "state":
+            domain["states"]["typo"] = domain["states"].pop("match")
+            return
+        sample = domain["counterexamples"][0]
+        if damage == "duplicate":
+            domain["counterexamples"][1] = sample
+            return
+        if damage == "matched":
+            sample["state"] = "match"
+            return
+        if damage == "outside":
+            sample["inputs"] = [["int", "23"]]
+            ids = method_replay.point_ids(
+                domain["signature_id"], sample["inputs"], domain["expected_id"]
+            )
+            sample.update(ids)
+            sample["run_key"] = method_replay.fingerprint(
+                "run", [ids["case_id"], domain["implementation"], domain["policy"]]
+            )
+            return
+        if damage in ("integer", "width"):
+            if damage == "integer":
+                outcome = ["return", "int", 1]  # canonical payload must be a string
+                sample["observed"] = outcome
+            else:
+                outcome = ["value", ["integer", None]]
+                sample.pop("observed")
+                sample["python_result"] = outcome[1]
+            sample["python_outcome"] = outcome
+            sample["observed_id"] = method_replay.fingerprint("outcome", outcome)
+            return
+        assert sample.pop("observed") == sample["python_outcome"]
+        if damage == "exception":
+            sample["python_exception"] = "builtins.IndexError"
+        else:
+            sample["python_result"] = ["integer", "-12"]
+
+    _reseal(damaged / "Same.of", change)
+    originals = _tree(export), _tree(damaged)
+    result, summary = _compare(source, export, damaged)
+    assert (_tree(export), _tree(damaged)) == originals
+    assert result.exit_code == 1
+    assert _only(summary)["status"] == "inconsistent"
+    assert "divergence_summary" not in summary["methods"][0]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        ["integer", "2147483648"],
+        ["map", [[["string", "0061"], ["list", [None, ["boolean", "true"]]]]]],
+        ["set", [["integer", "-2"], ["string", "d800"]]],
+    ],
+)
+def test_report_preserves_python_values_outside_the_declared_type(value: list[Any]) -> None:
+    # Keep the worker's width-free representation when Java int cannot hold the result.
+    observed = ["value", value]
+    methods._check_observation(observed, "int")
+    assert methods.show(observed) == methods.show(value)
+
+
+def test_distinct_python_keys_can_share_a_java_encoding(tmp_path: Path) -> None:
+    # U+1F600 and two Python surrogate characters are different Python strings.
+    # Java concatenation yields one key. Retain the actual two-entry Python set.
+    java = """import java.util.HashSet;
+import java.util.Set;
+public class Keys {
+    public static Set<String> union(String a, String b, String c) {
+        Set<String> keys = new HashSet<>();
+        keys.add(a);
+        keys.add(b + c);
+        return keys;
+    }
+}"""
+    signature = "Keys#union(" + "Ljava/lang/String;" * 3 + ")Ljava/util/Set;"
+    key = ["String", "d83dde00"]
+    inputs = [key, ["String", "d83d"], ["String", "de00"]]
+    case = _case(inputs, ["return", "set", [key]])
+    source, export = _export(tmp_path / "a", java, {signature: [case]}, name="Keys")
+    original = _tree(export)
+    (row,) = json.loads((export / "verification.json").read_bytes())["methods"]
+    saved = next(d for d in row["divergences"] if d["inputs"] == inputs)
+    assert saved["observed"] == ["return", "set", [key, key]]
+    result, summary = _compare(source, export, export)
+    assert _tree(export) == original
+    assert result.exit_code == 1  # Python differs, the Java expectation is unchanged.
+    assert _only(summary)["status"] == "unchanged"
+    assert summary["methods"][0]["divergences"] == row["divergences"]
+
+
+def test_map_observation_preserves_keys_that_encode_to_the_same_utf16_units() -> None:
+    key = ["string", "d83dde00"]
+    entries = [[key, ["integer", str(n)]] for n in (1, 2)]
+    worker_row = ["return", ["map", entries], "dict"]
+    case = {"expected": ["return", "map", [[["String", "d83dde00"], ["int", "2"]]]]}
+    result = method_replay._compare(worker_row, "Map", case, {})
+    assert result["state"] == "divergent"
+    methods._check_observation(result["python_outcome"], "Map")
 
 
 @pytest.mark.parametrize("domain", [False, True])

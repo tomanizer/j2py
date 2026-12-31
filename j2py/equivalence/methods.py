@@ -508,8 +508,18 @@ def _matches_case(attempt: dict[str, Any], case: dict[str, Any], signature_id: s
     if attempt.get("signature_id") != signature_id or attempt.get("expected_id") != expected_id:
         return False
     examples = attempt.get("counterexamples", [])
-    if not isinstance(examples, list):
+    if not isinstance(examples, list) or ("counterexamples" in attempt) != ("domain" in attempt):
         return False
+    if "domain" in attempt:
+        counts = attempt.get("states")
+        if (
+            not isinstance(counts, dict)
+            or not counts.keys() <= {"divergent", "match", "blocked", "untested"}
+            or type(attempt.get("count")) is not int
+            or any(type(n) is not int or n <= 0 for n in counts.values())
+            or sum(counts.values()) != attempt["count"]
+        ):
+            return False
     for row in [attempt, *examples]:
         if not isinstance(row, dict):
             return False
@@ -524,6 +534,12 @@ def _matches_case(attempt: dict[str, Any], case: dict[str, Any], signature_id: s
             return False
         outcome = row.get("python_outcome")
         if "observed" in row and row["observed"] != outcome:
+            return False
+        if "python_exception" in row and outcome != ["throw", row["python_exception"]]:
+            return False
+        if "python_result" in row and outcome != ["value", row["python_result"]]:
+            return False
+        if "inputs" in row and row.get("state") == "divergent" and outcome is None:
             return False
         observed_id = method_replay.fingerprint("outcome", outcome) if outcome is not None else None
         if row.get("observed_id") != observed_id:
@@ -734,7 +750,9 @@ def _divergences(attempts: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for result in attempt.get("counterexamples", [attempt]):
             if result["state"] != "divergent":
                 continue
-            if "observed" in result:
+            if "python_outcome" in result:
+                observed = result["python_outcome"]
+            elif "observed" in result:
                 observed = result["observed"]
             elif "python_exception" in result:
                 observed = ["throw", result["python_exception"]]
@@ -775,12 +793,20 @@ def _divergences(attempts: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if candidate.outcomes not in outcomes:
                 key = candidate.example["input_id"]
                 alternatives.setdefault(key, set()).add(candidate.outcomes)
+        # Avoid using the sole witness of one outcome to show a different
+        # one. Count inputs, so repeated origins do not inflate availability.
+        frequency = Counter(outcome for choices in alternatives.values() for outcome in choices)
+        unique = {
+            key: sum(frequency[outcome] == 1 for outcome in choices)
+            for key, choices in alternatives.items()
+        }
         selected = min(
             candidates,
             key=lambda c: (
                 c.group in groups,
                 c.outcomes in outcomes,
                 c.group != "opposite-signs",
+                unique.get(c.example["input_id"], 0) - int(frequency[c.outcomes] == 1),
                 len(alternatives.get(c.example["input_id"], ())),
                 c.size,
                 c.order,
@@ -1023,6 +1049,40 @@ def _read_summary(root: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def _check_observation(outcome: Any, returns: str) -> None:
+    """Check a retained result before using it to group and display discrepancies."""
+    match outcome:
+        # Distinct Python keys can have the same UTF-16 encoding. Only Java
+        # inputs and expectations need distinct keys after encoding.
+        case ["return", "set", list(members)] if returns == "Set":
+            for member in members:
+                method_replay._element(member)
+        case ["return", "map", list(entries)] if returns == "Map":
+            for key, value in entries:
+                method_replay._element(key)
+                method_replay._element(value)
+        case ["return", _, _]:
+            method_replay.neutral(returns, outcome[1:])
+        case ["throw", str()] | ["value", None]:
+            return
+        case ["value", ["integer", str(number)]] if method_replay._DECIMAL.fullmatch(number):
+            return  # A Python integer can fall outside the declared Java width.
+        case ["value", ["boolean", "true" | "false"]]:
+            return
+        case ["value", ["string", str(text)]] if method_replay._UNITS.fullmatch(text):
+            return
+        case ["value", ["list" | "set", list(items)]]:
+            for item in items:
+                _check_observation(["value", item], returns)
+        case ["value", ["map", list(pairs)]]:
+            for pair in pairs:
+                key, value = pair
+                _check_observation(["value", key], returns)
+                _check_observation(["value", value], returns)
+        case _:
+            raise ValueError("invalid-observation")
+
+
 def _read_bundle(root: Path, row: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Check a bundle against its own files, whatever the current source or runner is.
 
@@ -1072,11 +1132,29 @@ def _read_bundle(root: Path, row: dict[str, Any]) -> tuple[dict[str, Any], list[
                 or attempt["attempt_digest"] != digest
             ):
                 raise ValueError("attempts-changed")
+            if "domain" in case:
+                box = _region(case, params)
+                if _size(box) != attempt["count"]:
+                    raise ValueError("invalid-domain-count")
+                seen: set[str] = set()
+                for example in attempt["counterexamples"]:
+                    key = example["input_id"]
+                    if key in seen or example["state"] not in ("divergent", "blocked"):
+                        raise ValueError("invalid-counterexample")
+                    seen.add(key)
+                    for kind, value in zip(params, example["inputs"], strict=True):
+                        method_replay.neutral(kind, value)
+                    point = _region(example, params)
+                    if _common(box, point) != point:
+                        raise ValueError("counterexample-outside-domain")
+            for result in [attempt, *attempt.get("counterexamples", [])]:
+                if "python_outcome" in result:
+                    _check_observation(result["python_outcome"], returns)
             states.update(attempt["states"] if "domain" in case else [attempt["state"]])
         unresolved = any(attempt.get("unresolved") for attempt in attempts)
         if method_state({s: s for s in states}, unresolved=unresolved)[0] != row["state"]:
             raise ValueError("summary-changed")
-        if "divergent" in states:
+        if "divergent" in states or row["inputs"].get("divergent"):
             lower, upper = _divergence_bounds(attempts, params)
             if not lower <= row["inputs"].get("divergent", 0) <= upper:
                 raise ValueError("summary-changed")
@@ -1188,8 +1266,6 @@ def _divergence_bounds(attempts: list[dict[str, Any]], params: list[str]) -> tup
     for attempt in attempts:
         if unsaved := _unsaved_divergences(attempt):
             box = _region(attempt, params)
-            if _size(box) != attempt["count"]:
-                raise ValueError("invalid-domain-count")
             minimum[box] = max(minimum.get(box, 0), attempt["states"]["divergent"])
             missing[box] += unsaved
     if not missing:

@@ -49,7 +49,10 @@ _needs_jdk = pytest.mark.skipif(
 
 
 def _run(*args: object):
-    return CliRunner().invoke(app, ["verify", *map(str, args)], env={"COLUMNS": "600"})
+    # A dumb terminal forces Rich to 80 columns even when COLUMNS is set.
+    return CliRunner().invoke(
+        app, ["verify", *map(str, args)], env={"COLUMNS": "600", "TERM": "xterm-256color"}
+    )
 
 
 def _java(tmp_path: Path) -> Path:
@@ -455,6 +458,39 @@ def test_verify_samples_distinct_jackson_discrepancies(tmp_path: Path, monkeypat
         assert "Compressed domains" not in text
 
 
+def test_divergences_show_literal_strings_and_copyable_paths(tmp_path: Path, monkeypatch) -> None:
+    # Rich treats :wave: as an emoji by default. Both the value and the
+    # path are evidence and must survive even a narrow terminal.
+    from rich.console import Console
+
+    monkeypatch.setattr("j2py.cli.verify.console", Console(width=42))
+    source = tmp_path / "Text.java"
+    source.write_text('class Text { static String name() { return "other"; } }')
+    export = tmp_path / "review :wave: [1]" / "tests"
+
+    def captured(*, input_states, **kwargs):
+        input_states["sample"] = "divergent"
+        return [
+            {
+                "input_id": "sample",
+                "case_id": "one",
+                "inputs": [],
+                "expected": ["return", "String", "003a0077006100760065003a"],
+                "observed": ["return", "String", "006f0074006800650072"],
+                "origin": ["synthetic"],
+                "state": "divergent",
+            }
+        ], {}
+
+    monkeypatch.setattr(methods, "verify_method", captured)
+    result = _run(source, "--execute", "--export-tests", export)
+    assert result.exit_code == 1, result.output
+    displayed = Text.from_ansi(result.output).plain
+    assert '":wave:"' in displayed
+    assert str(export / "Text.name" / "attempts.json") in displayed
+    assert str(export / "Text.name" / "replay.py") in displayed
+
+
 def test_discrepancies_cover_returns_and_exceptions_before_repeat_examples() -> None:
     attempts = [
         {
@@ -529,6 +565,26 @@ def test_discrepancies_reserve_the_only_input_for_a_distinct_outcome() -> None:
     )
     examples = methods._divergences(attempts)
     assert [example["case_id"] for example in examples] == ["case-1", "exception"]
+    assert methods._divergences(list(reversed(attempts))) == examples
+
+
+def test_discrepancies_keep_the_only_example_of_an_alternative() -> None:
+    # Inputs 0 and 1 both have a reversal and a second observation. Only
+    # input 0 can show the expected zero. Input 2 can show the positive pair.
+    attempts = [
+        {
+            "input_id": str(n),
+            "case_id": f"case-{n}-{expected}",
+            "inputs": [["int", str(n)]],
+            "expected": ["return", "int", str(expected)],
+            "observed": ["return", "int", "1"],
+            "origin": ["synthetic"],
+            "state": "divergent",
+        }
+        for n, expected in [(0, -1), (0, 0), (1, -1), (1, 2), (2, 2)]
+    ]
+    examples = methods._divergences(attempts)
+    assert {e["case_id"] for e in examples} == {"case-1--1", "case-0-0", "case-2-2"}
     assert methods._divergences(list(reversed(attempts))) == examples
 
 

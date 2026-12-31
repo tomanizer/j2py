@@ -107,18 +107,6 @@ FUTURE_TARGETS: tuple[TranslationTarget, ...] = (
     ),
     TranslationTarget(
         fixture="VersionQualifierProbe.java",
-        tracking="issue-922",
-        raises=AssertionError,
-        reason="String.compareTo returns the exact UTF-16 difference",
-        expected_fragments=("def compare(",),
-        calls=(
-            ("compare", ("", "//0.0.0"), -7),
-            ("compare", ("😀", "\ue000"), -1987),
-            ("compare", ("alpha", "zeta"), -25),
-        ),
-    ),
-    TranslationTarget(
-        fixture="VersionQualifierProbe.java",
         tracking="issue-923",
         raises=NameError,
         reason="Objects.hashCode must resolve Java String and null operands",
@@ -266,6 +254,25 @@ if FUTURE_TARGETS:
                 actual = getattr(subject, method)(*args)
                 assert type(actual) is type(expected)
                 assert_equivalent(expected, actual)
+
+
+def test_graduated_version_qualifier_compare() -> None:
+    """Keep the null-guarded #922 contract while the other probe methods remain targets."""
+    parsed = parse_file(TARGET_FIXTURES / "VersionQualifierProbe.java")
+    result = translate_skeleton_with_diagnostics(parsed, extract_symbols(parsed), CFG)
+    assert result.coverage == 1.0
+    assert not result.diagnostics.unhandled
+    probe = load_translated_module(result.source, "_VersionQualifierProbe").VersionQualifierProbe
+    for left, right, expected in [
+        ("", "//0.0.0", -7),
+        ("😀", "\ue000", -1987),
+        ("alpha", "zeta", -25),
+        (None, "zeta", 0),
+        ("alpha", None, 0),
+    ]:
+        actual = probe.compare(left, right)
+        assert type(actual) is int
+        assert_equivalent(expected, actual)
 
 
 @pytest.fixture(scope="module")
