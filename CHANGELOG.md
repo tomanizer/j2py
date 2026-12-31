@@ -24,6 +24,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   provider or writing files. Exit 1 flags changes and gaps for review (#932).
 
 ### Fixed
+- `j2py translate --dry-run` prints the exact source that a normal run writes.
+  Before, the console removed type arguments such as `[str, str]`, replaced
+  emoji codes inside strings and wrapped long lines. Checker messages, paths
+  and the `j2py-converter[validate]` hint keep their brackets too (#969).
 - `j2py translate --json` keeps directory results readable when verification
   fails. Diagnostics stay in the JSON and the command still exits 1, including
   on unchanged incremental runs (#913).

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Never, cast
 
 import typer
+from rich.markup import escape
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
 from j2py.cli.config import (
@@ -24,6 +25,7 @@ from j2py.cli.output import (
     console,
     directory_payload,
     print_result_summary,
+    print_source,
     print_structural_verification,
     print_validation,
     result_has_blocking_issues,
@@ -212,7 +214,7 @@ def translate(
     if remove_stale is not None and not (incremental and source.is_dir()):
         raise typer.BadParameter("--remove-stale requires an incremental directory run")
     if not source.exists():
-        console.print(f"[red]Error:[/red] source path not found: {source}")
+        console.print(f"[red]Error:[/red] source path not found: {escape(str(source))}")
         raise typer.Exit(code=1)
 
     cfg = load_config(config, source if source.is_dir() else source.parent)
@@ -468,7 +470,7 @@ def _translate_single(
     from j2py.pipeline import translate_file
 
     if not json_output:
-        console.print(f"[bold]Translating[/bold] {source}")
+        console.print(f"[bold]Translating[/bold] {escape(str(source))}")
     result = translate_file(
         source,
         cfg=cfg,
@@ -490,7 +492,7 @@ def _translate_single(
         if review_report is not None:
             write_review_report(review_report, [result])
         if not json_output:
-            console.print(result.python_source)
+            print_source(result.python_source)
         if result_has_blocking_issues(result, validate=validate):
             raise typer.Exit(code=1)
         return
@@ -498,18 +500,18 @@ def _translate_single(
     dest = output or source.with_suffix(".py")
     write_translation_result(result, dest, cfg)
     if not json_output:
-        console.print(f"[green]Written:[/green] {dest}")
+        console.print(f"[green]Written:[/green] {escape(str(dest))}")
     emit_runtime_module(dest.parent, [result.python_source], quiet=json_output)
     if report is not None:
         from j2py.reporting.report import write_translation_report
 
         write_translation_report(report, [result])
         if not json_output:
-            console.print(f"[green]Report:[/green] {report}")
+            console.print(f"[green]Report:[/green] {escape(str(report))}")
     if review_report is not None:
         write_review_report(review_report, [result])
         if not json_output:
-            console.print(f"[green]Review report:[/green] {review_report}")
+            console.print(f"[green]Review report:[/green] {escape(str(review_report))}")
 
     if validate and result.validation is not None and not json_output:
         print_validation(result.validation)
@@ -534,7 +536,7 @@ class _RuntimeUpdate:
         path = output_root / RUNTIME_FILE_NAME
         replace_generated_file(path, self.content)
         if not quiet:
-            console.print(f"[green]Written:[/green] {path} (j2py runtime helpers)")
+            console.print(f"[green]Written:[/green] {escape(str(path))} (j2py runtime helpers)")
 
 
 def _runtime_update(sources: Iterable[tuple[str, int]]) -> _RuntimeUpdate:
@@ -874,9 +876,9 @@ def _translate_dir(
             typer.echo(f"Stale output ({status}): {key}")
         console.print("[bold]Translation order:[/bold]")
         for index, path in enumerate(batch.order, start=1):
-            console.print(f"  {index}. {path.relative_to(source)}")
+            console.print(f"  {index}. {escape(str(path.relative_to(source)))}")
         for warning in batch.warnings:
-            console.print(f"[yellow]Warning:[/yellow] {warning}")
+            console.print(f"[yellow]Warning:[/yellow] {escape(warning)}")
         if incremental:
             console.print(
                 f"[dim]{batch.skipped_count} files skipped, "
@@ -896,11 +898,11 @@ def _translate_dir(
         ) as progress:
             task = progress.add_task("Writing...", total=len(batch.files))
             for result in batch.files:
-                progress.update(task, description=f"[cyan]{result.source_path.name}[/cyan]")
+                progress.update(task, description=f"[cyan]{escape(result.source_path.name)}[/cyan]")
                 print_result_summary(result)
                 if dry_run:
-                    console.print(f"\n[bold]{result.source_path}[/bold]")
-                    console.print(result.python_source)
+                    console.print(f"\n[bold]{escape(str(result.source_path))}[/bold]")
+                    print_source(result.python_source)
                 elif result.output_path is not None and not result.skipped:
                     write_translation_result(result, result.output_path, cfg)
                 progress.advance(task)
@@ -921,7 +923,7 @@ def _translate_dir(
 
             write_translation_report(report, batch.files)
             if not json_output:
-                console.print(f"[green]Report:[/green] {report}")
+                console.print(f"[green]Report:[/green] {escape(str(report))}")
         if dashboard is not None:
             from j2py.reporting.report import write_dashboard_for_results
 
@@ -932,23 +934,23 @@ def _translate_dir(
                 output_root=output,
             )
             if not json_output:
-                console.print(f"[green]Dashboard:[/green] {dashboard}")
+                console.print(f"[green]Dashboard:[/green] {escape(str(dashboard))}")
         if review_report is not None:
             write_review_report(review_report, batch.files)
             if not json_output:
-                console.print(f"[green]Review report:[/green] {review_report}")
+                console.print(f"[green]Review report:[/green] {escape(str(review_report))}")
     elif review_report is not None:
         write_review_report(review_report, batch.files)
 
     if not json_output:
-        console.print(f"[green]Done.[/green] {len(batch.files)} files → {output}")
+        console.print(f"[green]Done.[/green] {len(batch.files)} files → {escape(str(output))}")
     failures = [
         result for result in batch.files if result_has_blocking_issues(result, validate=validate)
     ]
     if failures and not json_output:
         console.print("[yellow]Translation verification failures:[/yellow]")
         for result in failures:
-            console.print(f"  {result.source_path}")
+            console.print(f"  {escape(str(result.source_path))}")
             if result.validation is not None:
                 print_validation(result.validation)
             if result.structural_verification is not None:

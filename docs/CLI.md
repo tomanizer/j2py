@@ -27,7 +27,7 @@ Common options:
 | `--model`, `-m` | Provider model ID; overrides config/default. |
 | `--validate` / `--no-validate` | Run Python validation. |
 | `--validation-tier syntax\|lint\|full` | Validation depth: syntax only, syntax + ruff, or syntax + ruff + mypy. Default: `full`. |
-| `--dry-run` | Print translated output and do not write files. |
+| `--dry-run` | Print the exact Python source and do not write files. |
 | `--report PATH` | Write a self-contained side-by-side HTML report. |
 | `--dashboard PATH` | Write a directory dashboard from this translation run. |
 | `--incremental` | Skip unchanged directory files and protect edited Python using `.j2py-state.json`. |
@@ -58,7 +58,13 @@ An unchanged file skipped by `--incremental` retains its previous diagnostics.
 
 The command exits with status 1 when validation or structural verification finds
 blocking issues, including on a skipped file. The JSON still contains the failure
-details, with no text summary after the object.
+details, with no text summary after the object. A reviewed file that j2py skips
+without checking has `validation: null`.
+
+JSON starts once there is a translation to report. A missing source path or a
+configuration error prints a text message and exits with a non-zero status. Without
+`--incremental`, a directory that has no Java files prints `No .java files found.` and
+exits with status 0.
 Rule-layer TODOs and semantic warnings are surfaced in diagnostics, but they are not the
 same as Python validation failures.
 
