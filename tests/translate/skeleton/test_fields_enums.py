@@ -1549,3 +1549,131 @@ def test_deferred_initializer_keeps_its_source_text() -> None:
         """
     )
     assert result.source.endswith('\nVersion.NONE = Version("none")\n')
+
+
+def _constructed(java: str, call: str) -> object:
+    result = translate_source_with_diagnostics(java)
+    assert not result.diagnostics.unhandled
+    validation = validate_source(result.source, Path("V.py"))
+    assert not validation.mypy_errors, (result.source, validation.mypy_errors)
+    return eval(call, assert_module_executes(result.source))
+
+
+@pytest.mark.parametrize("target", ["id", "this.id"])
+def test_final_field_takes_its_type_from_the_constructor(target: str) -> None:
+    java = f"""
+    class V {{
+        private final String id;
+        private final int size;
+        V(String value, int n) {{ {target} = value == null ? "" : value; size = n; }}
+        String getId() {{ return id; }}
+        int getSize() {{ return size; }}
+    }}
+    """
+    assert _constructed(java, "(V('a', 3).get_id(), V('a', 3).get_size())") == ("a", 3)
+    source = translate_source_with_diagnostics(java).source
+    assert "| None" not in source
+    assert "self.size: int = 0" not in source
+
+
+@pytest.mark.parametrize(
+    "before",
+    ["check();", "this.check();", "V.look(this);"],
+)
+def test_final_field_keeps_its_default_if_the_constructor_uses_the_object_first(
+    before: str,
+) -> None:
+    java = f"""
+    class V {{
+        static int seen = -1;
+        final int size;
+        V(int n) {{ {before} size = n; }}
+        void check() {{ seen = size; }}
+        static void look(V v) {{ seen = v.size; }}
+    }}
+    """
+    assert _constructed(java, "(V(3).size, V.seen)") == (3, 0)
+
+
+def test_field_that_is_not_final_keeps_its_default() -> None:
+    java = "class V { int size; V(boolean b) { if (b) size = 2; } }"
+    assert _constructed(java, "(V(True).size, V(False).size)") == (2, 0)
+
+
+def test_constructor_parameter_that_receives_null_is_nullable() -> None:
+    java = """
+    class V {
+        private final int major;
+        private final String group;
+        private final String info;
+        V(int major, String info) { this(major, info, null); }
+        V(int major, String info, String group) {
+            this.major = major;
+            this.info = info;
+            this.group = group == null ? "" : group;
+        }
+        static V unknown() { return new V(0, null, null); }
+        String getGroup() { return group; }
+        int groupLength() { return group.length(); }
+        boolean hasInfo() { return info != null; }
+    }
+    """
+    assert _constructed(
+        java, "(V.unknown().get_group(), V(1, 'x').has_info(), V(1, 'x', 'g').get_group())"
+    ) == ("", True, "g")
+    source = translate_source_with_diagnostics(java).source
+    assert "major: int, info: str | None, group: str | None = None" in source
+
+
+def test_null_does_not_widen_a_constructor_that_the_argument_count_cannot_identify() -> None:
+    java = """
+    class V {
+        V(String text) { }
+        V(Integer number) { }
+        static V text() { return new V((String) null); }
+    }
+    """
+    assert "| None" not in translate_source_with_diagnostics(java).source
+
+
+def test_final_field_can_hold_null_from_its_constructor() -> None:
+    java = """
+    import java.util.*;
+    class V {
+        private final String info;
+        private final List<String> names;
+        V(String value) { info = value.isEmpty() ? null : value; names = new ArrayList<>(); }
+        boolean hasInfo() { return info != null; }
+        int count() { return names.size(); }
+    }
+    """
+    assert _constructed(java, "(V('').has_info(), V('a').has_info(), V('a').count())") == (
+        False,
+        True,
+        0,
+    )
+    source = translate_source_with_diagnostics(java).source
+    assert "self.info: str | None\n" in source
+    assert "self.names: list[str]\n" in source
+
+
+def test_field_initializer_that_calls_a_method_keeps_the_default() -> None:
+    java = """
+    class V {
+        final int size;
+        int seen = this.look();
+        V(int n) { size = n; }
+        int look() { return size; }
+    }
+    """
+    assert _constructed(java, "(V(3).size, V(3).seen)") == (3, 0)
+
+
+def test_parameter_with_the_name_of_a_final_field_is_not_the_field() -> None:
+    java = """
+    class V {
+        final int size;
+        V(int size) { size = size + 1; this.size = size; }
+    }
+    """
+    assert _constructed(java, "V(3).size") == 4

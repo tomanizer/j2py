@@ -41,6 +41,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   first-use order, and the class body keeps a `ClassVar` declaration. Nested
   classes are created by their full path, also when a top-level class has the
   same name (#947).
+- Final fields are declared with their Java type instead of a false `| None`
+  default, so strict mypy accepts their getters. The default stays when a
+  constructor can use the object first. A constructor parameter that receives
+  null in the same file is typed `| None` (#981).
 - A cached mypy error can no longer turn into a pass when it names an old
   temporary directory. j2py rechecks those files without the cache and reports
   incomplete validation if it cannot account for a checker failure. Incremental
