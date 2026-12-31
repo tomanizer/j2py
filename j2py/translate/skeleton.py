@@ -13,6 +13,7 @@ from j2py.translate.classes.facade import collect_file_class_static_methods, tra
 from j2py.translate.classes.fields import (
     _collect_declared_type_fields,
     _collect_declared_type_java_fields,
+    static_initialization_lines,
 )
 from j2py.translate.classes.interfaces import interface_type_var_plan
 from j2py.translate.classes.members import (
@@ -174,10 +175,10 @@ def translate_skeleton_with_diagnostics(
             lines.append("")
         lines.extend(block)
 
-    if diagnostics.deferred_module_lines:
+    if diagnostics.deferred_static_fields:
         lines.append("")
         lines.append("")
-        lines.extend(diagnostics.deferred_module_lines)
+        lines.extend(static_initialization_lines(diagnostics.deferred_static_fields))
 
     return SkeletonTranslation(
         source="\n".join(lines) + "\n",

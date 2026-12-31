@@ -25,6 +25,7 @@ from j2py.translate.java_types import (
     reference_type_name,
     resolved_reference_type,
 )
+from j2py.translate.name_resolution import enclosing_type_path
 from j2py.translate.node_utils import first_child_by_type, reindent_helper_lines, unwrap_parens
 from j2py.translate.rules.naming import translate_class_name, translate_method_name
 from j2py.translate.rules.types import java_default_value
@@ -107,7 +108,7 @@ def _translate_regular_object_creation(
     local_inner = _translate_local_inner_constructor(node, py_base_type, args, ctx)
     if local_inner is not None:
         return local_inner
-    nested = _translate_nested_constructor(py_base_type, args, ctx)
+    nested = _translate_nested_constructor(node, base_type, py_base_type, args, ctx)
     if nested is not None:
         return nested
 
@@ -182,16 +183,25 @@ def _translate_local_inner_constructor(
 
 
 def _translate_nested_constructor(
+    node: JavaNode,
+    base_type: str,
     py_base_type: str,
     args: str,
     ctx: TranslationContext,
 ) -> str | None:
-    if not ctx.containing_class_name or py_base_type not in ctx.nested_class_names:
+    if not ctx.containing_class_name:
         return None
-    if ctx.in_instance_method and py_base_type in ctx.inner_class_names_requiring_outer:
+    direct = py_base_type in ctx.nested_class_names
+    if direct and ctx.in_instance_method and py_base_type in ctx.inner_class_names_requiring_outer:
         constructor_args = f"self, {args}" if args else "self"
         return f"self.{py_base_type}({constructor_args})"
-    return f"{ctx.containing_class_name}.{py_base_type}({args})"
+    # Once a body runs, a nested class is reachable only through its enclosing classes,
+    # also from a sibling nested class. A nested name hides a top-level class in scope.
+    if ctx.in_method or ctx.in_instance_method:
+        path = reference_type_name(base_type, ctx, scope=enclosing_type_path(node))
+        if path and "." in path and path in ctx.name_resolver.bindings.declared_classes:
+            return f"{path}({args})"
+    return f"{ctx.containing_class_name}.{py_base_type}({args})" if direct else None
 
 
 def _constructor_arg_nodes(args_node: JavaNode | None) -> list[JavaNode]:

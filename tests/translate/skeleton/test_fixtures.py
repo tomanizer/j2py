@@ -36,6 +36,7 @@ from tests.translate.skeleton.helpers import (
         ("StreamSorted", 1.0),
         ("BooleanEmptiness", 1.0),
         ("MapUpdate", 1.0),
+        ("StaticInitialization", 1.0),
         ("QualifiedException", 1.0),
         ("Utf16Overload", 1.0),
         ("StringCompare", 1.0),
@@ -432,7 +433,7 @@ def test_graduated_issue_9_nested_types_target_fixture_translates() -> None:
     assert "order: int" in result.source
     assert "class Builder:" in result.source
     assert "def build(self, name: str) -> NestedTypes.Entry:" in result.source
-    assert "return Entry(name, 1)" in result.source
+    assert "return NestedTypes.Entry(name, 1)" in result.source
     assert "def anonymous_writer(self, prefix: str) -> NestedTypes.Writer:" in result.source
     assert "class _J2pyAnonymous1(NestedTypes.Writer):" in result.source
     assert "def write(self, value: str) -> None:" in result.source
