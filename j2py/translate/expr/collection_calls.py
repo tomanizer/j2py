@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.diagnostics import TranslationContext
-from j2py.translate.java_types import java_type_of_value
+from j2py.translate.expr.access import _checked_read
+from j2py.translate.java_types import container_owner, java_type_of_value
 from j2py.translate.member_resolution import java_type_shape_of_value
 from j2py.translate.rules.types import (
     is_api_get_receiver_type,
@@ -15,6 +16,8 @@ from j2py.translate.rules.types import (
 )
 
 _MAP_RECEIVER_EVIDENCE_METHODS = {"containsKey", "containsValue", "entrySet", "keySet"}
+_NULL_REJECTING_MAPS = frozenset({"Hashtable", "Properties"})
+_JDK_DICT_MAPS = _NULL_REJECTING_MAPS | {"Map", "HashMap", "LinkedHashMap", "TreeMap"}
 
 
 def translate_collection_method_invocation(
@@ -39,6 +42,9 @@ def translate_collection_method_invocation(
         if receiver_type is not None and _is_list_type(receiver_type):
             return f"{receiver}.append({args})"
 
+    if method_name == "put" and receiver_nodes and len(arg_nodes) == 2:
+        return _translate_map_put(node, receiver, receiver_nodes[0], arg_expressions, ctx)
+
     if method_name == "get" and receiver and args:
         return _translate_get_invocation(
             node,
@@ -52,6 +58,38 @@ def translate_collection_method_invocation(
         )
 
     return None
+
+
+def _translate_map_put(
+    node: JavaNode,
+    receiver: str,
+    receiver_node: JavaNode,
+    arg_expressions: list[str],
+    ctx: TranslationContext,
+) -> str | None:
+    owner = container_owner(receiver_node, ctx)
+    if owner is None or not _is_dict_backed_map(owner, ctx):
+        return None
+    package, _, simple = owner.rpartition(".")
+    operands = [receiver, *arg_expressions]
+    if package == "java.util" and simple in _NULL_REJECTING_MAPS:
+        operands.append("allow_null=False")
+    elif package == "java.util" and simple == "TreeMap":
+        ctx.diagnostics.warn(
+            node, reason="verify sorted order and null keys of a TreeMap held in a dict"
+        )
+    return _checked_read(node, "_j2py_map_put", operands, ctx)
+
+
+def _is_dict_backed_map(owner: str, ctx: TranslationContext) -> bool:
+    """Whether this class becomes a plain dict, rather than a project type of that name."""
+    package, _, simple = owner.rpartition(".")
+    if ctx.cfg.collection_map.get(simple) != "dict":
+        return False
+    bindings = ctx.name_resolver.bindings
+    if owner in bindings.declared_classes or owner in bindings.compilation_unit_types:
+        return False
+    return package in {"", "java.util"} or simple not in _JDK_DICT_MAPS
 
 
 def _translate_get_invocation(

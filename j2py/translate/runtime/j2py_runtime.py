@@ -31,7 +31,15 @@ import math
 import struct
 import threading
 import weakref
-from collections.abc import Callable, Iterable, Iterator, MutableSet, Sequence, Sized
+from collections.abc import (
+    Callable,
+    Iterable,
+    Iterator,
+    MutableMapping,
+    MutableSet,
+    Sequence,
+    Sized,
+)
 from decimal import Decimal
 from typing import Any, ClassVar, Generic, NoReturn, Protocol, TypeGuard, TypeVar, cast, overload
 
@@ -69,6 +77,7 @@ __all__ = [
     "_j2py_unbox",
     "_j2py_is_char",
     "_j2py_is_empty",
+    "_j2py_map_put",
     "_j2py_utf16_length",
     "_j2py_utf16_char",
     "_j2py_compare_to",
@@ -631,6 +640,25 @@ def _j2py_is_empty(
     if isinstance(value, Sized):
         return len(value) == 0
     raise TypeError(f"isEmpty requires a sized value or a {method} method")
+
+
+def _j2py_map_put(
+    target: MutableMapping[Any, _T] | None,
+    key: object,
+    value: _T | None,
+    *,
+    allow_null: bool = True,
+    null_error: type[Exception] = AttributeError,
+) -> _T | None:
+    """Store one entry and return the value it replaces, as Map.put does."""
+    if target is None:
+        raise null_error("null map")
+    if not allow_null and (key is None or value is None):
+        raise null_error("null map entry")
+    previous = target.get(key)
+    # Most Java maps accept null values even though V has no nullable spelling.
+    target[key] = cast(_T, value)
+    return previous
 
 
 def _j2py_array_length(

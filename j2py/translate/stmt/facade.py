@@ -9,7 +9,12 @@ from j2py.translate.annotation_types import translate_type_annotation
 from j2py.translate.comments import is_comment, translate_comment
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.facade import infer_expression_py_type, translate_expression
-from j2py.translate.java_types import BOXED_JAVA_TYPES, resolved_reference_type
+from j2py.translate.java_types import (
+    BOXED_JAVA_TYPES,
+    container_owner,
+    java_expression_type,
+    resolved_reference_type,
+)
 from j2py.translate.node_utils import direct_children_by_type, first_child_by_type, unwrap_parens
 from j2py.translate.rules.naming import translate_field_name
 from j2py.translate.rules.types import is_var_type
@@ -437,6 +442,8 @@ def _translate_local_variable_declaration(
                     or reference in ctx.name_resolver.bindings.declared_classes
                 ):
                     java_type = reference
+                elif (container_owner(value_node, ctx) or "").startswith("java.util."):
+                    java_type = java_expression_type(value_node, ctx) or reference or java_type
         else:
             py_type = translate_type_annotation(java_type, ctx)
         if ctx.cfg.emit_type_hints:
