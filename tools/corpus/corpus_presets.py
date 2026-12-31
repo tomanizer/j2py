@@ -15,11 +15,15 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-_SCRIPT_DIR = Path(__file__).resolve().parent
-if str(_SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(_SCRIPT_DIR))
-
-from annotation_filter import DEFAULT_ENTERPRISE_ANNOTATIONS  # noqa: E402
+if __package__:
+    from .annotation_filter import DEFAULT_ENTERPRISE_ANNOTATIONS
+else:
+    # Standalone scripts and file-based imports have no package context.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        from annotation_filter import DEFAULT_ENTERPRISE_ANNOTATIONS
+    finally:
+        sys.path.pop(0)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES_CORPUS = REPO_ROOT / "tests" / "fixtures" / "corpus"

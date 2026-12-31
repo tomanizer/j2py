@@ -270,11 +270,11 @@ def _preview_evidence(
     json_output: bool,
 ) -> None:
     """Inspect retained evidence and output digests without generating a directory."""
-    from j2py.cli.verify import print_comparison
+    from j2py.cli.verify import comparison_sources, print_comparison
     from j2py.equivalence.methods import compare_evidence
 
     try:
-        java_files = sorted(source.rglob("*.java"))
+        java_files = comparison_sources(source, [baseline, evidence])
         summary = compare_evidence(
             java_files,
             baseline=baseline,
@@ -388,7 +388,7 @@ def _preview_outputs(
             key: stale_status(output, key, digest)
             if safe_output(output / key, output)
             else "unsafe"
-            for key, digest in stale_outputs(output, active | {runtime}).items()
+            for key, digest in stale_outputs(output, active).items()
         }
     )
     summary.update(

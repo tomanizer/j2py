@@ -148,6 +148,12 @@ the file. Files with parse errors or invalid UTF-8 appear separately under
 method totals. Each typed input counts once per signature.
 [See how overlaps are resolved](EQUIVALENCE_TESTING.md#verify-a-file-or-directory).
 
+For each divergent method, the CLI, JSON and HTML show up to five distinct
+inputs, how many were omitted and where to find the retained evidence in
+`attempts.json`. The sample favours different outcomes, including opposite
+signs on integer returns. A warning identifies compressed domains where
+individual examples are missing. See [reviewed domains](EQUIVALENCE_TESTING.md#reviewed-domains).
+
 Options:
 
 | Option | Meaning |
@@ -447,7 +453,8 @@ do not predict the next run's write set or verify local Python edits.
 The `runtime` entry compares the helper on disk with the installed package.
 `current` means their bytes match. `different` can indicate an older generator
 or local edits. `required` means an existing caller has a static import of
-the root helper, including a relative import from a package. An unsafe path
+the root helper, including a relative import from a package. A class file such
+as `pkg/j2py_runtime.py` remains a separate output. An unsafe path
 or a required helper that differs or is missing needs review. The preview
 does not follow dynamic imports or predict imports by future callers.
 

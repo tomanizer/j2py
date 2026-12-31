@@ -100,7 +100,7 @@ def render_verification_report(
     summary: dict[str, Any], *, bundles: Path | None = None, title: str
 ) -> str:
     """Render method verification states. They stay apart from confidence and review."""
-    from j2py.equivalence.methods import STATES, show
+    from j2py.equivalence.methods import STATES, show, show_divergence_summary
 
     totals = summary["totals"]
     metrics = "".join(_metric(state, str(totals[state])) for state in STATES)
@@ -119,18 +119,24 @@ def render_verification_report(
             f'<td><span class="state {state}">{state}</span></td>'
             f"<td>{escape(counts)}</td><td>{escape(method['reason'] or '')}</td></tr>"
         )
+        if sample := method.get("divergence_summary"):
+            evidence = escape(str((bundles or Path()) / sample["attempts"]))
+            test = escape(str((bundles or Path()) / sample["replay"]))
+            details.append(
+                f"<h2><code>{name}</code></h2><p>{escape(show_divergence_summary(method))}</p>"
+                f"<p>Retained evidence: <code>{evidence}</code><br>"
+                f"Reproduce: <code>pytest {test}</code></p>"
+            )
         for difference in method["divergences"]:
             inputs = escape(", ".join(show(value) for value in difference["inputs"]))
             expected = escape(show(difference["expected"]))
             observed = escape(show(difference["observed"]))
-            test = escape(str((bundles or Path()) / method["bundle"] / "replay.py"))
             details.append(
-                f'<article class="divergence"><h2><code>{name}</code></h2><dl>'
+                '<article class="divergence"><dl>'
                 f"<dt>Input</dt><dd><code>{inputs}</code></dd>"
                 f"<dt>Expected (Java)</dt><dd><code>{expected}</code></dd>"
                 f"<dt>Observed (Python)</dt><dd><code>{observed}</code>"
-                f" <span>{escape(difference['reason'])}</span></dd>"
-                f"<dt>Reproduce</dt><dd><code>pytest {test}</code></dd></dl></article>"
+                f" <span>{escape(difference['reason'])}</span></dd></dl></article>"
             )
     comparison = summary.get("comparison")
     section = _comparison_section(comparison) if comparison else ""

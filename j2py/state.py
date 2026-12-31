@@ -215,6 +215,7 @@ def stale_outputs(output_root: Path, active: set[Path]) -> dict[str, str | None]
         if isinstance(entry, dict) and entry.get("output_path"):
             previous[entry["output_path"]] = entry.get("output_sha256")
     # Compare actual aliases, including case-insensitive and hard-linked paths.
+    active = active | {output_root / "j2py_runtime.py"}
     current = {output_key(p, output_root) for p in active}
     identities = set()
     for output in active:
@@ -230,7 +231,6 @@ def stale_outputs(output_root: Path, active: set[Path]) -> dict[str, str | None]
             or rel.suffix != ".py"
             or str(rel) != key
             or key in current
-            or rel.name == "j2py_runtime.py"
         ):
             continue
         candidate = output_root / rel

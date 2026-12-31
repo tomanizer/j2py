@@ -3,7 +3,15 @@
 from __future__ import annotations
 
 from j2py.parse.java_ast import JavaNode
+from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.node_utils import (
+    ternary_expression_operands,
+    type_parameter_names,
+    unwrap_parens,
+)
+
+FLOATING_MATH_METHODS = frozenset({"round", "floor", "ceil", "sqrt", "log"})
 
 INTEGRAL_JAVA_TYPES: frozenset[str] = frozenset(
     {
@@ -19,6 +27,16 @@ INTEGRAL_JAVA_TYPES: frozenset[str] = frozenset(
         "short",
     },
 )
+
+
+def math_round_return_type(source: str) -> str | None:
+    """Only a double selects round(double). Integers widen to float first."""
+    name = source.removeprefix("java.lang.")
+    if name in {"double", "Double"}:
+        return "long"
+    if name in {"float", "Float"} or name in INTEGRAL_JAVA_TYPES:
+        return "int"
+    return None
 
 
 def java_type_of_value(node: JavaNode, ctx: TranslationContext) -> str | None:
@@ -126,26 +144,63 @@ def java_expression_type(node: JavaNode, ctx: TranslationContext) -> str | None:
 
 
 def _method_invocation_java_return_type(node: JavaNode, ctx: TranslationContext) -> str | None:
-    from j2py.translate.node_utils import first_child_by_type
+    from j2py.translate.member_resolution import java_type_shape
     from j2py.translate.rules.types import (
         is_list_like_java_type,
         java_element_type_from_java_container,
     )
 
-    args_node = first_child_by_type(node, "argument_list")
-    named = node.named_children
-    if args_node is None or args_node not in named:
+    name = node.child_by_field("name")
+    arguments = node.child_by_field("arguments")
+    if name is None or arguments is None:
         return None
-    args_index = named.index(args_node)
-    method_name = named[args_index - 1].text
-    receiver_nodes = named[: args_index - 1]
-    if method_name != "get" or not receiver_nodes:
+    method_name = name.text
+    receiver = node.child_by_field("object")
+    if ctx.expression_aliases and method_name in FLOATING_MATH_METHODS:
+        # The mapper can compare the result with a long or use it in signed arithmetic.
+        if receiver is None:
+            if ctx.static_method_imports.get(method_name) != f"java.lang.Math.{method_name}":
+                return None
+        elif receiver.text == "Math":
+            bindings = ctx.name_resolver.bindings
+            if (
+                "Math" in bindings.file_type_paths
+                or bindings.java_type_imports.get("Math", "java.lang.Math") != "java.lang.Math"
+                or java_type_of_value(receiver, ctx)
+            ):
+                return None
+        elif receiver.text != "java.lang.Math":
+            return None
+        if method_name != "round":
+            return "double"
+        args = [arg for arg in arguments.named_children if not is_comment(arg)]
+        if len(args) != 1:
+            return None
+        arg = unwrap_parens(args[0])
+        source = java_expression_type(arg, ctx)
+        if source:
+            return math_round_return_type(source)
+        if arg.type in {"binary_expression", "field_access"} and java_integral_width(arg, ctx):
+            return "int"
         return None
-    java_receiver_type = java_expression_type(receiver_nodes[0], ctx)
+    if method_name != "get" or receiver is None:
+        return None
+    if sum(not is_comment(a) for a in arguments.named_children) != 1:
+        return None
+    java_receiver_type = java_expression_type(receiver, ctx)
     if java_receiver_type is None:
         return None
     if is_list_like_java_type(java_receiver_type):
         return java_element_type_from_java_container(java_receiver_type) or java_receiver_type
+
+    # Only a JDK Map<K, V> establishes get(Object) -> V. A project map can
+    # have a different get signature even when its name and arity coincide.
+    raw = java_receiver_type.partition("<")[0].strip()
+    owner = _reference_in_declaration_scope(receiver, raw, ctx)
+    if owner and owner.rpartition(".")[0] in {"java.util", "java.util.concurrent"}:
+        shape = java_type_shape(java_receiver_type, ctx.cfg)
+        if shape.category == "map" and len(shape.type_args) == 2:
+            return shape.type_args[1].raw.removeprefix("? extends ")
     return None
 
 
@@ -199,6 +254,231 @@ def field_access_java_type(node: JavaNode, ctx: TranslationContext) -> str | Non
     if type_fields is None:
         return None
     return type_fields.get(field_name)
+
+
+# Single-argument JDK conversions. Binary and hex use the unsigned bit pattern.
+INTEGRAL_TEXT_FORMATS = {
+    ("java.lang.Integer", "toString"): (32, "d"),
+    ("java.lang.Integer", "toBinaryString"): (32, "b"),
+    ("java.lang.Integer", "toHexString"): (32, "x"),
+    ("java.lang.Long", "toString"): (64, "d"),
+    ("java.lang.Long", "toBinaryString"): (64, "b"),
+    ("java.lang.Long", "toHexString"): (64, "x"),
+    ("java.lang.Character", "toString"): (32, "c"),
+}
+
+
+BOXED_JAVA_TYPES = frozenset(
+    f"java.lang.{name}"
+    for name in ("Byte", "Short", "Integer", "Long", "Float", "Double", "Boolean", "Character")
+)
+
+
+def is_type_parameter(target: JavaNode, raw: str) -> bool:
+    """A lexical type parameter takes precedence over the implicit java.lang import."""
+    if "." in raw:
+        return False
+    declaration = target.node.parent
+    while declaration is not None:
+        if declaration.type.endswith("_declaration") and raw in type_parameter_names(
+            JavaNode(declaration, target.source)
+        ):
+            return True
+        declaration = declaration.parent
+    return False
+
+
+def reference_type_name(
+    name: str, ctx: TranslationContext, *, scope: str | None = None
+) -> str | None:
+    """Distinguish implicit java.lang names from imports and lexically visible classes."""
+    element = java_type_strip_one_array_dimension(name)
+    if element is not None:
+        resolved = reference_type_name(element, ctx, scope=scope)
+        return f"{resolved}[]" if resolved else None
+    if "." in name:
+        return name
+    bindings = ctx.name_resolver.bindings
+    owner = scope or ctx.containing_class_name
+    if owner:
+        if owner not in bindings.declared_classes:
+            owner = bindings.file_type_paths.get(owner, owner)
+        while owner:
+            if name in bindings.type_parameters.get((owner, ""), set()):
+                return None
+            for current in bindings.type_hierarchy(owner):
+                nested = f"{current}.{name}"
+                if nested in bindings.declared_classes:
+                    return nested
+            owner = owner.rpartition(".")[0]
+    if name in bindings.compilation_unit_types:
+        return name
+    if name in bindings.java_type_imports:
+        return bindings.java_type_imports[name]
+    if "java.util" in bindings.wildcard_packages and name in {
+        "Map",
+        "HashMap",
+        "LinkedHashMap",
+        "TreeMap",
+        "SortedMap",
+        "NavigableMap",
+        "WeakHashMap",
+        "IdentityHashMap",
+        "EnumMap",
+        "Hashtable",
+    }:
+        return f"java.util.{name}"
+    if "java.util.concurrent" in bindings.wildcard_packages and name in {
+        "ConcurrentMap",
+        "ConcurrentHashMap",
+        "ConcurrentNavigableMap",
+        "ConcurrentSkipListMap",
+    }:
+        return f"java.util.concurrent.{name}"
+    # An explicit static import of an unknown member is registered as both
+    # a field and a method. It may instead name a nested type.
+    if name in bindings.static_field_aliases and name in bindings.static_method_imports:
+        imported = bindings.static_method_imports[name].removeprefix(f"{bindings.package_name}.")
+        if imported in bindings.declared_classes:
+            return imported
+        if imported.rpartition(".")[0] not in bindings.declared_classes:
+            return None
+    qualified = f"java.lang.{name}"
+    if name in {"String", "Comparable"} or qualified in BOXED_JAVA_TYPES:
+        return qualified
+    return name
+
+
+def _reference_in_declaration_scope(
+    node: JavaNode, java_type: str, ctx: TranslationContext
+) -> str | None:
+    """Resolve array and collection types in the scope that declared the container."""
+    source = unwrap_parens(node)
+    while source.type in {"array_access", "method_invocation"}:
+        container = source.child_by_field("array" if source.type == "array_access" else "object")
+        if container is None:
+            break
+        source = unwrap_parens(container)
+    if (
+        source.type == "identifier"
+        and ctx.containing_class_name
+        and source.text in ctx.class_field_java_types
+        and source.text not in ctx.param_names | ctx.local_names
+        and source.text not in ctx.expression_aliases
+    ):
+        bindings = ctx.name_resolver.bindings
+        field = bindings.lexical_field(ctx.containing_class_name, source.text)
+        if field:
+            owner, member, _ = field
+            if node.type == "identifier":
+                java_type = member.java_type
+            if java_type in bindings.type_parameters.get((owner, ""), set()):
+                return java_type
+            return reference_type_name(java_type, ctx, scope=owner)
+    if source.type == "field_access":
+        target = source.child_by_field("object")
+        if target is not None and target.type != "this":
+            scope = resolved_reference_type(target, ctx)
+            if not scope:
+                return None
+            return reference_type_name(java_type, ctx, scope=scope.partition("<")[0])
+    if is_type_parameter(node, java_type):
+        return java_type
+    return reference_type_name(java_type, ctx)
+
+
+def resolved_reference_type(node: JavaNode, ctx: TranslationContext) -> str | None:
+    """Resolve a Java comparison receiver before Python collapses types such as char and String."""
+    node = unwrap_parens(node)
+    if node.type == "string_literal":
+        return "java.lang.String"
+    if node.type == "array_creation_expression":
+        base = node.child_by_field("type")
+        if base:
+            dims = sum(
+                len(part.children_by_type("["))
+                for part in node.children_by_type("dimensions", "dimensions_expr")
+            )
+            return reference_type_name(base.text + "[]" * dims, ctx)
+    if node.type == "array_access":
+        array = node.child_by_field("array")
+        array_type = resolved_reference_type(array, ctx) if array else None
+        if array_type and array_type.endswith("[]"):
+            return java_type_strip_one_array_dimension(array_type)
+    if node.type == "binary_expression":
+        op = node.child_by_field("operator")
+        if op and op.text == "+":
+            for side in ("left", "right"):
+                operand = node.child_by_field(side)
+                if operand and resolved_reference_type(operand, ctx) == "java.lang.String":
+                    return "java.lang.String"
+        return None
+    if node.type == "ternary_expression":
+        parts = ternary_expression_operands(node)
+        if parts is None:
+            return None
+        choices = {
+            resolved_reference_type(branch, ctx)
+            for branch in parts[1:]
+            if unwrap_parens(branch).type != "null_literal"
+        }
+        return choices.pop() if len(choices) == 1 else None
+    java_type = java_expression_type(node, ctx)
+    if java_type is not None:
+        # A spread parameter stores its element type for overload selection.
+        # Within the method body it denotes the array, including a null array.
+        if node.type == "identifier" and node.text in ctx.spread_param_names:
+            java_type += "[]"
+        return _reference_in_declaration_scope(node, java_type, ctx)
+    if node.type != "method_invocation":
+        return None
+
+    name = node.child_by_field("name")
+    args = node.child_by_field("arguments")
+    if name is None or args is None:
+        return None
+    arity = sum(not is_comment(arg) for arg in args.named_children)
+    if name.text == "toString" and arity == 0:
+        return "java.lang.String"
+    receiver = node.child_by_field("object")
+    owner = ctx.containing_class_name
+    if receiver is not None and receiver.type != "this":
+        owner = resolved_reference_type(receiver, ctx)
+        if owner is None and receiver.type in {"identifier", "field_access"}:
+            owner = reference_type_name(receiver.text, ctx)
+    if not owner:
+        return None
+    if owner == "java.lang.String" and name.text in {
+        "format",
+        "join",
+        "valueOf",
+        "substring",
+        "trim",
+        "toLowerCase",
+        "toUpperCase",
+    }:
+        return owner
+    if arity == 1 and (owner, name.text) in INTEGRAL_TEXT_FORMATS:
+        return "java.lang.String"
+    if name.text == "valueOf" and owner in BOXED_JAVA_TYPES:
+        return owner
+    bindings = ctx.name_resolver.bindings
+    if owner not in bindings.declared_classes:
+        owner = bindings.file_type_paths.get(owner, owner)
+    symbol = bindings.declared_classes.get(owner)
+    if symbol is None:
+        return None
+    returns = {
+        method.return_type
+        for method in symbol.methods
+        if method.name == name.text and len(method.param_types) == arity
+    }
+    if len(returns) == 1:
+        result = returns.pop()
+        if result in bindings.type_parameters.get((owner, name.text), set()):
+            return None
+        return reference_type_name(result, ctx, scope=owner)
+    return None
 
 
 def java_type_simple_name(java_type: str) -> str:

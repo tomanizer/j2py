@@ -10,7 +10,7 @@ class PatternMatchSwitch:
         def _j2py_switch_1(_j2py_subject: object) -> str:
             match _j2py_subject:
                 case int() as i:
-                    return f"int: {i}"
+                    return f"int: {_j2py_string_value(i)}"
                 case str() as s if not s:
                     return "empty string"
                 case str() as s:
