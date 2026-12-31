@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from rich.console import Console
+from rich.markup import escape
 
 from j2py.llm.review import review_findings_payload
 from j2py.pipeline import PARSE_ERROR_LLM_SKIP_MSG
@@ -87,6 +88,11 @@ def directory_payload(batch: DirectoryTranslationResult) -> dict[str, object]:
     }
 
 
+def print_source(source: str) -> None:
+    """Show generated Python as written: brackets, emoji codes and long lines stay as they are."""
+    console.out(source, highlight=False)
+
+
 def print_result_summary(result: TranslationResult) -> None:
     diagnostics = result.diagnostics
     handled = diagnostics.handled_count if diagnostics is not None else 0
@@ -94,7 +100,7 @@ def print_result_summary(result: TranslationResult) -> None:
     warnings = diagnostics.semantic_warning_count if diagnostics is not None else 0
     parse_note = "" if result.parse_ok else ", parse_ok=False"
     console.print(
-        f"[dim]{result.source_path.name}: confidence={result.confidence:.2f}, "
+        f"[dim]{escape(result.source_path.name)}: confidence={result.confidence:.2f}, "
         f"handled={handled}, unhandled={unhandled}, warnings={warnings}, "
         f"llm={result.used_llm}{parse_note}[/dim]",
     )
@@ -105,7 +111,7 @@ def print_result_summary(result: TranslationResult) -> None:
     if result.structural_verification is not None:
         print_structural_verification(result.structural_verification)
     if result.llm_review_error:
-        console.print(f"[yellow]LLM review failed:[/yellow] {result.llm_review_error}")
+        console.print(f"[yellow]LLM review failed:[/yellow] {escape(result.llm_review_error)}")
     elif result.llm_review_findings:
         console.print(f"[yellow]LLM review findings:[/yellow] {len(result.llm_review_findings)}")
 
@@ -116,7 +122,7 @@ def print_validation(validation: ValidationResult) -> None:
         tools = ", ".join(unavailable)
         console.print(
             f"[dim]Validation: {tools} not installed — skipped "
-            f"(pip install 'j2py-converter[validate]')[/dim]"
+            f"(pip install 'j2py-converter\\[validate]')[/dim]"
         )
     tier_skipped = validation.skipped_by_tier
     if tier_skipped:
@@ -129,7 +135,7 @@ def print_validation(validation: ValidationResult) -> None:
         return
     console.print("[yellow]Validation issues:[/yellow]")
     for err in validation.syntax_errors + validation.mypy_errors + validation.ruff_errors:
-        console.print(f"  {err}")
+        console.print(f"  {escape(err)}")
 
 
 def print_structural_verification(verification: StructuralVerificationResult) -> None:
@@ -138,7 +144,7 @@ def print_structural_verification(verification: StructuralVerificationResult) ->
         return
     console.print("[yellow]Structural verification issues:[/yellow]")
     for err in verification.errors:
-        console.print(f"  {err}")
+        console.print(f"  {escape(err)}")
 
 
 def result_has_blocking_issues(result: TranslationResult, *, validate: bool) -> bool:

@@ -14,7 +14,7 @@ from typer.testing import CliRunner
 import j2py.pipeline as pipeline
 from j2py.cli import compare as cli_compare
 from j2py.cli.main import app
-from j2py.cli.output import console
+from j2py.cli.output import console, print_validation
 from j2py.doctor import DOCTOR_GATE_SCHEMA_VERSION, DOCTOR_SCHEMA_VERSION
 from j2py.llm.review import LlmReviewFinding
 from j2py.validate.checks import ValidationResult
@@ -32,6 +32,62 @@ def _disable_rich_formatting_in_cli_tests() -> None:
         yield
     finally:
         console.no_color = previous_no_color
+
+
+_BRACKETS_JAVA = """
+import java.util.Map;
+class Brackets {
+    int[] pick(Map<String, String> names, int[] values) {
+        String label = "[red] :smile: [/] and a string that is long enough to pass eighty columns";
+        return values;
+    }
+}
+"""
+
+
+@pytest.mark.parametrize("directory", [False, True])
+def test_cli_dry_run_prints_the_source_it_would_write(tmp_path: Path, directory: bool) -> None:
+    java = tmp_path / "src" / "Brackets.java"
+    java.parent.mkdir()
+    java.write_text(_BRACKETS_JAVA)
+    source, output = (java.parent, tmp_path / "out") if directory else (java, tmp_path / "out.py")
+    args = ["translate", str(source), "--output", str(output), "--no-llm", "--no-validate"]
+    runner = CliRunner()
+    assert runner.invoke(app, args).exit_code == 0
+    written = (output / "Brackets.py" if directory else output).read_text()
+    assert "names: dict[str, str], values: list[int]" in written
+    assert "[red] :smile: [/]" in written
+
+    result = runner.invoke(app, [*args, "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert written in result.stdout
+
+
+def test_cli_prints_brackets_in_diagnostics_and_hints(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    failed = ValidationResult(
+        path=tmp_path / "A.py",
+        syntax_ok=True,
+        ruff_ok=True,
+        mypy_ok=False,
+        mypy_errors=['A.py:1: got "dict[str, int]" [/]'],
+    )
+    print_validation(failed)
+    print_validation(
+        ValidationResult(
+            path=tmp_path / "A.py",
+            syntax_ok=True,
+            ruff_ok=True,
+            mypy_ok=True,
+            mypy_available=False,
+            mypy_skipped_reason="unavailable",
+        )
+    )
+    printed = " ".join(capsys.readouterr().out.split())
+    assert 'got "dict[str, int]" [/]' in printed
+    assert "j2py-converter[validate]" in printed
 
 
 def test_cli_translate_dry_run_without_llm() -> None:
@@ -2136,7 +2192,8 @@ def test_cli_doctor_diff_rejects_wrong_schema_version(tmp_path: Path) -> None:
     result = runner.invoke(app, ["doctor", "diff", str(before), str(after)])
 
     assert result.exit_code == 1
-    assert "unsupported doctor" in result.output
+    # The console can wrap a long temporary path in the middle of the message.
+    assert "unsupported doctor" in " ".join(result.output.split())
     assert "Traceback" not in result.output
 
 
