@@ -14,6 +14,7 @@ from j2py.translate.expr.access import (
     _runtime_helper_name,
     _unbox_argument,
     _widen_integral,
+    is_boolean_constant,
 )
 from j2py.translate.expr.types import infer_expression_py_type
 from j2py.translate.java_types import (
@@ -259,7 +260,20 @@ def translate_jdk_instance_method_invocation(
         # super.getClass() still observes this object's most-derived runtime class.
         target = "self" if receiver_nodes[0].type == "super" else receiver
         return _checked_read(node, "_j2py_get_class", [target], ctx)
-    if method_name == "toString" and not arg_nodes and _is_value_operand(node):
+    if (
+        method_name == "toString"
+        and not arg_nodes
+        and (
+            _is_value_operand(node)
+            or (
+                receiver_nodes
+                and (
+                    is_boolean_constant(receiver_nodes[0], ctx)
+                    or resolved_reference_type(receiver_nodes[0], ctx) == "java.lang.Boolean"
+                )
+            )
+        )
+    ):
         return _checked_read(node, "_j2py_to_string", [receiver], ctx)
     if method_name == "hashCode" and not arg_nodes and receiver_nodes:
         return _translate_value_hash(node, receiver_nodes[0], receiver, ctx, nullable=False)
@@ -812,8 +826,23 @@ def _translate_equals_call(
             return f"__j2py_todo__({node.text!r})"
         if arg_nodes[0].type == "null_literal":
             return f"{receiver} is None"
+        # Python has True == 1. A Boolean constant equals only the same boolean.
+        if is_boolean_constant(receiver_nodes[0] if receiver_nodes else None, ctx):
+            return f"{_operand(args)} is {receiver}"
+        if is_boolean_constant(arg_nodes[0], ctx):
+            return f"{_operand(receiver)} is {args}"
         return f"{receiver} == {args}"
     return None
+
+
+def _operand(expression: str) -> str:
+    """Parenthesize an expression that binds more loosely than a comparison."""
+    try:
+        parsed = ast.parse(expression, mode="eval").body
+    except SyntaxError:
+        return f"({expression})"
+    simple = (ast.Name, ast.Attribute, ast.Call, ast.Subscript, ast.Constant)
+    return expression if isinstance(parsed, simple) else f"({expression})"
 
 
 def _translate_code_point_at_call(
@@ -873,6 +902,36 @@ def _translate_char_value_call(
     if receiver_type is not None and java_type_simple_name(receiver_type) == "Character":
         return receiver
     return None
+
+
+def _translate_unboxing_call(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    """A Python value has no box. Only the null check of the Java call is left."""
+    name = node.child_by_field("name")
+    if args or not receiver_nodes or name is None:
+        return None
+    if resolved_reference_type(receiver_nodes[0], ctx) != _UNBOXING_METHODS[name.text]:
+        return None
+    return _checked_read(node, "_j2py_unbox", [receiver], ctx)
+
+
+# Conversions to another width, such as Integer.byteValue(), change the value.
+_UNBOXING_METHODS = {
+    "booleanValue": "java.lang.Boolean",
+    "byteValue": "java.lang.Byte",
+    "shortValue": "java.lang.Short",
+    "intValue": "java.lang.Integer",
+    "longValue": "java.lang.Long",
+    "doubleValue": "java.lang.Double",
+}
 
 
 def _translate_index_of_call(
@@ -1308,6 +1367,7 @@ _STATIC_CALL_TRANSLATORS: dict[str, StaticCallTranslator] = {
 
 
 _INSTANCE_CALL_TRANSLATORS: dict[str, InstanceCallTranslator] = {
+    **dict.fromkeys(_UNBOXING_METHODS, _translate_unboxing_call),
     "charValue": _translate_char_value_call,
     "charAt": _simple_instance_translator("{receiver}[{args}]", arg_count=1),
     "codePointAt": _translate_code_point_at_call,

@@ -74,22 +74,6 @@ FUTURE_TARGETS: tuple[TranslationTarget, ...] = (
         expected_fragments=("def rejects_string(",),
         calls=(("rejects_string", ("",), False), ("rejects_string", (None,), True)),
     ),
-    TranslationTarget(
-        fixture="BoxedFlagProbe.java",
-        tracking="issue-914-unboxing",
-        raises=AttributeError,
-        reason="Unbox java.lang.Boolean before negation and preserve null",
-        expected_fragments=("def negate(",),
-        calls=(("negate", (None,), None), ("negate", (False,), True), ("negate", (True,), False)),
-    ),
-    TranslationTarget(
-        fixture="BoxedFlagProbe.java",
-        tracking="issue-914-constants",
-        raises=NameError,
-        reason="Resolve Boolean.FALSE and Boolean.TRUE in the boxed array",
-        expected_fragments=("def flags(",),
-        calls=(("flags", (), [False, True]),),
-    ),
 )
 GRADUATED_LLM_FIXTURES = ("MultiDimArray.java",)
 GRADUATED_TARGET_FIXTURES = tuple(

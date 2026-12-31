@@ -13,6 +13,7 @@ from j2py.parse.java_ast import parse_file, parse_source
 from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
 from j2py.translate.expr.types import infer_expression_py_type
 from j2py.translate.skeleton import translate_skeleton_with_diagnostics
+from j2py.validate.checks import validate_source
 from tests.translate.skeleton.helpers import (
     CFG,
     FIXTURES,
@@ -8269,3 +8270,85 @@ def test_sorted_map_put_asks_for_review() -> None:
     )
     assert "_j2py_map_put(m" in result.source
     assert any("sorted" in warning.reason for warning in result.diagnostics.warnings)
+
+
+def test_boxed_boolean_constants_and_values() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        class C {
+            static int calls = 0;
+            static Boolean next() { calls++; return Boolean.TRUE; }
+            static Boolean negate(Boolean v) { return v == null ? null : !v.booleanValue(); }
+            static boolean unbox(Boolean v) { return v.booleanValue(); }
+            static Boolean[] both() {
+                return new Boolean[] {Boolean.FALSE, java.lang.Boolean.TRUE};
+            }
+            static List<Boolean> flags() { return Arrays.asList(Boolean.TRUE, Boolean.FALSE); }
+            static boolean once() { return next().booleanValue(); }
+            static boolean same(Object v) { return Boolean.TRUE.equals(v); }
+            static boolean either(boolean a, boolean b) { return Boolean.FALSE.equals(a || b); }
+            static boolean reversed(Object v) { return v.equals(Boolean.TRUE); }
+            static boolean identical(Boolean v) { return v == Boolean.TRUE; }
+            static boolean different(Boolean v) { return Boolean.TRUE != v; }
+            static String text(Boolean v) { return v.toString() + Boolean.FALSE.toString(); }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    c = assert_module_executes(result.source)["C"]
+    assert [c.negate(v) for v in (None, False, True)] == [None, True, False]
+    assert (c.both(), c.flags()) == ([False, True], [True, False])
+    assert (c.once(), c.calls) == (True, 1)
+    assert [c.same(v) for v in (True, False, None, 1)] == [True, False, False, False]
+    assert [c.either(False, b) for b in (False, True)] == [True, False]
+    assert [c.reversed_(v) for v in (True, False, 1)] == [True, False, False]
+    assert [c.identical(v) for v in (True, False, None)] == [True, False, False]
+    assert [c.different(v) for v in (True, False, None)] == [False, True, True]
+    assert c.text(True) == "truefalse"
+    # Ruff rejects a comparison such as `v == True`.
+    assert not [e for e in validate_source(result.source).ruff_errors if "E501" not in e]
+    assert c.unbox(False) is False
+    with pytest.raises(AttributeError):
+        c.unbox(None)
+
+
+@pytest.mark.parametrize(
+    ("box", "method", "value"),
+    [
+        ("Boolean", "booleanValue", False),
+        ("Byte", "byteValue", 7),
+        ("Short", "shortValue", 7),
+        ("Integer", "intValue", 0),
+        ("Long", "longValue", 7),
+        ("Double", "doubleValue", 0.5),
+    ],
+)
+def test_unboxing_method_of_the_same_width(box: str, method: str, value: object) -> None:
+    primitive = method.removesuffix("Value")
+    result = translate_source_with_diagnostics(
+        f"class C {{ static {primitive} unbox({box} v) {{ return v.{method}(); }} }}"
+    )
+    assert not result.diagnostics.unhandled
+    c = assert_module_executes(result.source)["C"]
+    assert c.unbox(value) is value
+    with pytest.raises(AttributeError):
+        c.unbox(None)
+
+
+def test_project_type_keeps_its_own_boolean_members() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static class Boolean {
+                static final String TRUE = "yes";
+                String booleanValue() { return "own"; }
+            }
+            static String constant() { return Boolean.TRUE; }
+            static String value(Boolean v) { return v.booleanValue(); }
+        }
+        """
+    )
+    c = assert_module_executes(result.source)["C"]
+    assert c.constant() == "yes"
+    assert c.value(c.Boolean()) == "own"

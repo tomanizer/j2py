@@ -446,13 +446,7 @@ def _translate_static_field_access(node: JavaNode, ctx: TranslationContext) -> s
         return None
     receiver = _receiver_simple_name(children[0].text)
     field = children[-1].text
-    if (
-        field in {"TRUE", "FALSE"}
-        and _is_value_operand(node)
-        and not has_value_binding(children[0], ctx)
-        and reference_type_name(children[0].text, ctx) == "java.lang.Boolean"
-        and not is_type_parameter(children[0], children[0].text)
-    ):
+    if is_boolean_constant(node, ctx):
         return "True" if field == "TRUE" else "False"
     jdk_integral_constant = _jdk_integral_static_field_value(receiver, field)
     if jdk_integral_constant is not None:
@@ -468,6 +462,22 @@ def _translate_static_field_access(node: JavaNode, ctx: TranslationContext) -> s
         py_field = translate_field_name(field, snake_case=ctx.cfg.snake_case_fields)
         return f"{qualified_owner}.{py_field}"
     return None
+
+
+def is_boolean_constant(node: JavaNode | None, ctx: TranslationContext) -> bool:
+    """Is this Boolean.TRUE or Boolean.FALSE of java.lang.Boolean?"""
+    if node is None:
+        return False
+    node = unwrap_parens(node)
+    children = node.named_children
+    return (
+        node.type == "field_access"
+        and len(children) == 2
+        and children[1].text in {"TRUE", "FALSE"}
+        and not has_value_binding(children[0], ctx)
+        and reference_type_name(children[0].text, ctx) == "java.lang.Boolean"
+        and not is_type_parameter(children[0], children[0].text)
+    )
 
 
 def _jdk_integral_static_field_value(receiver: str, field: str) -> str | None:

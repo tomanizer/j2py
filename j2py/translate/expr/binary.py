@@ -7,7 +7,12 @@ import ast
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
-from j2py.translate.expr.access import _checked_read, _unbox_argument, _widen_integral
+from j2py.translate.expr.access import (
+    _checked_read,
+    _unbox_argument,
+    _widen_integral,
+    is_boolean_constant,
+)
 from j2py.translate.expr.assignments import (
     _ASSIGN_OR_UPDATE,
     _conditional_value,
@@ -70,7 +75,8 @@ def _translate_binary_expression(
         if null_comparison is not None:
             return null_comparison
         if binary_operator in {"==", "!="} and any(
-            unwrap_parens(side).type == "this" for side in (left_node, right_node)
+            unwrap_parens(side).type == "this" or is_boolean_constant(side, ctx)
+            for side in (left_node, right_node)
         ):
             binary_operator = "is" if binary_operator == "==" else "is not"
         left = _translate_binary_operand(left_node, operator_text, ctx, is_right=False)
