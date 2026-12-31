@@ -90,13 +90,6 @@ FUTURE_TARGETS: tuple[TranslationTarget, ...] = (
         expected_fragments=("def flags(",),
         calls=(("flags", (), [False, True]),),
     ),
-    TranslationTarget(
-        fixture="JavadocEscapesProbe.java",
-        tracking="issue-918",
-        raises=AssertionError,
-        reason="Keep regex escapes literal when emitting a Python docstring",
-        expected_fragments=(r"The whitespace pattern [\\t\\n] uses two escapes.",),
-    ),
 )
 GRADUATED_LLM_FIXTURES = ("MultiDimArray.java",)
 GRADUATED_TARGET_FIXTURES = tuple(

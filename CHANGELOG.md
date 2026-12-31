@@ -45,6 +45,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   default, so strict mypy accepts their getters. The default stays when a
   constructor can use the object first. A constructor parameter that receives
   null in the same file is typed `| None` (#981).
+- Python docstrings keep the literal text of the Javadoc. Before, `\t` in a
+  regular expression became a tab, other backslashes raised a `SyntaxWarning`,
+  and a one-line comment that ended in a quote gave invalid Python (#918).
 - A cached mypy error can no longer turn into a pass when it names an old
   temporary directory. j2py rechecks those files without the cache and reports
   incomplete validation if it cannot account for a checker failure. Incremental
