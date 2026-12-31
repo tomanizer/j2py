@@ -34,7 +34,12 @@ from j2py.translate.framework_dispatch import (
     sqlalchemy_model_field_lines,
 )
 from j2py.translate.name_resolution import NameResolver, enclosing_type_path
-from j2py.translate.node_utils import first_child_by_type, reindent_helper_lines
+from j2py.translate.node_utils import (
+    first_child_by_type,
+    null_argument_names,
+    reindent_helper_lines,
+    unwrap_parens,
+)
 from j2py.translate.rules.naming import translate_class_name, translate_field_name
 from j2py.translate.rules.types import java_default_value, translate_type
 from j2py.translate.stmt.facade import translate_body
@@ -117,6 +122,107 @@ def _constructor_assigned_fields(class_node: JavaNode) -> set[str]:
             if field_name is not None:
                 assigned.add(field_name)
     return assigned
+
+
+def _final_constructor_fields(class_node: JavaNode, fields: list[FieldInfo]) -> dict[str, bool]:
+    """Map final fields that need no default to whether a constructor can give them null.
+
+    Java assigns a blank final field exactly once. Its default is visible only if other
+    code can use the object first, so such fields keep the default.
+    """
+    body = class_node.child_by_field("body")
+    if body is None or class_node.child_by_field("superclass") is not None:
+        return {}
+    blank = {
+        field.name
+        for field in fields
+        if not field.is_static and field.initializer is None and "final" in _modifiers(field.node)
+    }
+    result: dict[str, bool] = {}
+    for member in body.named_children:
+        if member.type in {"field_declaration", "block"}:
+            if "static" not in _modifiers(member) and _uses_object(member):
+                return {}
+        elif member.type == "constructor_declaration":
+            constructor_body = member.child_by_field("body") or first_child_by_type(
+                member, "constructor_body"
+            )
+            if constructor_body is None:
+                return {}
+            local_names = {
+                name.text
+                for node_type in ("formal_parameter", "spread_parameter", "variable_declarator")
+                for node in member.find_all(node_type)
+                if (name := node.child_by_field("name")) is not None
+            }
+            nullable = null_argument_names(member)
+            used = False
+            for statement in constructor_body.named_children:
+                used = used or _uses_object(statement)
+                for assignment in statement.find_all("assignment_expression"):
+                    left = assignment.child_by_field("left")
+                    right = assignment.child_by_field("right")
+                    if left is None or right is None:
+                        continue
+                    target = _this_field_name(left)
+                    if (
+                        target is None
+                        and left.type == "identifier"
+                        and left.text not in local_names
+                    ):
+                        target = left.text
+                    if target is None or target not in blank:
+                        continue
+                    if used:
+                        blank.discard(target)
+                        result.pop(target, None)
+                    else:
+                        result[target] = result.get(target, False) or _can_be_null(right, nullable)
+    return result
+
+
+def _uses_object(node: JavaNode) -> bool:
+    """Can this code reach the object other than by naming one of its fields?"""
+    for call in node.find_all("method_invocation"):
+        receiver = call.child_by_field("object")
+        if receiver is None or receiver.type == "this":
+            return True
+    if any(node.find_all("class_body")):
+        return True
+    return any(
+        this.node.parent is None or this.node.parent.type != "field_access"
+        for this in node.find_all("this")
+        if this.node.parent is None or this.node.parent.type != "explicit_constructor_invocation"
+    )
+
+
+def _can_be_null(node: JavaNode, nullable: set[str]) -> bool:
+    node = unwrap_parens(node)
+    if node.type != "ternary_expression":
+        return node.type == "null_literal" or (node.type == "identifier" and node.text in nullable)
+    condition = node.child_by_field("condition")
+    checked, operator = _null_check(condition) if condition is not None else ("", "")
+    # The branch that follows a null check knows that the name is not null there.
+    return any(
+        branch is not None
+        and _can_be_null(branch, nullable - {checked} if operator == non_null else nullable)
+        for branch, non_null in (
+            (node.child_by_field("consequence"), "!="),
+            (node.child_by_field("alternative"), "=="),
+        )
+    )
+
+
+def _null_check(condition: JavaNode) -> tuple[str, str]:
+    """Split ``name == null`` or ``name != null`` into its name and operator."""
+    condition = unwrap_parens(condition)
+    operator = condition.child_by_field("operator")
+    if condition.type != "binary_expression" or operator is None:
+        return "", ""
+    sides = {unwrap_parens(side).type: unwrap_parens(side) for side in condition.named_children}
+    if operator.text not in {"==", "!="} or set(sides) != {"identifier", "null_literal"}:
+        return "", ""
+    return sides["identifier"].text, operator.text
 
 
 def _this_field_name(node: JavaNode) -> str | None:
@@ -227,6 +333,7 @@ def _translate_fields(
     transform_index = 0
     body_children = body.named_children
     initialization = _StaticInitialization.for_class(class_node, fields)
+    final_fields = _final_constructor_fields(class_node, fields)
     for index, child in enumerate(body_children):
         if child.type == "field_declaration":
             transform_index = _append_field_declaration(
@@ -241,6 +348,7 @@ def _translate_fields(
                 diagnostics,
                 cfg,
                 initialization,
+                final_fields,
                 pydantic_model=pydantic_model,
                 sqlalchemy_model=sqlalchemy_model,
                 sqlalchemy_entity_table_names=sqlalchemy_entity_table_names or {},
@@ -334,6 +442,7 @@ def _append_field_declaration(
     diagnostics: TranslationDiagnostics,
     cfg: TranslationConfig,
     initialization: _StaticInitialization,
+    final_fields: dict[str, bool],
     *,
     pydantic_model: bool,
     sqlalchemy_model: bool,
@@ -372,6 +481,7 @@ def _append_field_declaration(
                     instance_ctx,
                     diagnostics,
                     transform,
+                    final_fields,
                 ),
             )
     return transform_index
@@ -551,6 +661,7 @@ def _translate_instance_field(
     ctx: TranslationContext,
     diagnostics: TranslationDiagnostics,
     transform: FrameworkTransformResult,
+    final_fields: dict[str, bool],
 ) -> list[str]:
     value = spring_value_field(field)
     if not transform.handled:
@@ -637,7 +748,9 @@ def _translate_instance_field(
         value.default_value if value is not None else java_default_value(field.java_type)
     )
     field_annotation = _field_annotation(field, ctx)
-    annotation = field_annotation if default_value != "None" else f"{field_annotation} | None"
+    declared_only = value is None and field.name in final_fields
+    nullable = final_fields[field.name] if declared_only else default_value == "None"
+    annotation = f"{field_annotation} | None" if nullable else field_annotation
     if ctx.cfg.emit_type_hints:
         diagnostics.imports.need_type_annotation(annotation)
     target = _field_assignment(f"self.{field.py_name}", annotation, ctx.cfg)
@@ -645,7 +758,11 @@ def _translate_instance_field(
     if not transform.handled:
         _emit_field_annotation_comments(default_lines, field, value, ctx.cfg, indent="        ")
     default_lines.extend(transform.prefix_lines)
-    default_lines.append(f"        {target} = {default_value}")
+    if not declared_only:
+        default_lines.append(f"        {target} = {default_value}")
+    elif ctx.cfg.emit_type_hints:
+        # The constructor assigns the value. This keeps the Java declaration and its type.
+        default_lines.append(f"        {target}")
     return default_lines
 
 

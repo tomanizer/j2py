@@ -91,3 +91,74 @@ def reindent_helper_lines(
         new_leading = max(0, leading_spaces + indent_shift)
         reindented.append(" " * new_leading + line.lstrip(" "))
     return reindented
+
+
+def null_argument_names(constructor: JavaNode) -> set[str]:
+    """Return the parameters that receive a null literal from a call in the same file.
+
+    The argument count must identify the constructor. Overload resolution between
+    constructors of the same length needs types that are not known here.
+    """
+    body = constructor.node.parent
+    owner, root = body, constructor.node
+    while owner is not None and owner.type not in {"class_declaration", "enum_declaration"}:
+        owner = owner.parent
+    while root.parent is not None:
+        root = root.parent
+    if body is None or owner is None:
+        return set()
+    declaration = JavaNode(owner, constructor.source)
+    class_name = declaration.child_by_field("name")
+    siblings = [
+        other
+        for other in JavaNode(body, constructor.source).named_children
+        if other.type == "constructor_declaration"
+    ]
+    parameters = _constructor_parameters(constructor)
+    if class_name is None or any(
+        parameter.type == "spread_parameter"
+        for other in siblings
+        for parameter in _constructor_parameters(other)
+    ):
+        return set()
+    if sum(len(_constructor_parameters(other)) == len(parameters) for other in siblings) != 1:
+        return set()
+    names: set[str] = set()
+    calls = [
+        call
+        for call in JavaNode(root, constructor.source).find_all("object_creation_expression")
+        if (created := call.child_by_field("type")) is not None
+        and created.text.partition("<")[0] == class_name.text
+    ]
+    for other in siblings:
+        calls += [
+            call
+            for call in other.find_all("explicit_constructor_invocation")
+            if (target := call.child_by_field("constructor")) is not None and target.type == "this"
+        ]
+    for call in calls:
+        arguments = first_child_by_type(call, "argument_list")
+        values = (
+            [value for value in arguments.named_children if not is_comment(value)]
+            if arguments is not None
+            else []
+        )
+        if len(values) == len(parameters):
+            names |= {
+                name.text
+                for value, parameter in zip(values, parameters, strict=True)
+                if unwrap_parens(value).type == "null_literal"
+                and (name := parameter.child_by_field("name")) is not None
+            }
+    return names
+
+
+def _constructor_parameters(constructor: JavaNode) -> list[JavaNode]:
+    parameters = constructor.child_by_field("parameters")
+    if parameters is None:
+        return []
+    return [
+        child
+        for child in parameters.named_children
+        if child.type in {"formal_parameter", "spread_parameter"}
+    ]
