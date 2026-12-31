@@ -1,5 +1,6 @@
 """Tests for the Java AST parser wrapper."""
 
+import hashlib
 from pathlib import Path
 
 from j2py.parse.java_ast import parse_source
@@ -38,15 +39,16 @@ def test_malformed_source_sets_has_errors() -> None:
 
 def test_nullable_varargs_type_use_annotation_parses_cleanly() -> None:
     """Guava parse failures: JSpecify type-use annotation before varargs ellipsis (#407)."""
-    result = parse_source(
-        b"""class Platform {
+    source = b"""class Platform {
   static String lenientFormat(String template, @Nullable Object @Nullable ... args) {
     return template;
   }
-}""",
-    )
+}"""
+    result = parse_source(source)
 
     assert not result.has_errors
+    assert result.source != source
+    assert result.source_sha256 == hashlib.sha256(source).hexdigest()
     methods = list(result.root.find_all("method_declaration"))
     assert len(methods) == 1
     assert "@Nullable Object" in methods[0].text

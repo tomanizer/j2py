@@ -3233,6 +3233,183 @@ def test_incremental_runtime_protects_generated_paths_from_reports(
     assert name in json.loads(result.output)["conflicts"]
 
 
+def test_incremental_runtime_report_preserves_an_edited_stale_class(runtime_project) -> None:
+    java, output, args = runtime_project
+    removed = java.parent / "j2py_runtime.java"
+    removed.write_text("package pkg; public class j2py_runtime {}")
+    runner = CliRunner()
+    command = ["translate", *args, "--incremental", "--json"]
+    first = runner.invoke(app, command)
+    assert first.exit_code == 0, first.output
+    nested = output / "pkg" / "j2py_runtime.py"
+    assert nested.is_file() and (output / "j2py_runtime.py").is_file()
+    nested.write_text("# reviewed Python for a class no longer present in Java\n")
+    removed.unlink()
+    before = _output_tree(output)
+    preview = runner.invoke(app, [*command, "--dry-run", "--review-report", str(nested)])
+    assert preview.exit_code == 1, preview.output
+    assert json.loads(preview.output)["conflicts"] == ["pkg/j2py_runtime.py"]
+    assert _output_tree(output) == before
+
+
+@pytest.mark.parametrize("damage", ["empty", "null", "pass", "omitted", "errors"])
+def test_incremental_runtime_never_forgets_a_failed_validation(
+    runtime_project, monkeypatch, damage: str
+) -> None:
+    _, output, args = runtime_project
+    args = [arg for arg in args if arg != "--no-validate"]
+
+    def failed(sources, **kwargs):
+        return {
+            path: ValidationResult(
+                path=path,
+                tier="lint",
+                syntax_ok=True,
+                ruff_errors=["first lint failure", "second lint failure"],
+                mypy_skipped_reason="tier",
+            )
+            for path in sources
+        }
+
+    monkeypatch.setattr(pipeline, "validate_directory", failed)
+    command = ["translate", *args, "--incremental"]
+    runner = CliRunner()
+    first = runner.invoke(app, command)
+    assert first.exit_code == 1, first.output
+    state = output / ".j2py-state.json"
+    saved = json.loads(state.read_text())
+    entry = saved["files"]["Probe.java"]
+    assert entry["validation_ok"] is False
+    checks = entry["evidence"]["validation"]
+    assert checks["ruff_errors"] == ["first lint failure", "second lint failure"]
+    if damage == "empty":
+        entry["evidence"]["validation"] = {}
+    elif damage == "null":
+        entry["evidence"]["validation"] = None
+    elif damage == "omitted":
+        del checks["ruff_ok"]
+    else:
+        checks["ruff_ok"] = True
+        if damage == "errors":
+            entry.update(validation_ok=True, ruff_ok=True)
+        else:
+            checks["ruff_errors"] = []
+    state.write_text(json.dumps(saved))
+    before = _output_tree(output)
+    result = runner.invoke(app, [*command, "--json"])
+    assert result.exit_code == 1, result.output
+    assert state.name in json.loads(result.output)["conflicts"]
+    assert _output_tree(output) == before
+
+
+def test_incremental_runtime_review_report_cannot_replace_wiring_metadata(
+    runtime_project, monkeypatch, cfg
+) -> None:
+    from tests.fixtures.framework.reference_plugin import ReferenceFrameworkPlugin
+
+    java, output, args = runtime_project
+    cfg = cfg.model_copy(
+        update={"framework_plugins": [ReferenceFrameworkPlugin()], "emit_wiring_metadata": True}
+    )
+    monkeypatch.setattr("j2py.cli.translate.load_config", lambda *_: cfg)
+    (java.parent / "Orders.java").write_text("@MappedController public class Orders {}")
+    runner = CliRunner()
+    command = ["translate", *args, "--incremental", "--json"]
+    assert runner.invoke(app, command).exit_code == 0
+    sidecar = output / "Orders.wiring.json"
+    assert json.loads(sidecar.read_text())["elements"]
+    before = _output_tree(output)
+    preview = runner.invoke(app, [*command, "--dry-run", "--review-report", str(sidecar)])
+    assert preview.exit_code == 1, preview.output
+    assert _output_tree(output) == before
+    assert json.loads(preview.output)["conflicts"] == [sidecar.name]
+
+
+@pytest.mark.parametrize("mode", ["json", "watch"])
+def test_incremental_runtime_collision_stops_before_upgrading_the_helper(
+    runtime_project, monkeypatch, mode: str
+) -> None:
+    java, output, args = runtime_project
+    for name in ("Left", "Right"):
+        directory = java.parent / name
+        directory.mkdir()
+        (directory / "Model.java").write_text(f"package p; class {name} {{}}")
+    before = _output_tree(output)
+    result = _runtime_upgrade(args, mode, monkeypatch)
+    assert result.exit_code == 1, result.output
+    assert _output_tree(output) == before
+    assert "p/Model.py" in result.output
+
+
+@pytest.mark.parametrize("mode", ["json", "watch"])
+def test_incremental_runtime_tracks_the_java_bytes_used_for_generation(
+    runtime_project, monkeypatch, mode: str
+) -> None:
+    java, output, args = runtime_project
+    current = java.read_text().replace("n + 1", "n + 2")
+    newer = current.replace("n + 2", "n + 3") + "\n// edited while translating\n"
+    java.write_text(current)
+    translate = pipeline._translate_parsed_file
+
+    def edit_during_translation(*args, **kwargs):
+        result = translate(*args, **kwargs)
+        java.write_text(newer)
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline, "_translate_parsed_file", edit_during_translation)
+        result = _runtime_upgrade(args, mode, patch)
+    assert result.exit_code == 0, result.output
+    caller = output / "Probe.py"
+    assert "n + 2" in caller.read_text() and java.read_text() == newer
+    state = json.loads((output / ".j2py-state.json").read_bytes())
+    assert state["files"]["Probe.java"]["sha256"] == hashlib.sha256(current.encode()).hexdigest()
+    assert state["files"]["Probe.java"]["loc"] == len(current.splitlines())
+    assert _runtime_upgrade(args, mode, monkeypatch).exit_code == 0
+    assert "n + 3" in caller.read_text()
+
+
+@pytest.mark.parametrize("preview", [False, True])
+def test_incremental_runtime_reports_protect_java_inputs(runtime_project, preview: bool) -> None:
+    java, output, args = runtime_project
+    before = _output_tree(output.parent)
+    command = ["translate", *args, "--incremental", "--json", "--review-report", str(java)]
+    if preview:
+        command.append("--dry-run")
+    result = CliRunner().invoke(app, command)
+    assert result.exit_code == 1, result.output
+    assert _output_tree(output.parent) == before
+    assert str(java) in json.loads(result.output)["conflicts"]
+
+
+def test_incremental_runtime_rejects_colliding_reports(runtime_project) -> None:
+    _, output, args = runtime_project
+    before = _output_tree(output)
+    report = str(output / "reports.html")
+    result = CliRunner().invoke(
+        app,
+        ["translate", *args, "--incremental", "--json", "--dashboard", report, "--report", report],
+    )
+    assert result.exit_code == 1, result.output
+    assert _output_tree(output) == before
+    assert json.loads(result.output)["conflicts"] == ["reports.html"]
+
+
+def test_incremental_runtime_does_not_skip_a_mismatched_output_path(
+    runtime_project, monkeypatch
+) -> None:
+    _, output, args = runtime_project
+    state = output / ".j2py-state.json"
+    saved = json.loads(state.read_bytes())
+    saved["files"]["Probe.java"]["output_path"] = "other/Probe.py"
+    state.write_text(json.dumps(saved))
+    before = _output_tree(output)
+    result = _runtime_upgrade(args, "json", monkeypatch)
+    assert result.exit_code == 1, result.output
+    assert "Probe.py" in json.loads(result.output)["conflicts"]
+    assert _output_tree(output) == before
+
+
 @pytest.mark.parametrize("link", ["symlink", "dangling", "hardlink", "directory"])
 def test_incremental_runtime_rejects_linked_reports_before_writing(
     runtime_project, link: str

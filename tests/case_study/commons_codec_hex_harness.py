@@ -11,17 +11,14 @@ a rule-layer fix before being removed from the inventory.
 
 from __future__ import annotations
 
-import sys
 import types
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import j2py.translate.runtime.j2py_runtime as _j2py_runtime_module
 from j2py.config.loader import ConfigLoader
 from j2py.pipeline import translate_file
-
-sys.modules.setdefault("j2py_runtime", _j2py_runtime_module)
+from tests.translate.skeleton.helpers import assert_module_executes
 
 JAVA_DIR = Path(__file__).parent.parent / "fixtures" / "case_study" / "commons_codec_hex" / "java"
 
@@ -267,7 +264,7 @@ def link_commons_codec_hex_namespace() -> types.SimpleNamespace:
         source, applied = _apply_residual_gap_patches(name, sources[name])
         source = _strip_external_imports(source)
         applied_gaps.extend(applied)
-        exec(compile(source, f"<commons_codec_hex:{name}>", "exec"), shared)  # noqa: S102
+        assert_module_executes(source, shared, filename=f"<commons_codec_hex:{name}>")
 
     return types.SimpleNamespace(
         BinaryDecoder=shared["BinaryDecoder"],

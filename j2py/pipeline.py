@@ -65,6 +65,8 @@ class TranslationResult:
     llm_review_error: str | None = None
     skipped: bool = False
     input_fingerprint: str | None = None
+    source_sha256: str | None = None
+    source_loc: int | None = None
 
 
 @dataclass
@@ -636,6 +638,7 @@ def translate_directory(
                 output_root=output_root,
                 symbols_by_path=symbols_by_path,
                 graph=graph,
+                parsed_by_path=parsed_by_path,
                 previous=previous_state,
                 fingerprint=fingerprint,
             )
@@ -663,6 +666,14 @@ def translate_directory(
             llm_semaphore=llm_semaphore,
         )
 
+    # A watch edit can arrive during translation. Pin the state to the snapshot
+    # used for this batch so the next pass still notices the edit.
+    for result in results:
+        result.input_fingerprint = fingerprint
+        snapshot = parsed_by_path[result.source_path]
+        result.source_sha256 = snapshot.source_sha256
+        result.source_loc = len(snapshot.source.splitlines())
+
     if validate:
         validation_results = validate_directory(
             {
@@ -677,9 +688,6 @@ def translate_directory(
             if result.output_path is not None and result.output_path in validation_results:
                 result.validation = validation_results[result.output_path]
                 _refresh_result_confidence(result)
-
-    for result in results:
-        result.input_fingerprint = fingerprint
 
     graph_warnings = [str(warning.message) for warning in caught]
     parse_warnings = [
@@ -877,10 +885,11 @@ def _incremental_skip_entries(
     output_root: Path,
     symbols_by_path: dict[Path, FileSymbols],
     graph: nx.DiGraph,
+    parsed_by_path: dict[Path, ParsedFile],
     previous: dict[str, StateEntry],
     fingerprint: str,
 ) -> dict[Path, StateEntry]:
-    from j2py.state import safe_output, sha256_file, source_key
+    from j2py.state import output_key, safe_output, source_key
 
     unchanged: dict[Path, StateEntry] = {}
     for path in java_files:
@@ -891,11 +900,12 @@ def _incremental_skip_entries(
             entry is None
             or not entry.evidence
             or entry.input_fingerprint != fingerprint
+            or entry.output_path != output_key(output_path, output_root)
             or not safe_output(output_path, output_root)
             or not output_path.exists()
         ):
             continue
-        if entry.sha256 == sha256_file(path):
+        if entry.sha256 == parsed_by_path[path].source_sha256:
             unchanged[path] = entry
     changed = set(java_files) - set(unchanged)
     invalidated = set(changed)

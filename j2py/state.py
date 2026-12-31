@@ -80,8 +80,9 @@ def safe_output(path: Path, output_root: Path) -> bool:
     return not path.exists() or (path.is_file() and path.stat().st_nlink == 1)
 
 
-def _valid_cached_evidence(evidence: object) -> bool:
+def _valid_cached_evidence(entry: dict[str, Any]) -> bool:
     """Ensure the saved checks can be restored before the pipeline skips a caller."""
+    evidence = entry.get("evidence")
     if evidence is None:
         return True  # Older entries without cached checks are regenerated.
     if (
@@ -107,18 +108,28 @@ def _valid_cached_evidence(evidence: object) -> bool:
                 TranslationDiagnostic(**diagnostic)
         for finding in evidence["findings"]:
             LlmReviewFinding(**finding)
-        if evidence["validation"] is not None:
-            checks = ValidationResult(path=Path(), **evidence["validation"])
+        saved = evidence["validation"]
+        check_names = ("syntax_ok", "ruff_ok", "mypy_ok")
+        if saved is None:
+            if any(entry.get(name) is not None for name in ("validation_ok", *check_names)):
+                return False
+        else:
+            checks = ValidationResult(path=Path(), **saved)
             # A nonempty string such as "false" must never pass a cached check.
             flags = (checks.syntax_ok, checks.ruff_ok, checks.mypy_ok)
             reasons = (checks.ruff_skipped_reason, checks.mypy_skipped_reason)
             if (
                 not all(isinstance(flag, bool) for flag in flags)
+                or any(saved[name] is not entry.get(name) for name in check_names)
+                or entry.get("validation_ok") is not checks.ok
                 or any(reason not in (None, "tier", "unavailable") for reason in reasons)
                 or checks.tier not in ("syntax", "lint", "full")
             ):
                 return False
-            errors.extend([checks.syntax_errors, checks.ruff_errors, checks.mypy_errors])
+            messages = [saved[key] for key in ("syntax_errors", "ruff_errors", "mypy_errors")]
+            if checks.ok and any(messages):
+                return False
+            errors.extend(messages)
         if evidence["structure"] is not None:
             errors.append(StructuralVerificationResult(**evidence["structure"]).errors)
     except (KeyError, TypeError):
@@ -152,7 +163,7 @@ def read_state_manifest(output_root: Path) -> dict[str, Any] | None:
             or not isinstance(entry.get("output_path"), str)
             or not isinstance(entry.get("output_sha256"), str | None)
             or not isinstance(entry.get("confidence", 0), int | float)
-            or not _valid_cached_evidence(entry.get("evidence"))
+            or not _valid_cached_evidence(entry)
             or any(type(entry.get(field, 0)) is not int for field in counts)
         ):
             return None
@@ -245,7 +256,6 @@ def stale_outputs(output_root: Path, active: set[Path]) -> dict[str, str | None]
             or rel.suffix != ".py"
             or str(rel) != key
             or key in current
-            or rel.name == RUNTIME_FILE_NAME
         ):
             continue
         candidate = output_root / rel
@@ -322,7 +332,7 @@ def entry_from_result(
             else None,
             "findings": [asdict(f) for f in result.llm_review_findings],
         },
-        sha256=sha256_file(result.source_path),
+        sha256=result.source_sha256 or sha256_file(result.source_path),
         translated_at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         confidence=result.confidence,
         used_llm=result.used_llm,
@@ -337,7 +347,9 @@ def entry_from_result(
         llm_review_count=len(result.llm_review_findings),
         llm_review_ran=result.llm_review_ran,
         llm_review_error=result.llm_review_error,
-        loc=len(result.source_path.read_text().splitlines()),
+        loc=result.source_loc
+        if result.source_loc is not None
+        else len(result.source_path.read_text().splitlines()),
     )
 
 

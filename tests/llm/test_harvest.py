@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 from j2py.llm.harvest import (
@@ -15,6 +17,45 @@ from j2py.llm.harvest import (
     write_harvest_records,
 )
 from j2py.translate.diagnostics import TranslationDiagnostics
+
+
+def test_live_marker_preserves_configured_log_paths(tmp_path: Path) -> None:
+    # Collect only this offline probe. It checks fixture policy without a provider.
+    (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers = live_llm\n", encoding="utf-8")
+    probe = tmp_path / "test_paths.py"
+    probe.write_text(
+        """\
+import os
+import pytest
+
+@pytest.mark.live_llm
+def test_paths():
+    assert os.environ["J2PY_LLM_HARVEST_PATH"] == "custom-records.jsonl"
+    assert os.environ["J2PY_LLM_USAGE_PATH"] == "custom-usage.jsonl"
+""",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-p",
+            "tests.conftest",
+            "--noconftest",
+            "-p",
+            "no:cacheprovider",
+            "-q",
+            str(probe),
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        env={
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+            "J2PY_LLM_HARVEST_PATH": "custom-records.jsonl",
+            "J2PY_LLM_USAGE_PATH": "custom-usage.jsonl",
+        },
+        check=True,
+    )
 
 
 def test_infer_repair_signals_detects_protocol_and_typevar() -> None:

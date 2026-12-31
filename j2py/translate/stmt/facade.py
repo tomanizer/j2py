@@ -9,6 +9,7 @@ from j2py.translate.annotation_types import translate_type_annotation
 from j2py.translate.comments import is_comment, translate_comment
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.facade import infer_expression_py_type, translate_expression
+from j2py.translate.java_types import BOXED_JAVA_TYPES, resolved_reference_type
 from j2py.translate.node_utils import direct_children_by_type, first_child_by_type, unwrap_parens
 from j2py.translate.rules.naming import translate_field_name
 from j2py.translate.rules.types import is_var_type
@@ -416,6 +417,16 @@ def _translate_local_variable_declaration(
         if is_var_type(java_type):
             inferred = infer_expression_py_type(value_node, ctx) if value_node is not None else None
             py_type = inferred or "object"
+            if value_node is not None:
+                # Preserve the resolved Java type when Python erases distinct
+                # receivers such as Character and String to the same str.
+                reference = resolved_reference_type(value_node, ctx)
+                if (
+                    reference == "java.lang.String"
+                    or reference in BOXED_JAVA_TYPES
+                    or reference in ctx.name_resolver.bindings.declared_classes
+                ):
+                    java_type = reference
         else:
             py_type = translate_type_annotation(java_type, ctx)
         if ctx.cfg.emit_type_hints:
