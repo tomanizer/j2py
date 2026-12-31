@@ -282,6 +282,7 @@ See [docs/decisions/](decisions/) for full ADR context.
 | Equivalence verification (differential testing) | [ADR 0014](decisions/0014-equivalence-differential-testing.md) |
 | `synchronized(this)` translation | [ADR 0015](decisions/0015-synchronized-this-translation.md) |
 | Boolean results for `isEmpty()` | [ADR 0034](decisions/0034-boolean-emptiness.md) |
+| `Map.put` on Python dictionaries | [ADR 0036](decisions/0036-map-put.md) |
 | Class-reference expression imports | [ADR 0016](decisions/0016-class-reference-expression-imports.md) |
 | LLM harvest for rule-layer backlog | [ADR 0023](decisions/0023-llm-harvest-for-rule-layer-backlog.md), [LLM_HARVEST.md](LLM_HARVEST.md) |
 | Cross-file class hierarchies | [ADR 0018](decisions/0018-cross-file-class-hierarchies.md), [CASE_STUDY_COMMONS_LANG_TUPLE.md](CASE_STUDY_COMMONS_LANG_TUPLE.md) |

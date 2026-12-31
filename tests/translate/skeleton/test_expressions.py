@@ -8120,3 +8120,152 @@ def test_nested_conditionals_and_lambda_branches_keep_java_grouping() -> None:
     assert grouping.pick(True)(5) == 6 and grouping.pick(False)(5) == 10
     assert grouping.choose(1)(5) == 6 and grouping.choose(2)(5) == 10
     assert [grouping.arm(k, q) for k in (1, 2) for q in (True, False)] == [1, 2, 3, 3]
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_map_put_updates_and_returns_the_previous_value(custom: bool) -> None:
+    cfg = CFG.model_copy(deep=True)
+    if custom:
+        cfg.exception_map["java.lang.NullPointerException"] = "ValueError"
+    result = translate_source_with_diagnostics((FIXTURES / "java/MapUpdate.java").read_text(), cfg)
+    assert not result.diagnostics.unhandled
+    # Only the embedded i++ asks for review.
+    assert [warning.text for warning in result.diagnostics.warnings] == ["i++"]
+    subject = assert_module_executes(result.source)["MapUpdate"]()
+    assert subject.update() == "alpha"
+    names: dict[str | None, str | None] = {}
+    assert subject.replace(names, "key", "alpha") is None
+    assert subject.replace(names, "key", None) == "alpha"
+    assert subject.replace(names, "key", "beta") is None
+    assert subject.replace(names, None, "x") is None
+    assert names == {"key": "beta", None: "x"}
+    assert [subject.count("a", n) for n in (1, 2, 3)] == [None, 1, 2]
+    assert subject.previous_length({"key": "four"}) == 4
+    squares: dict[int, int] = {}
+    assert subject.index(squares, 2) == 3
+    assert squares == {2: 9}
+
+    error = ValueError if custom else AttributeError
+    with pytest.raises(error):
+        subject.replace(None, "key", "x")
+    table: dict[str, str] = {}
+    for key, value in ((None, "x"), ("x", None)):
+        with pytest.raises(error):
+            subject.strict(table, key, value)
+    assert table == {}
+    assert subject.strict(table, "k", "v") is None
+    assert subject.strict(table, "k", "w") == "v"
+
+
+@pytest.mark.parametrize(
+    "receiver",
+    ["names", "(names)", "this.names", "new C().names", "((Map<String, String>) names)", "copy()"],
+)
+def test_map_put_receiver_shapes(receiver: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        class C {{
+            Map<String, String> names = new LinkedHashMap<>();
+            Map<String, String> copy() {{ return names; }}
+            String put() {{ return {receiver}.put("k", "v"); }}
+        }}
+        """
+    )
+    assert not result.diagnostics.unhandled
+    subject = assert_module_executes(result.source)["C"]()
+    subject.names["k"] = "old"
+    assert subject.put() == (None if receiver.startswith("new") else "old")
+
+
+def test_map_put_through_a_class_name() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.*;
+        class Base { static final Map<String, String> SHARED = new HashMap<>(); }
+        class C extends Base {
+            static final Map<String, String> OWN = new HashMap<>();
+            static String own() { C.OWN.put("k", "v"); return C.OWN.put("k", "w"); }
+            static String inherited() { C.SHARED.put("k", "x"); return C.SHARED.put("k", "y"); }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    subject = assert_module_executes(result.source)["C"]
+    assert (subject.own(), subject.inherited()) == ("v", "x")
+
+
+def test_map_put_in_a_lambda_returns_the_previous_value() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.Map;
+        import java.util.function.Function;
+        class C {
+            static Function<String, Integer> recorder(Map<String, Integer> sizes) {
+                return word -> sizes.put(word, 1);
+            }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    sizes: dict[str, int] = {}
+    record = assert_module_executes(result.source)["C"].recorder(sizes)
+    assert [record("a"), record("a")] == [None, 1]
+    assert sizes == {"a": 1}
+
+
+def test_map_put_on_inferred_local() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.HashMap;
+        class C {
+            static String put() {
+                var names = new HashMap<String, String>();
+                names.put("k", "v");
+                return names.put("k", "w");
+            }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["C"].put() == "v"
+
+
+@pytest.mark.parametrize("name", ["Registry", "HashMap"])
+def test_put_on_a_project_type_keeps_its_own_dispatch(name: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class {name} {{
+            int put(String key, String value) {{ return 7; }}
+        }}
+        class C {{
+            static int put({name} target) {{ return target.put("k", "v"); }}
+        }}
+        """
+    )
+    assert "_j2py_map_put" not in result.source
+    module = assert_module_executes(result.source)
+    assert module["C"].put(module[name]()) == 7
+
+
+@pytest.mark.parametrize("owner", ["com.example.HashMap", "java.nio.ByteBuffer"])
+def test_put_on_an_imported_type_is_not_a_map_update(owner: str) -> None:
+    simple = owner.rpartition(".")[2]
+    result = translate_source_with_diagnostics(
+        f"""
+        import {owner};
+        class C {{ static void put({simple} target) {{ target.put(1, 2); }} }}
+        """
+    )
+    assert "target.put(1, 2)" in result.source
+
+
+def test_sorted_map_put_asks_for_review() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.TreeMap;
+        class C { static void put(TreeMap<String, String> m) { m.put("k", "v"); } }
+        """
+    )
+    assert "_j2py_map_put(m" in result.source
+    assert any("sorted" in warning.reason for warning in result.diagnostics.warnings)

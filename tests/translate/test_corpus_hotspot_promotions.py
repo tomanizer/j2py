@@ -35,9 +35,9 @@ GRADUATED_HOTSPOTS = (
         source="Spring PropertyEditorRegistrySupport.java",
         hotspot="unsupported expression array_type",
         expected_fragments=(
-            "editors.put(list[type], object())",
-            "editors.put(list[str], object())",
-            "editors.put(list[int], object())",
+            "_j2py_map_put(editors, list[type], object())",
+            "_j2py_map_put(editors, list[str], object())",
+            "_j2py_map_put(editors, list[int], object())",
         ),
         forbidden_fragments=("unsupported expression array_type", "__j2py_todo__"),
     ),

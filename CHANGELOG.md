@@ -31,6 +31,11 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 - `j2py translate --json` keeps directory results readable when verification
   fails. Diagnostics stay in the JSON and the command still exits 1, including
   on unchanged incremental runs (#913).
+- `Map.put` on a JDK map updates the Python dictionary and returns the
+  previous value. Before, the translation called a `dict.put` that does not
+  exist and reported no gap. A null map raises the configured exception, and
+  `Hashtable` and `Properties` reject null keys and values. A `TreeMap`
+  receiver asks for review. Project types keep their own `put` (#967).
 - A cached mypy error can no longer turn into a pass when it names an old
   temporary directory. j2py rechecks those files without the cache and reports
   incomplete validation if it cannot account for a checker failure. Incremental

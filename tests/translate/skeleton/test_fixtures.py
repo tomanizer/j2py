@@ -35,6 +35,7 @@ from tests.translate.skeleton.helpers import (
         ("LazyReads", 1.0),
         ("StreamSorted", 1.0),
         ("BooleanEmptiness", 1.0),
+        ("MapUpdate", 1.0),
         ("QualifiedException", 1.0),
         ("Utf16Overload", 1.0),
         ("StringCompare", 1.0),

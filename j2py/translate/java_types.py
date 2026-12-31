@@ -187,24 +187,50 @@ def _method_invocation_java_return_type(node: JavaNode, ctx: TranslationContext)
         if arg.type in {"binary_expression", "field_access"} and java_integral_width(arg, ctx):
             return "int"
         return None
-    if method_name != "get" or receiver is None:
-        return None
-    if sum(not is_comment(a) for a in arguments.named_children) != 1:
+    arity = sum(not is_comment(arg) for arg in arguments.named_children)
+    if receiver is None or (method_name, arity) not in {("get", 1), ("put", 2)}:
         return None
     java_receiver_type = java_expression_type(receiver, ctx)
     if java_receiver_type is None:
         return None
-    if is_list_like_java_type(java_receiver_type):
+    if method_name == "get" and is_list_like_java_type(java_receiver_type):
         return java_element_type_from_java_container(java_receiver_type) or java_receiver_type
 
-    # Only a JDK Map<K, V> establishes get(Object) -> V. A project map can
-    # have a different get signature even when its name and arity coincide.
-    raw = java_receiver_type.partition("<")[0].strip()
-    owner = _reference_in_declaration_scope(receiver, raw, ctx)
+    # Only a JDK Map<K, V> establishes get(Object) -> V and put(K, V) -> V. A project
+    # map can have a different signature even when its name and arity coincide.
+    owner = container_owner(receiver, ctx)
     if owner and owner.rpartition(".")[0] in {"java.util", "java.util.concurrent"}:
         shape = java_type_shape(java_receiver_type, ctx.cfg)
         if shape.category == "map" and len(shape.type_args) == 2:
             return shape.type_args[1].raw.removeprefix("? extends ")
+    return None
+
+
+def container_owner(receiver: JavaNode, ctx: TranslationContext) -> str | None:
+    """Resolve the class of a receiver without its type arguments."""
+    receiver = unwrap_parens(receiver)
+    java_type = java_expression_type(receiver, ctx) or resolved_reference_type(receiver, ctx)
+    if java_type is None:
+        return _static_field_owner(receiver, ctx)
+    raw = java_type.partition("<")[0].strip()
+    return _reference_in_declaration_scope(receiver, raw, ctx)
+
+
+def _static_field_owner(node: JavaNode, ctx: TranslationContext) -> str | None:
+    """Resolve the class held by a static field that is read through its class name."""
+    target = node.child_by_field("object") if node.type == "field_access" else None
+    name = node.child_by_field("field")
+    if target is None or name is None or has_value_binding(target, ctx):
+        return None
+    bindings = ctx.name_resolver.bindings
+    owner = bindings.file_type_paths.get(target.text, target.text)
+    if owner not in bindings.declared_classes:
+        return None
+    for current in bindings.type_hierarchy(owner):
+        for member in bindings.declared_classes[current].fields:
+            if member.name == name.text and member.is_static:
+                raw = member.java_type.partition("<")[0].strip()
+                return reference_type_name(raw, ctx, scope=current)
     return None
 
 
@@ -444,7 +470,8 @@ def _reference_in_declaration_scope(
         field = bindings.lexical_field(ctx.containing_class_name, source.text)
         if field:
             owner, member, _ = field
-            if node.type == "identifier":
+            # A caller that asks about the erased class keeps it without type arguments.
+            if node.type == "identifier" and java_type != member.java_type.partition("<")[0]:
                 java_type = member.java_type
             if java_type in bindings.type_parameters.get((owner, ""), set()):
                 return java_type
