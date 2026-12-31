@@ -79,17 +79,22 @@ def _translate_switch_expression(node: JavaNode, ctx: TranslationContext) -> str
     return expression
 
 
-def conditional_operand(expression: str) -> str:
-    """Parenthesize an operand of ``x if c else y`` that would absorb what follows it.
+def conditional_operand(expression: str, *, joined_by_and: bool = False) -> str:
+    """Parenthesize a conditional operand that would absorb what follows it.
 
     A lambda or another conditional before ``if`` or ``else`` takes in the rest of the
-    expression, which silently changes the result. The final operand needs no parentheses.
+    expression, which silently changes the result. A comprehension filter also
+    needs parentheses around a conditional, and around a disjunction when
+    combining multiple predicates with ``and``.
     """
     try:
         parsed = ast.parse(expression, mode="eval").body
     except SyntaxError:
         return expression
-    if isinstance(parsed, (ast.Lambda, ast.IfExp)) and parsed.col_offset == 0:
+    disjunction = isinstance(parsed, ast.BoolOp) and isinstance(parsed.op, ast.Or)
+    if parsed.col_offset == 0 and (
+        isinstance(parsed, (ast.Lambda, ast.IfExp)) or (joined_by_and and disjunction)
+    ):
         return f"({expression})"
     return expression
 
@@ -257,7 +262,7 @@ def _type_pattern_case(
     type_node, name_node = children
     py_type = translate_type(type_node.text, ctx.cfg)
     py_name = translate_field_name(name_node.text, snake_case=ctx.cfg.snake_case_fields)
-    binding = (name_node.text, py_name, py_type)
+    binding = (name_node.text, py_name, type_node.text)
     return f"case {py_type}() as {py_name}", [binding]
 
 
@@ -293,10 +298,10 @@ def _translate_with_pattern_bindings(
     previous_java_types = dict(ctx.variable_java_types)
     previous_aliases = dict(ctx.expression_aliases)
     try:
-        for raw_name, py_name, py_type in bindings:
+        for raw_name, py_name, java_type in bindings:
             ctx.local_names.add(raw_name)
-            ctx.variable_types[raw_name] = py_type
-            ctx.variable_java_types[raw_name] = py_type
+            ctx.variable_types[raw_name] = translate_type(java_type, ctx.cfg)
+            ctx.variable_java_types[raw_name] = java_type
             ctx.expression_aliases[raw_name] = py_name
         return translate_expression(node, ctx)
     finally:

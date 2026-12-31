@@ -1,10 +1,56 @@
 """Skeleton translator tests — miscellaneous skeleton behaviour."""
 
+import subprocess
+import sys
+from types import ModuleType
+
+import pytest
+
 from tests.translate.skeleton.helpers import (
+    FIXTURES,
+    assert_module_executes,
     assert_valid_python,
     translate_source,
     translate_source_with_diagnostics,
 )
+
+
+def test_importing_enum_tests_preserves_import_state() -> None:
+    # Collection may have already loaded the corpus presets in the pytest process.
+    probe = """
+import sys
+path = sys.path.copy()
+import tests.translate.skeleton.test_fields_enums
+assert sys.path == path, sys.path
+assert "j2py_runtime" not in sys.modules
+"""
+    subprocess.run([sys.executable, "-B", "-c", probe], cwd=FIXTURES.parents[1], check=True)
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("fails", [False, True])
+def test_module_execution_restores_runtime_alias(
+    monkeypatch: pytest.MonkeyPatch, existing: bool, fails: bool
+) -> None:
+    previous = ModuleType("previous_runtime")
+    monkeypatch.setitem(sys.modules, "j2py_runtime", previous)
+    if not existing:
+        del sys.modules["j2py_runtime"]
+    original_path = sys.path.copy()
+
+    source = "from j2py_runtime import _j2py_idiv\n"
+    if fails:
+        with pytest.raises(ZeroDivisionError):
+            assert_module_executes(source + "_j2py_idiv(5, 0)")
+    else:
+        namespace = assert_module_executes(source + "result = _j2py_idiv(-5, 2)")
+        assert namespace["result"] == -2
+
+    if existing:
+        assert sys.modules["j2py_runtime"] is previous
+    else:
+        assert "j2py_runtime" not in sys.modules
+    assert sys.path == original_path
 
 
 def test_receiverless_method_call_escapes_python_builtin_name() -> None:

@@ -17,6 +17,14 @@ public final class BooleanEmptiness {
         return text != null && !text.isEmpty();
     }
 
+    public static boolean byCapacity(char c) {
+        return new StringBuilder(c).toString().isEmpty();
+    }
+
+    public static boolean byContent(String text) {
+        return new StringBuilder(text).toString().isEmpty();
+    }
+
     public static boolean assigned(List<String> items) {
         boolean present = !items.isEmpty();
         return present;

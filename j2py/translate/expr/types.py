@@ -240,6 +240,10 @@ def _infer_method_invocation_py_type(node: JavaNode, ctx: TranslationContext) ->
     if method_name in {"get", "getOrDefault"} and receiver_nodes:
         receiver_type = infer_expression_py_type(receiver_nodes[0], ctx)
         if receiver_type is not None and is_map_like_type(receiver_type):
+            # A following get must use the value's type, e.g. List in Map<K, List<V>>.
+            value_type = java_expression_type(node, ctx)
+            if value_type is not None:
+                return translate_type(value_type, ctx.cfg)
             return element_type_from_container(receiver_type) or "object"
         if receiver_type is not None and is_list_like_type(receiver_type):
             return element_type_from_container(receiver_type) or "object"

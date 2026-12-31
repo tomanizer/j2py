@@ -139,6 +139,7 @@ Current corpus-derived fast target promotions:
 | `tests/fixtures/java/targets/CorpusAssertStatementProbe.java` | `issue-252` | Java `assert_statement`, promoted from Commons Lang `CachedRandomBits.java`. |
 | `tests/fixtures/java/targets/CorpusMalformedTernaryProbe.java` | `issue-252` | Jackson `InetSocketAddressSerializer.java` nested ternary/string-concat pattern. |
 | `tests/fixtures/java/targets/IteratorPostIncrementSubscript.java` | `issue-252/jackson-arrayiterator-invalid-python-output` | Post-increment expressions used inside array subscripts split into a value read plus a following increment, preserving old-index semantics. |
+| `tests/fixtures/java/targets/VersionQualifierProbe.java` and `tests/fixtures/java/StringCompare.java` | [#922](https://github.com/tomanizer/j2py/issues/922) | `String.compareTo` returns the exact difference in UTF-16 code units, including for equal prefixes and supplementary characters. |
 
 Current future target backlog:
 
@@ -147,7 +148,6 @@ Current future target backlog:
 | `NullableOverloadProbe.java` | [#912](https://github.com/tomanizer/j2py/issues/912) | Preserve the null check reached through each typed `Character` and `String` call. |
 | `BoxedFlagProbe.java` | [#914](https://github.com/tomanizer/j2py/issues/914) | Unbox booleans and resolve the boxed `FALSE` and `TRUE` constants. |
 | `JavadocEscapesProbe.java` | [#918](https://github.com/tomanizer/j2py/issues/918) | Keep backslashes literal in generated docstrings. |
-| `VersionQualifierProbe.java` | [#922](https://github.com/tomanizer/j2py/issues/922) | Return the exact UTF-16 difference from `String.compareTo`. |
 | `VersionQualifierProbe.java` | [#923](https://github.com/tomanizer/j2py/issues/923) | Resolve `Objects.hashCode` for null and String values. |
 | `VersionQualifierProbe.java` | [#924](https://github.com/tomanizer/j2py/issues/924) | Compare Java classes on supported String receivers. |
 

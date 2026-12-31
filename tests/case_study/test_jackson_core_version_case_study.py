@@ -69,6 +69,26 @@ def test_snapshot_order_in_both_directions(version, first: str, second: str | No
 
 
 # Independent checks derived from the Version source, outside the upstream test count.
+@pytest.mark.parametrize(
+    ("field", "first", "second", "difference"),
+    [
+        ("group", "", "//0.0.0", -7),
+        ("artifact", "", "//0.0.0", -7),
+        ("snapshot", "alpha", "zeta", -25),
+        ("snapshot", "😀", "\ue000", -1987),
+    ],
+)
+def test_exact_version_string_differences(version, field, first, second, difference) -> None:
+    def build(value):
+        parts = {"snapshot": "rc", "group": "group", "artifact": "artifact"}
+        parts[field] = value
+        return version(1, 2, 3, parts["snapshot"], parts["group"], parts["artifact"])
+
+    left, right = build(first), build(second)
+    assert left.compare_to(right) == difference
+    assert right.compare_to(left) == -difference
+
+
 def test_unknown_is_a_singleton_not_just_zero(version) -> None:
     unknown = version.unknown_version()
     assert version.unknown_version() is unknown

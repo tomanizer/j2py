@@ -33,7 +33,12 @@ A receiver with neither raises `TypeError`.
 The runtime models for `Optional` and `StringBuilder` expose their own
 emptiness checks under both naming conventions. A present optional value
 can itself be an empty string. A builder's capacity and empty appends do
-not contribute to its content. A configured collection such as a
+not contribute to its content. A Java `char` or boxed `Character` selects
+the integer capacity overload. A `String` supplies initial text. When
+the argument could select either, record a translation gap. Constructors
+reject null and map a negative capacity to `ValueError` by default.
+A ranged append uses UTF-16 endpoints for a sequence and a count after
+the offset for a character array. A configured collection such as a
 `MultiValueMap` mapped to a Python dictionary uses the dictionary's size.
 
 Group boolean operands after lowering. For example, `equals` and `contains`

@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 from j2py.cli.main import app
@@ -48,7 +49,10 @@ _needs_jdk = pytest.mark.skipif(
 
 
 def _run(*args: object):
-    return CliRunner().invoke(app, ["verify", *map(str, args)], env={"COLUMNS": "600"})
+    # A dumb terminal forces Rich to 80 columns even when COLUMNS is set.
+    return CliRunner().invoke(
+        app, ["verify", *map(str, args)], env={"COLUMNS": "600", "TERM": "xterm-256color"}
+    )
 
 
 def _java(tmp_path: Path) -> Path:
@@ -286,16 +290,22 @@ def test_verify_executes_exports_and_reports_each_state(tmp_path: Path) -> None:
     assert divergent["state"] == "divergent" and divergent["inputs"]["divergent"] == 12
     assert len(divergent["divergences"]) == methods.MAX_DIVERGENCES
     first = divergent["divergences"][0]
-    assert first == {
-        "inputs": [["int", "-2147483648"], ["int", "-2147483648"]],
-        "expected": ["unknown"],
-        "observed": ["value", ["integer", "-4294967296"]],
-        "reason": "result-not-int",
-        "origin": "generated",
-    }
-    output = " ".join(result.output.split())
-    assert "divergent Calc.grow(int,int) with (-2147483648, -2147483648)" in output
-    assert "Java: unknown" in output and "Python: -4294967296 result-not-int" in output
+    assert first["inputs"] == [["int", "1"], ["int", "2147483647"]]
+    assert first["expected"] == ["unknown"]
+    assert first["observed"] == ["value", ["integer", "2147483648"]]
+    assert first["reason"] == "result-not-int" and first["origin"] == "generated"
+    # The original first case is still present in full, alongside all selected examples.
+    attempts = json.loads((export / divergent["divergence_summary"]["attempts"]).read_bytes())
+    assert attempts[0]["inputs"] == [["int", "-2147483648"], ["int", "-2147483648"]]
+    assert attempts[0]["python_result"] == ["integer", "-4294967296"]
+    retained = {a["case_id"]: a for a in attempts}
+    for example in divergent["divergences"]:
+        saved = retained[example["case_id"]]
+        assert saved["input_id"] == example["input_id"] and saved["inputs"] == example["inputs"]
+        assert saved["python_outcome"] == example["observed"]
+    output = " ".join(Text.from_ansi(result.output).plain.split())
+    assert "divergent Calc.grow(int,int) with (1, 2147483647)" in output
+    assert "Java: unknown" in output and "Python: 2147483648 result-not-int" in output
     assert "1 verified, 1 divergent, 1 blocked, 1 untested" in output
     assert "confidence and review decisions are unchanged" in output
 
@@ -323,7 +333,7 @@ def test_verify_executes_exports_and_reports_each_state(tmp_path: Path) -> None:
         assert f'<span class="state {state}">{state}</span>' in html
     assert "1 of 4 methods verified" in html
     assert "Expected (Java)" in html and "Observed (Python)" in html
-    assert "<code>-2147483648, -2147483648</code>" in html and "result-not-int" in html
+    assert "<code>1, 2147483647</code>" in html and "result-not-int" in html
     assert f"pytest {replay}" in html
     assert "separate from translation confidence" in " ".join(html.split())
     assert "unsupported-type:double" in html
@@ -339,9 +349,243 @@ def test_verify_with_jvm_reference_shows_the_java_result(tmp_path: Path) -> None
     assert summary["reference"] == "jvm"
     assert summary["totals"] == {"verified": 2, "divergent": 1, "blocked": 1, "untested": 0}
     grow = summary["methods"][0]
-    assert grow["divergences"][0]["expected"] == ["return", "int", "0"]
-    output = " ".join(result.output.split())
-    assert "Java: 0 Python: -4294967296 result-not-int" in output
+    assert grow["divergences"][0]["expected"] == ["return", "int", "-2147483648"]
+    attempts = json.loads((export / grow["divergence_summary"]["attempts"]).read_bytes())
+    assert attempts[0]["expected"] == ["return", "int", "0"]
+    assert attempts[0]["python_result"] == ["integer", "-4294967296"]
+    output = " ".join(Text.from_ansi(result.output).plain.split())
+    assert "Java: -2147483648 Python: 2147483648 result-not-int" in output
+
+
+def test_verify_samples_distinct_jackson_discrepancies(tmp_path: Path, monkeypatch) -> None:
+    # Observed mismatches from the Jackson Version qualifier probe (#931), in capture order.
+    observations = [
+        ("", "d83dde00", -2, -1),
+        ("0020", "0030", -16, -1),
+        ("0020", "0041", -33, -1),
+        ("0020", "0061", -65, -1),
+        ("0020", "d83dde00", -55325, -1),
+        ("0020", "d83d", -55325, -1),
+        ("0020", "de00", -56800, -1),
+        ("0030", "0020", 16, 1),
+        ("0030", "0041", -17, -1),
+        ("0030", "0061", -49, -1),
+        ("0030", "d83dde00", -55309, -1),
+        ("0030", "d83d", -55309, -1),
+        ("0030", "de00", -56784, -1),
+        ("0041", "0020", 33, 1),
+        ("0041", "0030", 17, 1),
+        ("0041", "0061", -32, -1),
+        ("0041", "d83dde00", -55292, -1),
+        ("0041", "d83d", -55292, -1),
+        ("0041", "de00", -56767, -1),
+        ("0061", "0020", 65, 1),
+        ("0061", "0030", 49, 1),
+        ("0061", "0041", 32, 1),
+        ("0061", "d83dde00", -55260, -1),
+        ("0061", "d83d", -55260, -1),
+        ("0061", "de00", -56735, -1),
+        ("d83dde00", "", 2, 1),
+        ("d83dde00", "0020", 55325, 1),
+        ("d83dde00", "0030", 55309, 1),
+        ("d83dde00", "0041", 55292, 1),
+        ("d83dde00", "0061", 55260, 1),
+        ("d83dde00", "de00", -1475, 1),
+        ("d83d", "0020", 55325, 1),
+        ("d83d", "0030", 55309, 1),
+        ("d83d", "0041", 55292, 1),
+        ("d83d", "0061", 55260, 1),
+        ("d83d", "de00", -1475, -1),
+        ("de00", "0020", 56800, 1),
+        ("de00", "0030", 56784, 1),
+        ("de00", "0041", 56767, 1),
+        ("de00", "0061", 56735, 1),
+        ("de00", "d83dde00", 1475, -1),
+        ("de00", "d83d", 1475, 1),
+    ]
+    attempts = [
+        {
+            "input_id": f"input-{index}",
+            "case_id": f"case-{index}",
+            "inputs": [["String", left], ["String", right]],
+            "expected": ["return", "int", str(expected)],
+            "observed": ["return", "int", str(observed)],
+            "origin": ["generated", "boundary"],
+            "state": "divergent",
+        }
+        for index, (left, right, expected, observed) in enumerate(observations)
+    ]
+    attempts.append(dict(attempts[30], origin=["synthetic", "review"]))
+    original = json.dumps(attempts)
+
+    def captured(*, input_states, **kwargs):
+        input_states.update({a["input_id"]: a["state"] for a in attempts})
+        return attempts, {}
+
+    monkeypatch.setattr(methods, "verify_method", captured)
+    source = tmp_path / "VersionQualifierProbe.java"
+    source.write_text(
+        "class VersionQualifierProbe { static int compare(String a, String b) {"
+        " return a.compareTo(b); } }"
+    )
+    export, report = tmp_path / "out", tmp_path / "report.html"
+    result = _run(source, "--execute", "--export-tests", export, "--report", report)
+    assert result.exit_code == 1, result.output
+    (row,) = json.loads((export / "verification.json").read_bytes())["methods"]
+    examples = row["divergences"]
+    assert len(examples) == len({str(d["inputs"]) for d in examples}) == 5
+    for reversal in (attempts[30], attempts[40]):
+        (found,) = [d for d in examples if d["inputs"] == reversal["inputs"]]
+        for key in ("case_id", "expected", "observed"):
+            assert found[key] == reversal[key]
+    assert json.dumps(attempts) == original
+    reordered = [dict(reversed(a.items())) for a in reversed(attempts)]
+    assert methods._divergences(reordered) == examples
+    assert row["inputs"] == {"divergent": 42}
+    assert row["divergence_summary"] == {
+        "omitted": 37,
+        "compressed_domains": False,
+        "attempts": "VersionQualifierProbe.compare/attempts.json",
+        "replay": "VersionQualifierProbe.compare/replay.py",
+    }
+    # Check the full displayed paths even when Rich styles their components.
+    for text in (Text.from_ansi(result.output).plain, report.read_text()):
+        assert "Showing 5 of 42 divergent inputs (37 omitted)" in text
+        assert str(export / row["divergence_summary"]["attempts"]) in text
+        assert str(export / row["divergence_summary"]["replay"]) in text
+        assert "-1475" in text and "1475" in text.replace("-1475", "")
+        assert r"\ud83d\ude00" in text
+        assert "Compressed domains" not in text
+
+
+def test_divergences_show_literal_strings_and_copyable_paths(tmp_path: Path, monkeypatch) -> None:
+    # Rich treats :wave: as an emoji by default. Both the value and the
+    # path are evidence and must survive even a narrow terminal.
+    from rich.console import Console
+
+    monkeypatch.setattr("j2py.cli.verify.console", Console(width=42))
+    source = tmp_path / "Text.java"
+    source.write_text('class Text { static String name() { return "other"; } }')
+    export = tmp_path / "review :wave: [1]" / "tests"
+
+    def captured(*, input_states, **kwargs):
+        input_states["sample"] = "divergent"
+        return [
+            {
+                "input_id": "sample",
+                "case_id": "one",
+                "inputs": [],
+                "expected": ["return", "String", "003a0077006100760065003a"],
+                "observed": ["return", "String", "006f0074006800650072"],
+                "origin": ["synthetic"],
+                "state": "divergent",
+            }
+        ], {}
+
+    monkeypatch.setattr(methods, "verify_method", captured)
+    result = _run(source, "--execute", "--export-tests", export)
+    assert result.exit_code == 1, result.output
+    displayed = Text.from_ansi(result.output).plain
+    assert '":wave:"' in displayed
+    assert str(export / "Text.name" / "attempts.json") in displayed
+    assert str(export / "Text.name" / "replay.py") in displayed
+
+
+def test_discrepancies_cover_returns_and_exceptions_before_repeat_examples() -> None:
+    attempts = [
+        {
+            "input_id": str(value),
+            "case_id": f"case-{value}",
+            "inputs": [["int", str(value)]],
+            "expected": ["return", "int", "42"],
+            "observed": ["return", "int", "1"],
+            "origin": ["synthetic"],
+            "state": "divergent",
+        }
+        for value in (500, 400, 300, 200, 100, 1, 2, 3, 4, 5)
+    ]
+    thrown = ["throw", "java.lang.IllegalArgumentException"]
+    attempts[-4].update(expected=thrown, reason="throw-versus-return")
+    for example in attempts[-3:]:
+        del example["observed"]
+        example.update(python_exception="builtins.TypeError", reason="return-versus-throw")
+    attempts[-2].update(expected=thrown, reason="exception-mismatch")
+    attempts[-1].update(python_exception="builtins.IndexError")
+    examples = methods._divergences(attempts)
+    assert {e["case_id"] for e in examples} == {f"case-{i}" for i in range(1, 6)}
+    assert {e["observed"][1] for e in examples} == {
+        "int",
+        "builtins.TypeError",
+        "builtins.IndexError",
+    }
+    assert sum(e["expected"] == thrown for e in examples) == 2
+
+
+def test_discrepancies_include_integer_sign_reversals_outside_java_width() -> None:
+    attempts = [
+        {
+            "input_id": str(n),
+            "case_id": f"case-{n}",
+            "inputs": [["int", str(n)]],
+            "expected": ["return", "int", "1"],
+            "python_result": ["integer", "2147483648" if n < 6 else "-2147483649"],
+            "origin": ["synthetic"],
+            "state": "divergent",
+            "reason": "result-not-int",
+        }
+        for n in range(1, 7)
+    ]
+    examples = methods._divergences(attempts)
+    assert examples[0]["case_id"] == "case-6"
+    assert examples[0]["observed"] == ["value", ["integer", "-2147483649"]]
+    assert examples[0]["reason"] == "result-not-int"
+
+
+def test_discrepancies_reserve_the_only_input_for_a_distinct_outcome() -> None:
+    attempts = [
+        {
+            "input_id": str(n),
+            "case_id": f"case-{n}",
+            "inputs": [["int", str(n)]],
+            "expected": ["return", "int", "-1"],
+            "observed": ["return", "int", "2"],
+            "origin": ["generated"],
+            "state": "divergent",
+        }
+        for n in (0, 1)
+    ]
+    attempts.append(
+        dict(
+            attempts[0],
+            case_id="exception",
+            origin=["synthetic"],
+            expected=["throw", "java.lang.IllegalArgumentException"],
+            reason="throw-versus-return",
+        )
+    )
+    examples = methods._divergences(attempts)
+    assert [example["case_id"] for example in examples] == ["case-1", "exception"]
+    assert methods._divergences(list(reversed(attempts))) == examples
+
+
+def test_discrepancies_keep_the_only_example_of_an_alternative() -> None:
+    # Inputs 0 and 1 both have a reversal and a second observation. Only
+    # input 0 can show the expected zero. Input 2 can show the positive pair.
+    attempts = [
+        {
+            "input_id": str(n),
+            "case_id": f"case-{n}-{expected}",
+            "inputs": [["int", str(n)]],
+            "expected": ["return", "int", str(expected)],
+            "observed": ["return", "int", "1"],
+            "origin": ["synthetic"],
+            "state": "divergent",
+        }
+        for n, expected in [(0, -1), (0, 0), (1, -1), (1, 2), (2, 2)]
+    ]
+    examples = methods._divergences(attempts)
+    assert {e["case_id"] for e in examples} == {"case-1--1", "case-0-0", "case-2-2"}
+    assert methods._divergences(list(reversed(attempts))) == examples
 
 
 def test_method_state_and_display() -> None:
@@ -710,7 +954,7 @@ def test_verify_reports_missing_transitive_dependency_even_on_unvisited_branch(
     """)
     resolved = tmp_path / "resolved"
     result = _run(*args, "--dependency", fees, "--export-tests", resolved)
-    assert result.exit_code == 0 and "1 verified" in result.output
+    assert result.exit_code == 0 and "1 verified" in Text.from_ansi(result.output).plain
     record = json.loads((resolved / "Revenue.total" / "cases.json").read_bytes())
     assert record["java_references"] == {
         "Rates.other": ["other.Fees"],
@@ -909,8 +1153,9 @@ def test_verify_reports_invalid_files_separately_and_never_runs_them(
             (empty, "java-parse-error"),
         ]
     ]
+    displayed = Text.from_ansi(result.output).plain
     for error in data["file_errors"]:
-        for text in (result.output, report.read_text()):
+        for text in (displayed, report.read_text()):
             assert error["file"] in text and error["reason"] in text
     assert not execute or sorted(p.name for p in export.iterdir()) == [
         "Ready.id",
@@ -962,9 +1207,13 @@ def test_verify_counts_distinct_inputs_across_domains_points_and_boundaries(
     )
     assert row["inputs"] == expected
     counts = ", ".join(f"{n} {s}" for s, n in sorted(expected.items()))
-    assert counts in result.output and counts in report.read_text()
+    displayed = Text.from_ansi(result.output).plain
+    assert counts in displayed and counts in report.read_text()
     if conflict:
         assert [d["inputs"] for d in row["divergences"]] == [[["int", "1"]]]
+        assert row["divergence_summary"]["omitted"] == 0
+        assert not row["divergence_summary"]["compressed_domains"]
+        assert "Showing 1 of 1 divergent input (0 omitted)" in displayed
     attempts = json.loads((export / "Sign.positive" / "attempts.json").read_bytes())
     assert [a["origin"] for a in attempts[:3]] == [c["origin"] for c in cases]
     assert len(attempts) == 10
@@ -998,15 +1247,32 @@ def test_verify_overlapping_failure_and_missing_reference_win_over_matches(
 
     monkeypatch.setattr(method_reference, "_jdk", unavailable)
     export = tmp_path / "out"
+    report = tmp_path / "report.html"
     result = _run(
-        java, "--execute", "--jvm-reference", "--export-tests", export, "--cases-dir", tmp_path
+        java,
+        "--execute",
+        "--jvm-reference",
+        "--export-tests",
+        export,
+        "--cases-dir",
+        tmp_path,
+        "--report",
+        report,
     )
     assert result.exit_code == 1, result.output
     (row,) = json.loads((export / "verification.json").read_bytes())["methods"]
     assert row["inputs"] == {"divergent": 9, "blocked": 5}
     assert len({d["inputs"][0][1] for d in row["divergences"]}) == methods.MAX_DIVERGENCES
+    assert row["divergence_summary"]["omitted"] == 4
+    assert row["divergence_summary"]["compressed_domains"]
+    for text in (Text.from_ansi(result.output).plain, report.read_text()):
+        assert "Showing 5 of 9 divergent inputs (4 omitted)" in text
+        assert "Compressed domains" in text and "at most 5 examples" in text
+        assert str(export / row["bundle"] / "attempts.json") in text
     retained = json.loads((export / row["bundle"] / "attempts.json").read_bytes())
     assert len(retained) == 10 and retained[0]["state"] == "match"
+    saved = {r["case_id"] for a in retained for r in a.get("counterexamples", [])}
+    assert all(d["case_id"] in saved for d in row["divergences"])
 
 
 @_needs_jdk

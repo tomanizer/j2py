@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from j2py_runtime import _j2py_is_empty
+from j2py_runtime import StringBuilder, _j2py_is_empty
 
 
 class BooleanEmptiness:
@@ -22,6 +22,14 @@ class BooleanEmptiness:
     @staticmethod
     def snapshot(text: str) -> bool:
         return text is not None and not _j2py_is_empty(text)
+
+    @staticmethod
+    def by_capacity(c: str) -> bool:
+        return _j2py_is_empty(str(StringBuilder(ord(c))))
+
+    @staticmethod
+    def by_content(text: str) -> bool:
+        return _j2py_is_empty(str(StringBuilder(text)))
 
     @staticmethod
     def assigned(items: list[str]) -> bool:

@@ -6,6 +6,7 @@ Java ASTs and extracting node text/metadata.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -87,6 +88,7 @@ class ParsedFile:
     source: bytes
     root: JavaNode
     errors: list[JavaNode] = field(default_factory=list)
+    source_sha256: str | None = None
 
     @property
     def has_errors(self) -> bool:
@@ -102,6 +104,8 @@ def parse_source(source: bytes | str, *, path: Path | None = None) -> ParsedFile
     if isinstance(source, str):
         source = source.encode("utf-8")
 
+    # Pin incremental state to the bytes actually parsed, before syntax normalization.
+    source_sha256 = hashlib.sha256(source).hexdigest()
     source = _normalize_type_use_varargs_annotations(source)
     parser = Parser(JAVA_LANGUAGE)
     tree = parser.parse(source)
@@ -121,6 +125,7 @@ def parse_source(source: bytes | str, *, path: Path | None = None) -> ParsedFile
         source=source,
         root=root,
         errors=errors,
+        source_sha256=source_sha256,
     )
 
 

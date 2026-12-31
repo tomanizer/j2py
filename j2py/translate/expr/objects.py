@@ -11,10 +11,19 @@ from j2py.translate.classes.members import references_enclosing_instance_fields,
 from j2py.translate.classes.model import FieldInfo, ParameterInfo
 from j2py.translate.comments import is_comment, translate_comment
 from j2py.translate.diagnostics import TranslationContext
-from j2py.translate.expr.access import request_type_import
+from j2py.translate.expr.access import (
+    _checked_read,
+    _unbox_argument,
+    implicit_exception_type,
+    request_type_import,
+)
 from j2py.translate.expr.facade import _ordered_expressions, translate_expression
 from j2py.translate.expr.types import infer_expression_py_type
-from j2py.translate.java_types import java_expression_type, java_type_simple_name
+from j2py.translate.java_types import (
+    java_expression_type,
+    java_type_simple_name,
+    resolved_reference_type,
+)
 from j2py.translate.node_utils import first_child_by_type, reindent_helper_lines, unwrap_parens
 from j2py.translate.rules.naming import translate_class_name, translate_method_name
 from j2py.translate.rules.types import java_default_value
@@ -140,8 +149,30 @@ def _translate_regular_object_creation(
         return _translate_string_constructor(arg_nodes, arguments, ctx)
 
     if base_type in {"StringBuilder", "java.lang.StringBuilder"}:
-        ctx.diagnostics.imports.need_line("from j2py_runtime import StringBuilder")
-        return f"StringBuilder({args})"
+        # A Java char selects the int capacity overload. It has the same
+        # Python representation as a one-character String after translation.
+        operands = list(arguments)
+        if len(arg_nodes) == 1:
+            argument = unwrap_parens(arg_nodes[0])
+            source = resolved_reference_type(argument, ctx)
+            if source == "char":
+                operands[0] = f"ord({args})"
+            elif source == "java.lang.Character":
+                operands[0] = _unbox_argument(node, args, source, ctx)
+            elif (
+                source in {None, "var"}
+                and argument.type not in {"null_literal", "binary_expression"}
+                and infer_expression_py_type(argument, ctx) != "int"
+            ):
+                ctx.diagnostics.record(
+                    argument,
+                    supported=False,
+                    reason="unresolved StringBuilder capacity or initial text",
+                )
+            size_error = implicit_exception_type(node, "NegativeArraySizeException", ctx)
+            if size_error != "ValueError":
+                operands.append(f"size_error={size_error}")
+        return _checked_read(node, "StringBuilder", operands, ctx)
 
     collection_constructor = _translate_collection_constructor(
         node, base_type, arg_nodes, arguments, ctx

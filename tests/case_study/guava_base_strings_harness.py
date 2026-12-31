@@ -7,12 +7,10 @@ generated-output residual patches separate from those external dependency stubs.
 
 from __future__ import annotations
 
-import sys
 import types
 from dataclasses import dataclass
 from pathlib import Path
 
-import j2py.translate.runtime.j2py_runtime as _j2py_runtime_module
 from j2py.config.loader import ConfigLoader
 from j2py.pipeline import translate_file
 from tests.equivalence.harness import (
@@ -21,9 +19,8 @@ from tests.equivalence.harness import (
     guava_strings_character_stub,
     guava_strings_platform_stub,
     install_stub_class,
+    load_translated_module,
 )
-
-sys.modules.setdefault("j2py_runtime", _j2py_runtime_module)
 
 JAVA_DIR = Path(__file__).parent.parent / "fixtures" / "case_study" / "guava_base_strings" / "java"
 
@@ -100,10 +97,7 @@ def link_guava_base_strings_namespace() -> types.SimpleNamespace:
     source, applied_gaps = _apply_residual_gap_patches(source)
     external_stubs = _install_external_stubs()
 
-    module = types.ModuleType("guava_base_strings_case_study")
-    module.__file__ = "<guava_base_strings_case_study>"
-    sys.modules[module.__name__] = module
-    exec(compile(source, module.__file__, "exec"), module.__dict__)  # noqa: S102
+    module = load_translated_module(source, "guava_base_strings_case_study")
 
     return types.SimpleNamespace(
         Strings=module.Strings,

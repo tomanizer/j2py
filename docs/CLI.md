@@ -31,6 +31,8 @@ Common options:
 | `--report PATH` | Write a self-contained side-by-side HTML report. |
 | `--dashboard PATH` | Write a directory dashboard from this translation run. |
 | `--incremental` | Skip unchanged directory files and protect edited Python using `.j2py-state.json`. |
+| `--baseline OLD`, `--evidence NEW` | [Preview Java expectations](#preview-java-expectations) from two verification exports. Requires a directory, `--incremental` and `--dry-run`. |
+| `--dependency`, `--jvm-classpath`, `--jvm-sourcepath` | Inputs for the later export's freshness check. Only available with both evidence flags. |
 | `--overwrite-edits` | Allow replacing all conflicting outputs scheduled for regeneration in an incremental directory run. |
 | `--workers N` | Directory translation worker threads. |
 | `--llm-concurrency N` | Maximum concurrent LLM calls during directory translation. |
@@ -145,6 +147,12 @@ the file. Files with parse errors or invalid UTF-8 appear separately under
 `file_errors` in JSON. They are blocked before execution and excluded from the
 method totals. Each typed input counts once per signature.
 [See how overlaps are resolved](EQUIVALENCE_TESTING.md#verify-a-file-or-directory).
+
+For each divergent method, the CLI, JSON and HTML show up to five distinct
+inputs, how many were omitted and where to find the retained evidence in
+`attempts.json`. The sample favours different outcomes, including opposite
+signs on integer returns. A warning identifies compressed domains where
+individual examples are missing. See [reviewed domains](EQUIVALENCE_TESTING.md#reviewed-domains).
 
 Options:
 
@@ -409,30 +417,117 @@ order. Later layers override earlier scalar values and merge mapping fields.
 See [Configuration](CONFIGURATION.md).
 
 
+## Preview Java expectations
+
+Before regenerating a project, check whether its Java rules changed. Give the
+two directories created by [method verification](#j2py-verify) and point
+`--output` at the Python tree you want to preserve.
+
+```bash
+j2py translate src -o out --incremental --dry-run \
+  --baseline checks-old --evidence checks-new --json
+```
+
+For example, changing `enabled && !locked` to `enabled && locked` changes two
+of four expected results even if both versions of `Gate.canWrite` verified.
+Omit `--json` to see the first five input differences per method in the terminal.
+Use the same TOML or YAML config, repeated `--dependency` arguments and JVM
+search paths as the later export.
+
+This form of dry run reads evidence and output digests. Its freshness check
+compares the later export with an in-memory rule-only translation. It never
+runs the Java or Python, calls a provider, writes reports, regenerates output
+files or updates state or approvals. It accepts `--no-llm` and `--no-validate`.
+Omit translation, validation, reporting, overwrite and removal options.
+Use [`verify` with `--report`](#j2py-verify) for a separate HTML report.
+
+`--json` prints the [shared verification record](EQUIVALENCE_TESTING.md#compare-two-revisions)
+with `source_root`, `output_root`, `files`, `runtime`, `stale_outputs`, `review_required` and
+`review_reasons`. Each file has its Java path, Python destination and
+`output_status`. A clean file matches the last generated digest. An edited file
+differs, an unknown file has no trusted digest and an unsafe path needs manual
+inspection. A parse failure leaves that file blocked and `stale_outputs` null.
+A missing destination alone is normal for a fresh output tree. These checks
+do not predict the next run's write set or verify local Python edits.
+
+The `runtime` entry compares the helper on disk with the installed package.
+`current` means their bytes match. `different` can indicate an older generator
+or local edits. `required` means an existing caller has a static import of
+the root helper, including a relative import from a package. A class file such
+as `pkg/j2py_runtime.py` remains a separate output. An unsafe path
+or a required helper that differs or is missing needs review. The preview
+does not follow dynamic imports or predict imports by future callers.
+
+- Exit 0 means the retained comparison and output checks raised no review flags.
+- Exit 1 calls for review. Inspect changed, added, removed, blocked, missing,
+  stale or inconsistent evidence, translation divergences, policy changes,
+  partial or sampled coverage, and output warnings. An empty method inventory
+  also needs review.
+- Exit 2 indicates invalid options or unreadable inputs.
+
 ## Protecting edited Python
 
-For directory `translate --incremental` and directory `watch`, j2py checks files
-scheduled for writing against the previous generated Python digests. If any
-file differs or lacks a trusted digest (including older state files), the batch
-stops before writing files or state and exits with code 1. With `--json`,
-`conflicts` lists paths relative to the output root. A differing runtime helper
-also blocks replacement when needed. Skipped classes retain their existing files.
+Directory `translate --incremental` and directory `watch` check the whole
+batch before replacing generated Python. A class scheduled for regeneration
+must still match its previous generated digest. Skipped classes retain their
+existing files. A conflict stops the batch before any output or state changes
+and exits with code 1. With `--json`, `conflicts` lists paths relative to the
+output directory, or absolute paths for conflicts outside it. Two callers
+cannot share an output path. A validation summary that contradicts its saved
+checks also stops the update.
 
-During an upgrade a generated `j2py_runtime.py` can differ even if nobody
-edited it. For example, 0.11.0 changes the array and string helpers from
-0.10.0. Translate into a **new** output directory and compare both trees.
-Carry over reviewed changes and test them with the new runtime.
+When a directory translation writes `j2py_runtime.py`, it records the relative
+path and SHA-256 digest of the generated bytes in `.j2py-state.json`. On an
+upgrade, j2py can replace that helper if it still matches the record. A missing
+helper is recreated when a caller imports it, even if every class was skipped.
+Static imports include package-relative imports of the root helper. The check
+does not execute callers or follow dynamic imports. If no current file imports
+the runtime, j2py leaves it alone. It never adopts
+an edited or untracked helper as a new baseline on a skipped run.
 
-Back up edits before replacing any existing files. To discard
-all listed edits, rerun `translate --incremental` with `--overwrite-edits` and
-the original options, then restart watch. This check covers generated Python in
-incremental directory runs. Single-file commands, ordinary full translations,
-reports and metadata sidecars retain their existing overwrite behaviour.
+A differing helper blocks regeneration if the digest is missing or untrusted.
+Older state files, including those from 0.10.0, lack a runtime record.
+Translate into a **fresh output directory** with the same options and compare
+both trees. Carry over reviewed edits and test the callers with the new helper.
+Do the same after an interrupted write. State is saved last, so some outputs
+may already have changed.
 
-Incremental state stores a digest of the j2py version, configuration (including
-plugin names), model, review and validation options. A changed digest or a legacy
-entry without one triggers regeneration subject to the edit guard. State stores
-the digest only. Use a fresh output directory after changing a custom plugin's
+Stop watch and back up edits. Run `translate --incremental` **without**
+`--overwrite-edits` first, using the same options and matching the effective
+`--validation-tier`. Unless configured otherwise, watch uses `lint` and
+translate uses `full`. Switching tiers can schedule additional files for
+regeneration, even with `--no-validate`.
+
+Review the conflicts before adding `--overwrite-edits`. It can discard edits
+in **every file scheduled for regeneration on that run**, including files
+missing from a previous conflict list. Resolve blocked package directories,
+links and filename collisions separately. Restart watch after checking the
+result.
+
+Use separate, unlinked destinations for `--report`, `--dashboard` and
+`--review-report`. Before writing reports, incremental translation reserves
+the Java sources, generated Python files, helper, state and wiring sidecar
+paths. This also applies to review reports requested during `--dry-run`.
+A report can replace a previous report at the same path. A scheduled
+wiring sidecar cannot be a link to another file.
+Sidecars themselves can be regenerated without an edit check. Use the same
+care with single-file commands and ordinary full translations.
+
+Incremental state stores a digest of the j2py version, built-in translation
+rules, configuration (including plugin names), model, review and validation
+options. Even if two builds report the same version, a change to those rules
+or the imports generated in callers schedules regeneration. When wiring
+metadata is enabled, changing its schema version also schedules regeneration.
+Moving an identical installation leaves the digest unchanged. The copied
+runtime has a separate digest, so a helper-only upgrade can leave unchanged
+callers in place.
+
+The first run after upgrading from state without the rule digest also
+schedules regeneration. In all these cases the edit guard still applies.
+Restart watch after upgrading j2py. It checks the built-in rules once per
+process. Each batch records a digest of the Java bytes read by the parser.
+An edit saved during translation is picked up on the next pass.
+Use a fresh output directory after changing a custom plugin's
 implementation without changing its name.
 
 Skipped files reuse previous rule diagnostics, including warning excerpts. The

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol
 
+from j2py_runtime import _j2py_utf16_compare
+
 if TYPE_CHECKING:
     from com.example.Task import Task
 
@@ -20,6 +22,9 @@ class OuterThisCapture:
 
         def owner(self) -> str:
             return self._outer_self.name
+
+        def compare_owner(self, other: str) -> int:
+            return _j2py_utf16_compare(self._outer_self.name, other)
 
     def create_task(self) -> Task:
 

@@ -224,7 +224,7 @@ def _first_type_name(node: JavaNode) -> JavaNode | None:
 def _parse_fields(node: JavaNode) -> list[FieldSymbol]:
     type_node = node.child_by_field("type")
     java_type = type_node.text if type_node else "Object"
-    modifiers_text = {c.text for c in node.children_by_type("modifiers")}
+    modifiers_text = {m.type for c in node.children_by_type("modifiers") for m in c.children}
 
     result: list[FieldSymbol] = []
     for declarator in node.find_all("variable_declarator"):
