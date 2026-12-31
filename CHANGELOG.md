@@ -24,6 +24,10 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   provider or writing files. Exit 1 flags changes and gaps for review (#932).
 
 ### Fixed
+- A subclass constructor calls the superclass constructor even where Java
+  leaves the call out. Before, inherited fields did not exist and reading one
+  raised `AttributeError`. Field initializers now run after the superclass
+  constructor, also when the source calls `super(...)` itself (#985).
 - `j2py translate --dry-run` prints the exact source that a normal run writes.
   Before, the console removed type arguments such as `[str, str]`, replaced
   emoji codes inside strings and wrapped long lines. Checker messages, paths

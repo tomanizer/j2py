@@ -14,7 +14,7 @@ from j2py.framework import FrameworkTransformResult
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_emit import annotation_comment_lines, record_annotation_diagnostics
 from j2py.translate.annotation_types import bind_annotation_type_names
-from j2py.translate.classes.members import iter_type_declarations
+from j2py.translate.classes.members import implicit_super_line, iter_type_declarations
 from j2py.translate.classes.model import TYPE_DECLARATION_NODES, FieldInfo, _modifiers
 from j2py.translate.comments import is_comment, is_javadoc_comment, translate_comment
 from j2py.translate.diagnostics import (
@@ -334,6 +334,12 @@ def _translate_fields(
     body_children = body.named_children
     initialization = _StaticInitialization.for_class(class_node, fields)
     final_fields = _final_constructor_fields(class_node, fields)
+    default_lines: list[str] = []
+    has_superclass = (
+        class_node.child_by_field("superclass") is not None
+        and not pydantic_model
+        and not sqlalchemy_model
+    )
     for index, child in enumerate(body_children):
         if child.type == "field_declaration":
             transform_index = _append_field_declaration(
@@ -349,6 +355,7 @@ def _translate_fields(
                 cfg,
                 initialization,
                 final_fields,
+                default_lines if has_superclass else instance_init_lines,
                 pydantic_model=pydantic_model,
                 sqlalchemy_model=sqlalchemy_model,
                 sqlalchemy_entity_table_names=sqlalchemy_entity_table_names or {},
@@ -366,6 +373,10 @@ def _translate_fields(
             diagnostics,
         )
 
+    if has_superclass:
+        # Java sets the defaults, runs the superclass constructor, then the initializers.
+        super_line = implicit_super_line(class_node)
+        instance_init_lines = [*default_lines, super_line, *instance_init_lines]
     return static_lines, instance_init_lines
 
 
@@ -411,6 +422,7 @@ def _field_translation_contexts(
         enclosing_static_dispatch=enclosing_static_dispatch,
         name_resolver=name_resolver,
         in_instance_method=True,
+        in_method=True,
         allow_local_helpers=True,
     )
     return static_ctx, instance_ctx
@@ -443,6 +455,7 @@ def _append_field_declaration(
     cfg: TranslationConfig,
     initialization: _StaticInitialization,
     final_fields: dict[str, bool],
+    default_lines: list[str],
     *,
     pydantic_model: bool,
     sqlalchemy_model: bool,
@@ -474,7 +487,8 @@ def _append_field_declaration(
                 )
             )
         else:
-            instance_init_lines.extend(
+            target = default_lines if field.initializer is None else instance_init_lines
+            target.extend(
                 _translate_instance_field(
                     field,
                     assigned_fields,

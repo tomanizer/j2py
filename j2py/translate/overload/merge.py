@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from j2py.config.loader import TranslationConfig
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_types import bind_annotation_type_names
-from j2py.translate.classes.members import member_python_name
+from j2py.translate.classes.members import constructor_prologue, member_python_name
 from j2py.translate.classes.methods import (
     _IMMUTABLE_LITERAL_NODES,
     method_body,
@@ -363,13 +363,14 @@ def _emit_defaulted_constructor(
     )
     lines.append(f"    {signature}:")
     body = method_body(resolved.impl.member)
+    pre_body_lines = constructor_prologue(resolved.impl.member, context.pre_body_lines, ctx)
     body_lines = translate_body(body, ctx, indent="        ") if body else ["        pass"]
     if context.docstring_lines:
         lines.extend(context.docstring_lines)
-        if sentinel_lines or context.pre_body_lines or body_lines != ["        pass"]:
+        if sentinel_lines or pre_body_lines or body_lines != ["        pass"]:
             lines.append("")
     lines.extend(sentinel_lines)
-    lines.extend(context.pre_body_lines)
+    lines.extend(pre_body_lines)
 
     # Flush block-lambda helpers for the merged constructor implementation
     # (same pattern as the normal method path).
@@ -641,6 +642,7 @@ def _emit_merged_constructor(
     )
     lines.append(f"    {signature}:")
     body = method_body(impl_member)
+    pre_body_lines = constructor_prologue(impl_member, pre_body_lines, ctx)
     body_lines = translate_body(body, ctx, indent="        ") if body else ["        pass"]
     if docstring_lines:
         lines.extend(docstring_lines)

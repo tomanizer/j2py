@@ -274,14 +274,14 @@ def _translate_type_declaration_statement(
 ) -> list[str]:
     from j2py.translate.classes.environment import ClassTranslationEnvironment
     from j2py.translate.classes.facade import translate_class
-    from j2py.translate.classes.members import type_name_of, uses_qualified_this
+    from j2py.translate.classes.members import captured_siblings, type_name_of
 
     type_name = type_name_of(node=node)
     requires_outer_self = (
         node.type == "class_declaration"
         and type_name is not None
         and ctx.in_instance_method
-        and uses_qualified_this(node)
+        and type_name in captured_siblings(node)
     )
     if requires_outer_self and type_name is not None:
         ctx.local_class_names_requiring_outer.add(type_name)
@@ -477,13 +477,17 @@ def _translate_explicit_constructor_invocation(
     *,
     indent: str,
 ) -> list[str]:
+    from j2py.translate.classes.members import superclass_outer_argument
+
     args_node = first_child_by_type(node, "argument_list")
     args = translate_expression(args_node, ctx) if args_node is not None else ""
-    target = node.named_children[0] if node.named_children else None
 
-    if target is not None and target.type == "super":
+    if direct_children_by_type(node, "super"):
+        if outer := superclass_outer_argument(node):
+            args = f"{outer}, {args}" if args else outer
         ctx.diagnostics.record(node, supported=True, reason="translated super constructor call")
-        return [f"{indent}super().__init__({args})"]
+        initializers, ctx.field_initializer_lines = ctx.field_initializer_lines, []
+        return [f"{indent}super().__init__({args})", *initializers]
 
     # this(...) bodies are only emitted for @overloaded dispatch groups (ADR 0009);
     # mergeable delegations were already rewritten into default parameters.

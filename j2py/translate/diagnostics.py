@@ -287,6 +287,8 @@ class TranslationContext:
     allow_local_helpers: bool = False
     class_state: ClassTranslationState | None = None
     outer_self_alias: str | None = None
+    # Field initializers that wait for this constructor's own super(...) call.
+    field_initializer_lines: list[str] = field(default_factory=list)
     enclosing_class_fields: set[str] = field(default_factory=set)
     enclosing_class_field_types: dict[str, str] = field(default_factory=dict)
     enclosing_class_field_java_types: dict[str, str] = field(default_factory=dict)

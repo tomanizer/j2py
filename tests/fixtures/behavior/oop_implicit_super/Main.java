@@ -1,0 +1,67 @@
+public class Main {
+    static StringBuilder log = new StringBuilder();
+
+    static int note(String text, int value) {
+        log.append(text).append(' ');
+        return value;
+    }
+
+    static class Base {
+        int size = note("base-field", 5);
+
+        Base() {
+            note("base-body", 0);
+            hook();
+        }
+
+        Base(int size) {
+            this.size = size;
+            hook();
+        }
+
+        void hook() {
+        }
+    }
+
+    static class Implicit extends Base {
+        int count;
+        int next = note("sub-field", size + 1);
+
+        void hook() {
+            count = count + 1;
+            next = 99;
+        }
+    }
+
+    static class Written extends Base {
+        int doubled = size * 2;
+        int total;
+
+        Written() {
+            total = doubled + size;
+        }
+
+        Written(int size) {
+            super(size);
+            total = doubled + this.size;
+        }
+
+        Written(String text) {
+            this(text.length());
+            total = total + 1;
+        }
+    }
+
+    public static void main(String[] args) {
+        Implicit first = new Implicit();
+        System.out.println(log.toString().trim());
+        System.out.println(first.size + " " + first.count + " " + first.next);
+        System.out.println(new Written().total);
+        System.out.println(new Written(7).total);
+        System.out.println(new Written("four").total);
+        Base anonymous = new Base(8) {
+            int extra = 1;
+        };
+        System.out.println(anonymous.size);
+    }
+}

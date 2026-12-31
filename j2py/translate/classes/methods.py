@@ -12,7 +12,7 @@ from j2py.translate.annotation_emit import (
     record_annotation_diagnostics,
 )
 from j2py.translate.annotation_types import bind_annotation_type_names, translate_type_annotation
-from j2py.translate.classes.members import raw_member_name
+from j2py.translate.classes.members import constructor_prologue, raw_member_name
 from j2py.translate.classes.model import TYPE_DECLARATION_NODES, ParameterInfo, _modifiers
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
@@ -212,6 +212,7 @@ def translate_method(
             lines.append("        ...")
             return lines
 
+        pre_body_lines = constructor_prologue(node, pre_body_lines, ctx)
         body_lines, local_import_lines = _translate_method_body(node, ctx)
         _append_method_body(
             lines,

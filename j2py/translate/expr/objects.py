@@ -485,6 +485,11 @@ def _translate_anonymous_class(
     base_name = translate_class_name(base_type)
     bound_base_name = bind_annotation_type_names(base_name, ctx)
     base_clause = "" if bound_base_name in {"Comparator", "Object"} else f"({bound_base_name})"
+    declared_base = ctx.name_resolver.bindings.declared_classes.get(bound_base_name)
+    # An interface has no constructor to call. An unknown base type can be a class.
+    super_args: str | None = "*args" if args else ""
+    if not base_clause or (declared_base is not None and declared_base.is_interface):
+        super_args = None
     outer_self = _anonymous_outer_self_plan(body_node, ctx)
     if outer_self is None:
         ctx.diagnostics.record(
@@ -513,6 +518,7 @@ def _translate_anonymous_class(
             helper_name,
             ctx,
             outer_self.alias,
+            super_args=super_args,
         )
         wrote_member = _append_anonymous_iterator_protocol(
             helper_lines,
@@ -663,6 +669,8 @@ def _append_anonymous_class_members(
     helper_name: str,
     ctx: TranslationContext,
     outer_self_alias: str | None,
+    *,
+    super_args: str | None,
 ) -> bool:
     wrote_member = _append_anonymous_static_fields(
         helper_lines,
@@ -677,6 +685,7 @@ def _append_anonymous_class_members(
             _anonymous_helper_init_lines(
                 members.instance_fields,
                 ctx,
+                super_args=super_args,
                 init_members=members.init_members,
                 extra_self_dispatch_methods=_receiverless_method_invocation_names(
                     members.init_members, ctx
@@ -791,6 +800,7 @@ def _anonymous_helper_init_lines(
     fields: list[FieldInfo],
     ctx: TranslationContext,
     *,
+    super_args: str | None = None,
     init_members: list[FieldInfo | JavaNode] | None = None,
     extra_self_dispatch_methods: set[str] | None = None,
     enclosing_field_names: set[str] | None = None,
@@ -807,7 +817,10 @@ def _anonymous_helper_init_lines(
     )
     from j2py.translate.stmt.facade import translate_body
 
-    lines = [f"{def_indent}def __init__(self):"]
+    header = [f"{def_indent}def __init__(self{', ' + super_args if super_args else ''}):"]
+    super_lines = [] if super_args is None else [f"{body_indent}super().__init__({super_args})"]
+    default_lines: list[str] = []
+    lines: list[str] = []
     field_ctx = TranslationContext(
         cfg=ctx.cfg,
         diagnostics=ctx.diagnostics,
@@ -848,8 +861,11 @@ def _anonymous_helper_init_lines(
                 f"{_field_assignment(f'self.{field.py_name}', annotation, ctx.cfg)} = "
                 f"{default_value}"
             )
+            if super_args is not None:
+                default_lines.append(f"{body_indent}{assignment}")
+                continue
         lines.append(f"{body_indent}{assignment}")
-    return lines
+    return [*header, *default_lines, *super_lines, *lines]
 
 
 def _anonymous_static_field_lines(

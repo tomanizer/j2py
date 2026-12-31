@@ -40,6 +40,7 @@ from tests.translate.skeleton.helpers import (
         ("FinalFields", 1.0),
         ("JavadocEscapesProbe", 1.0),
         ("BoxedFlagProbe", 1.0),
+        ("ImplicitSuper", 1.0),
         ("QualifiedException", 1.0),
         ("Utf16Overload", 1.0),
         ("StringCompare", 1.0),

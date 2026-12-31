@@ -13,9 +13,9 @@ from j2py.translate.comments import (
     translate_comment,
     translate_javadoc_docstring,
 )
-from j2py.translate.diagnostics import TranslationDiagnostics
+from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
 from j2py.translate.name_resolution import NameResolver, NameScope
-from j2py.translate.node_utils import first_child_by_type
+from j2py.translate.node_utils import direct_children_by_type, first_child_by_type
 from j2py.translate.rules.naming import translate_class_name, translate_method_name
 
 _NodeKey = tuple[int, int, int, int, str]
@@ -110,7 +110,70 @@ def nested_type_names_using_qualified_this(body: JavaNode | None) -> set[str]:
         type_name = type_name_of(node=child)
         if type_name is not None and uses_qualified_this(child):
             names.add(type_name)
+    # A subclass needs the outer object too, to pass it to the superclass constructor.
+    grown = True
+    while grown:
+        grown = False
+        for child in body.named_children:
+            type_name = type_name_of(node=child)
+            if type_name and type_name not in names and superclass_name(child) in names:
+                names.add(type_name)
+                grown = True
     return names
+
+
+def superclass_name(node: JavaNode) -> str | None:
+    """Return the simple name of the superclass in a class declaration."""
+    superclass = node.child_by_field("superclass")
+    if node.type != "class_declaration" or superclass is None or not superclass.named_children:
+        return None
+    return superclass.named_children[0].text.partition("<")[0].rpartition(".")[2]
+
+
+SUPER_CALL = "        super().__init__("
+
+
+def superclass_outer_argument(node: JavaNode) -> str:
+    """Return the outer-object argument that the superclass constructor needs, if any."""
+    current = node.node
+    while current.type != "class_declaration":
+        if current.parent is None:
+            return ""
+        current = current.parent
+    declaration = JavaNode(current, node.source)
+    return "_outer_self" if superclass_name(declaration) in captured_siblings(declaration) else ""
+
+
+def captured_siblings(node: JavaNode) -> set[str]:
+    """Return the classes in the scope of this declaration that need the outer object."""
+    parent = node.node.parent
+    if parent is None:
+        return set()
+    return nested_type_names_using_qualified_this(JavaNode(parent, node.source))
+
+
+def implicit_super_line(node: JavaNode) -> str:
+    return f"{SUPER_CALL}{superclass_outer_argument(node)})"
+
+
+def constructor_prologue(
+    member: JavaNode, pre_body_lines: list[str] | None, ctx: TranslationContext
+) -> list[str]:
+    """Return the lines to write before a constructor body.
+
+    Java runs the field initializers directly after the superclass constructor. If the
+    body calls it, the initializers wait in ``ctx`` until that call is written.
+    """
+    lines = list(pre_body_lines or [])
+    split = next((i for i, line in enumerate(lines) if line.startswith(SUPER_CALL)), None)
+    body = member.child_by_field("body") or first_child_by_type(member, "constructor_body")
+    if split is None or body is None:
+        return lines
+    call = first_child_by_type(body, "explicit_constructor_invocation")
+    if call is None or not direct_children_by_type(call, "super"):
+        return lines
+    ctx.field_initializer_lines = lines[split + 1 :]
+    return lines[:split]
 
 
 def type_name_of(*, node: JavaNode) -> str | None:

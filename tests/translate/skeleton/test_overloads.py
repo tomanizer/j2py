@@ -1,5 +1,6 @@
 """Skeleton translator tests — overload translation."""
 
+import itertools
 from pathlib import Path
 
 import pytest
@@ -2280,3 +2281,123 @@ def test_class_qualified_static_instance_collision_uses_module_alias() -> None:
     assert "return Parser.parse_static(value)" in result.source
     assert "return Parser.parse(value)" not in result.source
     assert_valid_python(result.source)
+
+
+_CASES = itertools.count()
+_SUPERCLASS = """
+    static class Base {
+        int a = 5;
+        String seen = "";
+        Base() { note("P"); }
+        Base(int a) { this.a = a; note("P" + a); }
+        void note(String text) { seen = seen + text; }
+    }
+"""
+
+
+@pytest.mark.parametrize(
+    ("members", "call", "expected"),
+    [
+        ("static class Sub extends Base { int b = 1; }", "(q.a, q.b, q.seen)", (5, 1, "P")),
+        ("static class Sub extends Base { int b = a + 1; }", "(q.a, q.b)", (5, 6)),
+        ("static class Sub extends Base { int c; Sub() { c = a * 2; } }", "(q.a, q.c)", (5, 10)),
+        ("static class Sub extends Base { Sub() { } }", "q.a", 5),
+        ("static class Sub extends Base { }", "q.a", 5),
+        (
+            "static class Sub extends Base { int b = a + 1; Sub() { super(8); } }",
+            "(q.a, q.b)",
+            (8, 9),
+        ),
+        (
+            """static class Sub extends Base { int b = a; Sub() { this(2); }
+            Sub(int n) { b = b + n; } }""",
+            "(q.a, q.b, q.seen)",
+            (5, 7, "P"),
+        ),
+        (
+            """static class Sub extends Base { String s = "x" + a;
+            Sub() { super(3); s = s + "!"; } Sub(String t) { s = t; }
+            Sub(Integer n) { super(n); } }""",
+            "(q.s, C.Sub('t').a, C.Sub('t').s, C.Sub(4).s)",
+            ("x3!", 5, "t", "x4"),
+        ),
+        (
+            """static class Sub extends Base { int count; int fixed = 1;
+            void note(String text) { count = count + 1; fixed = 9; } }""",
+            "(q.count, q.fixed, q.seen)",
+            (1, 1, ""),
+        ),
+        (
+            """static class Sub extends Base { int n;
+            Sub(int... v) { super(v.length); n = v.length; } }""",
+            "(q.a, C.Sub(1, 2).a, C.Sub(1, 2).n)",
+            (0, 2, 2),
+        ),
+        (
+            "static class Sub extends Base { int b = 2; { b = b + a; } }",
+            "(q.a, q.b)",
+            (5, 7),
+        ),
+    ],
+)
+def test_superclass_constructor_runs_as_in_java(members: str, call: str, expected: object) -> None:
+    # The runtime groups overloads by module and class name, so each case needs its own.
+    outer = f"C{next(_CASES)}"
+    result = translate_source_with_diagnostics(f"class {outer} {{ {_SUPERCLASS} {members} }}")
+    assert not result.diagnostics.unhandled
+    module = assert_module_executes(result.source)
+    assert eval(call, {"C": module[outer], "q": module[outer].Sub()}) == expected, result.source
+
+
+def test_class_without_superclass_calls_no_superclass_constructor() -> None:
+    source = translate_source_with_diagnostics(
+        "interface I { } class C implements I { int a = 1; C() { } }"
+    ).source
+    assert "super()" not in source
+
+
+@pytest.mark.parametrize(
+    ("creation", "expected"),
+    [
+        ("new Base() { int b = this.a + 1; int read() { return b; } }", 6),
+        ("new Base(8) { int b = this.a + 1; int read() { return b; } }", 9),
+        ("new Base(8) { int b; }", 8),
+    ],
+)
+def test_anonymous_class_runs_the_superclass_constructor(creation: str, expected: int) -> None:
+    outer = f"C{next(_CASES)}"
+    result = translate_source_with_diagnostics(
+        f"""class {outer} {{
+            static class Base {{
+                int a = 5;
+                Base() {{ }}
+                Base(int a) {{ this.a = a; }}
+                int read() {{ return a; }}
+            }}
+            static int go() {{ Base p = {creation}; return p.read(); }}
+        }}"""
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)[outer].go() == expected, result.source
+
+
+def test_superclass_constructor_receives_the_outer_object() -> None:
+    result = translate_source_with_diagnostics(
+        """class C {
+            int base = 40;
+            class Base { int a; Base(int n) { a = C.this.base + n; } }
+            class Sub extends Base { int b = 1; Sub() { super(2); } }
+            class Leaf extends Sub { int c = b + 1; }
+            int go() { Leaf r = new Leaf(); return r.a + r.b + r.c; }
+        }"""
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["C"]().go() == 45, result.source
+
+
+def test_anonymous_interface_implementation_calls_no_superclass_constructor() -> None:
+    source = translate_source_with_diagnostics(
+        "class C { interface Task { int run(); }"
+        " Task make() { return new Task() { int n = 1; public int run() { return n; } }; } }"
+    ).source
+    assert "super()" not in source
