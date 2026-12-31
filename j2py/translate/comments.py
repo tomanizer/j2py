@@ -172,4 +172,8 @@ def _trim_blank_lines(lines: list[str]) -> list[str]:
 
 
 def _escape_docstring_line(line: str) -> str:
-    return line.replace('"""', r"\"\"\"")
+    """Escape a line so that the parsed docstring has the text of the Javadoc."""
+    # A quote at the end would join the closing quotes of a one-line docstring.
+    text = line.rstrip('"')
+    escaped = text.replace("\\", r"\\").replace('"""', r"\"\"\"")
+    return escaped + r"\"" * (len(line) - len(text))

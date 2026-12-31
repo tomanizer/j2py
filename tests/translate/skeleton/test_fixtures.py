@@ -38,6 +38,7 @@ from tests.translate.skeleton.helpers import (
         ("MapUpdate", 1.0),
         ("StaticInitialization", 1.0),
         ("FinalFields", 1.0),
+        ("JavadocEscapesProbe", 1.0),
         ("QualifiedException", 1.0),
         ("Utf16Overload", 1.0),
         ("StringCompare", 1.0),

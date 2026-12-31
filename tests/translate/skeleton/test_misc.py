@@ -1,7 +1,9 @@
 """Skeleton translator tests — miscellaneous skeleton behaviour."""
 
+import ast
 import subprocess
 import sys
+import warnings
 from types import ModuleType
 
 import pytest
@@ -254,3 +256,31 @@ def test_collection_allocation_hint_expressions_are_not_copy_constructors() -> N
     assert len(order_warnings) == 1
     assert order_warnings[0].text == "true"
     assert_valid_python(result.source)
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        r"The whitespace pattern [ \t\n\x0B\f\r]+ or \s+ is one match.",
+        r"Reads C:\new\table\u0041 and \N{BULLET}.",
+        'Accepts """ and """" as text.',
+        r"Ends with a backslash \\"[:-1],
+        'Returns the word "none"',
+        '"Quoted" first word',
+        r'A backslash before quotes \"""',
+    ],
+)
+@pytest.mark.parametrize("lines", [1, 2])
+def test_docstring_keeps_the_text_of_the_javadoc(comment: str, lines: int) -> None:
+    text = "\n * ".join([comment] * lines)
+    source = translate_source_with_diagnostics(
+        f"/** {text} */\nclass Probe {{\n/** {text} */\nvoid run() {{ }}\n}}"
+    ).source
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        module = ast.parse(source)
+    probe = module.body[-1]
+    assert isinstance(probe, ast.ClassDef)
+    run = next(node for node in probe.body if isinstance(node, ast.FunctionDef))
+    assert ast.get_docstring(probe) == "\n".join([comment] * lines)
+    assert ast.get_docstring(run) == "\n".join([comment] * lines)
