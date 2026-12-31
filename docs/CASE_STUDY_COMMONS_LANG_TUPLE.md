@@ -110,17 +110,16 @@ deserves its own ADR.
 translates the six files, links them, and runs assertions ported from the Commons-Lang
 test suite. To sidestep the circular import (above), the harness
 ([`tests/case_study/harness.py`](../tests/case_study/harness.py)) *links* the translated
-modules into a single namespace in dependency order — analogous to how
-`tests/equivalence/harness.py` injects dependency stubs that are "not under test". The
-only external, non-translated dependencies are small stubs for `java.util.Objects`,
-`Map.Entry`, and `CompareToBuilder`; the oracle is the translated tuple logic itself.
+modules into a single namespace in dependency order. It supplies small stubs for
+`Map.Entry` and `CompareToBuilder`. The translated code now computes hashes using
+the generated runtime. The tests check exact Java results for both a pair and a
+triple, including a null element and a supplementary character.
 
 ```bash
 uv run pytest tests/case_study/ -v      # runs in make check; no corpus, no LLM, no JDK
 ```
 
-**Result: 22 passing assertions** over the working surface, including regressions for
-Gaps C, D, and E.
+The tests cover the working surface, including regressions for Gaps C, D and E.
 
 The passing surface exercises real translated behaviour end-to-end:
 

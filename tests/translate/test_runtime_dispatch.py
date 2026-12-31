@@ -25,7 +25,39 @@ from j2py.translate.runtime import (
     _j2py_string_value,
     overloaded,
 )
-from j2py.translate.runtime.j2py_runtime import _j2py_monitor_registry
+from j2py.translate.runtime.j2py_runtime import (
+    _j2py_index_of,
+    _j2py_monitor_registry,
+    _j2py_utf16_compare,
+)
+
+
+def test_utf16_search_only_accepts_matches_at_unit_boundaries() -> None:
+    # The first two units contain 78 00 at an odd byte offset.
+    assert _j2py_index_of("\u7800\u0100", "x") == -1
+    assert _j2py_index_of("\u7800\u0100x", "x") == 2
+    assert _j2py_index_of("a😀", 0xDE00) == 2
+    assert _j2py_index_of("a😀", 0x1F600) == 1
+    assert _j2py_index_of("a😀", -1) == -1
+    assert _j2py_index_of("a😀", 0x110000) == -1
+    assert _j2py_index_of("a😀", "", 99) == 3
+    assert _j2py_index_of("x" * 100, "x", "a") == 97
+    with pytest.raises(LookupError):
+        _j2py_index_of("abc", "a", None, null_error=LookupError)
+    with pytest.raises(LookupError):
+        _j2py_index_of(None, "x", null_error=LookupError)
+    with pytest.raises(LookupError):
+        _j2py_index_of("x", None, null_error=LookupError)
+
+
+def test_utf16_comparator_uses_first_different_unit_then_length() -> None:
+    assert _j2py_utf16_compare("😀", "\ue000") == -1987
+    assert _j2py_utf16_compare("alpha", "zeta") == -25
+    assert _j2py_utf16_compare("prefix😀", "prefix") == 2
+    assert _j2py_utf16_compare("\ud83d\ude00", "😀") == 0
+    assert _j2py_utf16_compare("\ud800", "\ud801") == -1
+    with pytest.raises(ValueError):
+        _j2py_utf16_compare("text", None, null_error=ValueError)
 
 
 def test_idiv_truncates_toward_zero() -> None:
@@ -130,6 +162,8 @@ def test_string_from_value_runtime_helper_handles_common_constructors() -> None:
 
 def test_string_value_runtime_helper_matches_java_null_text() -> None:
     assert _j2py_string_value(None) == "null"
+    assert _j2py_string_value(True) == "true"
+    assert _j2py_string_value(False) == "false"
     assert _j2py_string_value(["a", "b"]) == "ab"
     assert _j2py_string_value("already") == "already"
     assert _j2py_string_value(5) == "5"

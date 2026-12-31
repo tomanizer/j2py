@@ -379,6 +379,28 @@ def java_type_shape_signature(
     return tuple(_shape_signature(java_type_shape(java_type, cfg)) for java_type in java_types)
 
 
+def source_overload_target(
+    targets: list[JavaOverloadCallTarget], java_types: list[str], cfg: TranslationConfig
+) -> tuple[JavaOverloadCallTarget, bool] | None:
+    """Return the unique body-backed branch and whether its argument needs unboxing."""
+    signature = java_type_shape_signature(java_types, cfg)
+    matches = [target for target in targets if target.java_shape_signature == signature]
+    unbox = False
+    if not matches and len(java_types) == 1:
+        # Unboxing is valid for an int/long pair only after reference
+        # overloads have been ruled out. Byte, Short and Character widen to int first.
+        boxed = java_types[0].removeprefix("java.lang.")
+        if boxed in {"Byte", "Short", "Character", "Integer", "Long"}:
+            narrow = java_type_shape_signature(["int"], cfg)
+            wide = java_type_shape_signature(["long"], cfg)
+            unary = [t for t in targets if len(t.java_shape_signature) == 1]
+            if {t.java_shape_signature for t in unary} == {narrow, wide}:
+                unboxed = wide if boxed == "Long" else narrow
+                matches = [t for t in unary if t.java_shape_signature == unboxed]
+                unbox = True
+    return (matches[0], unbox) if len(matches) == 1 else None
+
+
 def _translate_member_method_name(member: str, cfg: TranslationConfig) -> str:
     from j2py.translate.rules.naming import translate_method_name
 

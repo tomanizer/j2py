@@ -109,7 +109,8 @@ def test_pair_equality_and_hash(tuple_pkg) -> None:
     c = tuple_pkg.ImmutablePair.of("k", 2)
     assert a.equals(b) is True
     assert a.equals(c) is False
-    assert a.hash_code() == b.hash_code()
+    assert a.hash_code() == b.hash_code() == 106  # "k".hashCode() ^ Integer.hashCode(1)
+    assert tuple_pkg.ImmutableTriple("😀", None, "a").hash_code() == 1772802
     assert isinstance(a, tuple_pkg.Map.Entry)
 
 

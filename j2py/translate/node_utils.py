@@ -13,6 +13,19 @@ def unwrap_parens(node: JavaNode) -> JavaNode:
     return node
 
 
+def is_get_class_call(node: JavaNode) -> bool:
+    if node.type != "method_invocation":
+        return False
+    name = node.child_by_field("name")
+    args = node.child_by_field("arguments")
+    return (
+        name is not None
+        and name.text == "getClass"
+        and args is not None
+        and all(is_comment(arg) for arg in args.named_children)
+    )
+
+
 def first_child_by_type(node: JavaNode, *types: str) -> JavaNode | None:
     for child in node.named_children:
         if child.type in types:

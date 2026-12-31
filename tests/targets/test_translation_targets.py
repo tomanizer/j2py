@@ -97,42 +97,6 @@ FUTURE_TARGETS: tuple[TranslationTarget, ...] = (
         reason="Keep regex escapes literal when emitting a Python docstring",
         expected_fragments=(r"The whitespace pattern [\\t\\n] uses two escapes.",),
     ),
-    TranslationTarget(
-        fixture="VersionQualifierProbe.java",
-        tracking="issue-921",
-        raises=AssertionError,
-        reason="Negating isEmpty in a short circuit must yield a boolean",
-        expected_fragments=("def is_snapshot(",),
-        calls=(("is_snapshot", ("",), False), ("is_snapshot", ("a",), True)),
-    ),
-    TranslationTarget(
-        fixture="VersionQualifierProbe.java",
-        tracking="issue-922",
-        raises=AssertionError,
-        reason="String.compareTo returns the exact UTF-16 difference",
-        expected_fragments=("def compare(",),
-        calls=(
-            ("compare", ("", "//0.0.0"), -7),
-            ("compare", ("😀", "\ue000"), -1987),
-            ("compare", ("alpha", "zeta"), -25),
-        ),
-    ),
-    TranslationTarget(
-        fixture="VersionQualifierProbe.java",
-        tracking="issue-923",
-        raises=NameError,
-        reason="Objects.hashCode must resolve Java String and null operands",
-        expected_fragments=("def hash_of(",),
-        calls=(("hash_of", (None,), 0), ("hash_of", ("a",), 97)),
-    ),
-    TranslationTarget(
-        fixture="VersionQualifierProbe.java",
-        tracking="issue-924",
-        raises=AttributeError,
-        reason="getClass equality must work for non-null String receivers",
-        expected_fragments=("def same_type(",),
-        calls=(("same_type", ("", "a"), True), ("same_type", (None, "a"), False)),
-    ),
 )
 GRADUATED_LLM_FIXTURES = ("MultiDimArray.java",)
 GRADUATED_TARGET_FIXTURES = tuple(
@@ -186,6 +150,21 @@ def test_graduated_llm_fixture_translates_cleanly(fixture_name: str) -> None:
     assert "__j2py_todo__" not in result.source
 
 
+def test_graduated_string_hash_and_exact_classes() -> None:
+    parsed = parse_file(TARGET_FIXTURES / "VersionQualifierProbe.java")
+    result = translate_skeleton_with_diagnostics(parsed, extract_symbols(parsed), CFG)
+    assert result.coverage == 1.0
+    assert not result.diagnostics.unhandled
+    probe = load_translated_module(result.source, "_ValueProbe").VersionQualifierProbe
+    assert probe.hash_of(None) == 0
+    assert probe.hash_of("a") == 97
+    assert probe.hash_of("😀") == 1772899
+    assert probe.hash_of("\ud83d") == 55357
+    assert probe.same_type("", "a") is True
+    assert probe.same_type(None, "a") is False
+    assert probe.same_type("a", None) is False
+
+
 def test_corpus_construct_fixtures_parse_without_errors() -> None:
     """Corpus construct fixtures must be valid Java even when their translation is xfail."""
     for path in sorted(CORPUS_CONSTRUCT_FIXTURES.glob("*.java")):
@@ -203,6 +182,17 @@ def test_future_targets_empty_state_is_explicitly_documented() -> None:
             "intentional while no deferred concrete construct gap has been selected" in doc_content
         )
         assert "strict `TranslationTarget`" in doc_content
+
+
+def test_graduated_snapshot_flag_is_boolean() -> None:
+    parsed = parse_file(TARGET_FIXTURES / "VersionQualifierProbe.java")
+    result = translate_skeleton_with_diagnostics(parsed, extract_symbols(parsed), CFG)
+    assert result.coverage == 1.0
+    assert not result.diagnostics.unhandled
+    probe = load_translated_module(result.source, "_SnapshotProbe").VersionQualifierProbe
+    assert probe.is_snapshot(None) is False
+    assert probe.is_snapshot("") is False
+    assert probe.is_snapshot("a") is True
 
 
 def test_future_targets_have_actionable_contract_metadata() -> None:
@@ -266,6 +256,25 @@ if FUTURE_TARGETS:
                 actual = getattr(subject, method)(*args)
                 assert type(actual) is type(expected)
                 assert_equivalent(expected, actual)
+
+
+def test_graduated_version_qualifier_compare() -> None:
+    """Keep the null-guarded #922 contract while the other probe methods remain targets."""
+    parsed = parse_file(TARGET_FIXTURES / "VersionQualifierProbe.java")
+    result = translate_skeleton_with_diagnostics(parsed, extract_symbols(parsed), CFG)
+    assert result.coverage == 1.0
+    assert not result.diagnostics.unhandled
+    probe = load_translated_module(result.source, "_VersionQualifierProbe").VersionQualifierProbe
+    for left, right, expected in [
+        ("", "//0.0.0", -7),
+        ("😀", "\ue000", -1987),
+        ("alpha", "zeta", -25),
+        (None, "zeta", 0),
+        ("alpha", None, 0),
+    ]:
+        actual = probe.compare(left, right)
+        assert type(actual) is int
+        assert_equivalent(expected, actual)
 
 
 @pytest.fixture(scope="module")

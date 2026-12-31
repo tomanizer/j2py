@@ -658,6 +658,44 @@ def test_wiring_metadata_sidecar_is_removed_when_metadata_disappears(
     assert not sidecar.exists()
 
 
+def test_translator_fingerprint_tracks_rule_sources_independently_of_the_helper(
+    tmp_path: Path,
+) -> None:
+    def build(
+        name: str,
+        *,
+        rule: str = "one",
+        helper: str = "initial",
+        imports: str = "from j2py_runtime import _j2py_idiv",
+        extra: bool = False,
+    ) -> Path:
+        root = tmp_path / name
+        files = {
+            "pipeline.py": "pipeline",
+            "framework.py": "framework",
+            "translate/expr/jdk_calls.py": rule,
+            "translate/runtime/__init__.py": imports,
+            "translate/runtime/j2py_runtime.py": helper,
+            "translate/expr/__pycache__/jdk_calls.pyc": name,
+        }
+        if extra:
+            files["translate/expr/extra.py"] = "other"
+        for relative, content in files.items():
+            target = root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+        return root
+
+    first = pipeline._translator_fingerprint(build("first"))
+    assert first == pipeline._translator_fingerprint(build("moved"))
+    assert first == pipeline._translator_fingerprint(build("runtime", helper="new"))
+    assert first != pipeline._translator_fingerprint(
+        build("imports", imports="from j2py_runtime import divide as _j2py_idiv")
+    )
+    assert first != pipeline._translator_fingerprint(build("changed", rule="two"))
+    assert first != pipeline._translator_fingerprint(build("added", extra=True))
+
+
 def test_config_fingerprint_handles_framework_plugins() -> None:
     cfg = CFG.model_copy(update={"framework_plugins": [ReferenceFrameworkPlugin()]})
 

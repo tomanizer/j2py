@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -37,6 +38,13 @@ class ValidationResult:
     ruff_skipped_reason: str | None = None
     mypy_skipped_reason: str | None = None
     incomplete: bool = False
+
+    def block_dependency(self, reason: str = "dependency syntax") -> None:
+        """An imported module could not be checked reliably."""
+        if not self.incomplete:
+            self.incomplete = True
+            self.mypy_ok = False
+            self.mypy_errors.append(f"{self.path}: mypy validation incomplete ({reason})")
 
     @property
     def ok(self) -> bool:
@@ -96,8 +104,6 @@ def validate_source(
     if not result.syntax_ok or tier == "syntax":
         return result
 
-    import tempfile
-
     with tempfile.NamedTemporaryFile(suffix=".py", mode="w", encoding="utf-8", delete=False) as f:
         f.write(source)
         tmp = Path(f.name)
@@ -113,20 +119,39 @@ def validate_source(
 def validate_directory(
     files: dict[Path, str],
     *,
+    output_root: Path | None = None,
     tier: ValidationTier = "full",
     use_mypy_daemon: bool | None = None,
 ) -> dict[Path, ValidationResult]:
     """Batch validation, with one uncached recheck for stale mypy paths."""
+    imports: dict[Path, set[str]] = {path: set() for path in files}
     results = {
-        path: _syntax_validation_result(source, path, tier=tier) for path, source in files.items()
+        path: _syntax_validation_result(
+            source, path, tier=tier, imports=imports[path] if tier == "full" else None
+        )
+        for path, source in files.items()
     }
     syntax_ok_files = {path: source for path, source in files.items() if results[path].syntax_ok}
     if not syntax_ok_files or tier == "syntax":
         return results
 
-    import tempfile
+    # A project may map a class to a bare import from a sibling module.
+    # Adding an entire package to MYPYPATH gives every module in that
+    # package two names. Expose only the specific, unambiguous aliases.
+    imported: set[str] = set().union(*imports.values())
+    relative_paths = _relative_validation_paths(files, output_root, imported)
+    modules = {_module_name(p) for p in relative_paths.values()}
+    bare = imported - modules
+    aliases: dict[str, list[Path]] = {}
+    for path, relative in relative_paths.items():
+        if relative.stem in bare:
+            aliases.setdefault(relative.stem, []).append(path)
 
-    relative_paths = _relative_validation_paths(syntax_ok_files.keys())
+    # A running daemon keeps its original MYPYPATH when the temporary
+    # import root changes. It can silently type a missing sibling as Any.
+    if aliases or imported & modules or any(name.startswith(".") for name in imported):
+        use_mypy_daemon = False
+
     with tempfile.TemporaryDirectory() as tmpdir:
         temp_root = Path(tmpdir)
         temp_to_original: dict[Path, Path] = {}
@@ -138,8 +163,65 @@ def validate_directory(
                 staged.write(source)
             temp_to_original[temp_path] = original_path
 
-        _validate_tools(temp_root, temp_to_original, results, tier, use_mypy_daemon)
+        extra_paths = {
+            temp_root / path.name: path
+            for paths in aliases.values()
+            if len(paths) == 1
+            for path in paths
+            if path in syntax_ok_files
+        }
+        _validate_tools(temp_root, temp_to_original, results, tier, use_mypy_daemon, extra_paths)
+    if tier == "full" and (aliases or len(syntax_ok_files) != len(files)):
+        # The Java graph can omit same-package references. Follow the actual
+        # Python imports, including transitive ones, without loading any module.
+        _block_missing_dependencies(relative_paths, imports, aliases, results)
     return results
+
+
+def _module_name(path: Path) -> str:
+    return ".".join(path.with_suffix("").parts).removesuffix(".__init__")
+
+
+def _block_missing_dependencies(
+    paths: dict[Path, Path],
+    imports: dict[Path, set[str]],
+    aliases: dict[str, list[Path]],
+    results: dict[Path, ValidationResult],
+) -> None:
+    callers: dict[str, set[Path]] = {}
+    modules = {_module_name(p) for p in paths.values()}
+    for path, names in imports.items():
+        for name in names:
+            if name.startswith("."):
+                depth = len(name) - len(name.lstrip("."))
+                package = paths[path].parts[:-depth]
+                name = ".".join((*package, name.lstrip(".")))
+            callers.setdefault(name, set()).add(path)
+
+    pending = [
+        (path, "dependency syntax") for path, result in results.items() if not result.syntax_ok
+    ]
+    for name, candidates in aliases.items():
+        if len(candidates) > 1:
+            for path in callers.pop(name, set()):
+                results[path].block_dependency("ambiguous import")
+                pending.append((path, "ambiguous import"))
+    while pending:
+        dependency, reason = pending.pop()
+        missing = paths[dependency]
+        affected = callers.pop(_module_name(missing), set())
+        if missing.stem not in modules:
+            affected.update(callers.pop(missing.stem, set()))
+        for path in affected:
+            if results[path].syntax_ok:
+                results[path].block_dependency(reason)
+                pending.append((path, reason))
+
+
+@dataclass(frozen=True)
+class _MypyBatch:
+    sources: tuple[Path, ...]
+    root: Path
 
 
 def _validate_tools(
@@ -148,6 +230,7 @@ def _validate_tools(
     results: dict[Path, ValidationResult],
     tier: ValidationTier,
     use_mypy_daemon: bool | None,
+    aliases: dict[Path, Path] | None = None,
 ) -> None:
     ruff_available = _tool_available("ruff")
     mypy_available = tier == "full" and _tool_available("mypy")
@@ -159,8 +242,16 @@ def _validate_tools(
             "ruff", target, temp_to_original, _run_ruff(target)
         )
     if mypy_available:
-        outcome = _run_mypy(target, use_daemon=use_mypy_daemon)
-        mypy_by_path, mypy_incomplete = _checked_errors("mypy", target, temp_to_original, outcome)
+        batch = _MypyBatch(tuple(temp_to_original), target) if target.is_dir() else None
+        staged = dict(temp_to_original)
+        if aliases:
+            sources = {original: temp for temp, original in temp_to_original.items()}
+            for alias, original in aliases.items():
+                with alias.open("xb") as mirror:
+                    mirror.write(sources[original].read_bytes())
+                staged[alias] = original
+        outcome = _run_mypy(target, use_daemon=use_mypy_daemon, batch=batch)
+        mypy_by_path, mypy_incomplete = _checked_errors("mypy", target, staged, outcome, batch)
 
     for path in temp_to_original.values():
         result = results[path]
@@ -193,10 +284,21 @@ def validate_file(
     )
 
 
-def _syntax_validation_result(source: str, path: Path, *, tier: ValidationTier) -> ValidationResult:
+def _syntax_validation_result(
+    source: str, path: Path, *, tier: ValidationTier, imports: set[str] | None = None
+) -> ValidationResult:
     result = ValidationResult(path=path, tier=tier)
     try:
-        ast.parse(source)
+        tree = ast.parse(source)
+        if imports is not None:
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    imports.update(alias.name for alias in node.names)
+                elif isinstance(node, ast.ImportFrom):
+                    module = "." * node.level + (node.module or "")
+                    imports.add(module)
+                    prefix = module + "." if node.module else module
+                    imports.update(prefix + alias.name for alias in node.names)
         result.syntax_ok = True
         _mark_tier_skips(result, tier)
     except SyntaxError as e:
@@ -212,7 +314,9 @@ def _mark_tier_skips(result: ValidationResult, tier: ValidationTier) -> None:
         result.mypy_skipped_reason = "tier"
 
 
-def _relative_validation_paths(paths: Iterable[Path]) -> dict[Path, Path]:
+def _relative_validation_paths(
+    paths: Iterable[Path], output_root: Path | None = None, imported: set[str] | None = None
+) -> dict[Path, Path]:
     path_list = list(paths)
     if not path_list:
         return {}
@@ -220,7 +324,19 @@ def _relative_validation_paths(paths: Iterable[Path]) -> dict[Path, Path]:
     absolute_paths = [Path(os.path.abspath(path)) for path in path_list]
     if len(set(absolute_paths)) != len(absolute_paths):
         raise ValueError("Two validation inputs refer to the same file")
-    common_parent = Path(os.path.commonpath([str(path.parent) for path in absolute_paths]))
+    if output_root is None and all(not p.is_absolute() and ".." not in p.parts for p in path_list):
+        output_root = Path.cwd()
+    common_parent = (
+        Path(os.path.abspath(output_root))
+        if output_root is not None
+        else Path(os.path.commonpath([str(path.parent) for path in absolute_paths]))
+    )
+    if output_root is None and imported:
+        # Direct callers with absolute paths may omit the output root.
+        # Keep a shared package prefix if another staged file imports it.
+        for parent in common_parent.parents:
+            if any(_module_name(p.relative_to(parent)) in imported for p in absolute_paths):
+                common_parent = parent
     return {
         original_path: absolute_path.relative_to(common_parent)
         for original_path, absolute_path in zip(path_list, absolute_paths, strict=True)
@@ -232,6 +348,7 @@ def _checked_errors(
     target: Path,
     temp_to_original: dict[Path, Path],
     outcome: tuple[bool, list[str]],
+    batch: _MypyBatch | None = None,
 ) -> tuple[dict[Path, list[str]], bool]:
     """Return the per-file errors and whether the checker left any file unverified."""
     ok, errors = outcome
@@ -247,7 +364,7 @@ def _checked_errors(
     ):
         # A warm cache can replay diagnostics from a deleted temporary directory.
         # Only a new check on these exact inputs can disambiguate same-named files.
-        retry_ok, fresh = _run_plain_mypy(target, uncached=True)
+        retry_ok, fresh = _run_plain_mypy(batch or target, uncached=True)
         rechecked = _errors_by_original_path(fresh, temp_to_original)
         if (
             not retry_ok
@@ -301,11 +418,29 @@ def _errors_by_original_path(
     return by_path
 
 
-def _checker_output(command: list[str], *, mypy: bool = False) -> tuple[int, list[str]]:
+def _checker_output(
+    command: list[str], *, mypy: Path | _MypyBatch | None = None
+) -> tuple[int, list[str]]:
     try:
-        proc = subprocess.run(
-            command, env=_mypy_environment() if mypy else None, capture_output=True, text=True
-        )
+        env = None
+        if isinstance(mypy, _MypyBatch):
+            # An explicit list includes packages (e.g. node_modules) that mypy
+            # silently excludes during recursive discovery. Use a response file
+            # to avoid the platform's command length limit on large migrations.
+            sources = sorted(map(str, mypy.sources))
+            if any(len(name.splitlines()) != 1 for name in sources):
+                return 2, []
+            with tempfile.NamedTemporaryFile(
+                dir=mypy.root, mode="w", encoding="utf-8", delete=False
+            ) as manifest:
+                manifest.write("\n".join(sources))
+            env = _mypy_environment()
+            env = {**env, "MYPYPATH": os.pathsep.join((str(mypy.root), env["MYPYPATH"]))}
+            command = [*command, "--explicit-package-bases", "@" + manifest.name]
+        elif mypy is not None:
+            env = _mypy_environment()
+            command = [*command, str(mypy)]
+        proc = subprocess.run(command, env=env, capture_output=True, text=True)
     except OSError:
         return 2, []
     return proc.returncode, proc.stdout.splitlines() + proc.stderr.splitlines()
@@ -322,25 +457,35 @@ def _run_ruff(path: Path) -> tuple[bool, list[str]]:
             "--select",
             "E,F",
             "--isolated",
+            "--config",
+            "exclude = []",
             "--output-format=concise",
             str(path),
         ]
     )
-    errors = [line for line in output if re.search(r":\d+:\d+: ", line)]
-    if status not in (0, 1):
+    errors = []
+    malformed = False
+    for line in output:
+        if re.search(r":\d+:\d+: ", line):
+            errors.append(line)
+        elif re.search(r"\.pyi?:|^error:|^ruff failed", line):
+            malformed = True
+    if status not in (0, 1) or malformed:
         errors.append("ruff did not complete")
-    return status == 0, errors
+    return status == 0 and not malformed, errors
 
 
-def _run_mypy(path: Path, *, use_daemon: bool | None = None) -> tuple[bool, list[str]]:
+def _run_mypy(
+    path: Path, *, use_daemon: bool | None = None, batch: _MypyBatch | None = None
+) -> tuple[bool, list[str]]:
     if use_daemon is None:
         use_daemon = os.environ.get("J2PY_VALIDATE_DAEMON") == "1"
     if use_daemon and _dmypy_available():
-        ok, errors = _run_dmypy(path)
+        ok, errors = _run_dmypy(batch or path)
         if ok or errors:
             return ok, errors
         # Daemon failed without normal mypy diagnostics; fall back to plain mypy.
-    return _run_plain_mypy(path)
+    return _run_plain_mypy(batch or path)
 
 
 def _dmypy_available() -> bool:
@@ -356,23 +501,31 @@ def _mypy_environment() -> dict[str, str]:
     return {**os.environ, "MYPYPATH": os.pathsep.join(paths)}
 
 
-def _run_plain_mypy(path: Path, *, uncached: bool = False) -> tuple[bool, list[str]]:
+def _run_plain_mypy(path: Path | _MypyBatch, *, uncached: bool = False) -> tuple[bool, list[str]]:
     command = [sys.executable, "-m", "mypy", "--ignore-missing-imports", "--no-error-summary"]
     if uncached:
         command.extend(["--no-incremental", "--cache-dir", os.devnull])
-    status, output = _checker_output([*command, str(path)], mypy=True)
-    errors = [line for line in output if ": error:" in line]
-    if status not in (0, 1):
-        errors.append("mypy did not complete")
-    return status == 0, errors
+    status, output = _checker_output(command, mypy=path)
+    return _mypy_result(status, output, daemon=False)
 
 
-def _run_dmypy(path: Path) -> tuple[bool, list[str]]:
+def _run_dmypy(path: Path | _MypyBatch) -> tuple[bool, list[str]]:
     status, output = _checker_output(
-        ["dmypy", "run", "--", "--ignore-missing-imports", "--no-error-summary", str(path)],
-        mypy=True,
+        ["dmypy", "run", "--", "--ignore-missing-imports", "--no-error-summary"], mypy=path
     )
-    errors = [line for line in output if ": error:" in line and not line.startswith("dmypy:")]
-    if status not in (0, 1) and errors:
-        errors.append("dmypy did not complete")
-    return status == 0, errors
+    return _mypy_result(status, output, daemon=True)
+
+
+def _mypy_result(status: int, output: list[str], *, daemon: bool) -> tuple[bool, list[str]]:
+    errors = []
+    malformed = False
+    for line in output:
+        if ": error:" in line and not line.startswith("dmypy:"):
+            errors.append(line)
+        elif re.search(r"(?:^|:)\s*error:", line):
+            malformed = True
+    if daemon and not errors and (status or malformed):
+        return False, []  # Retry a failed daemon invocation with plain mypy.
+    if status not in (0, 1) or malformed:
+        errors.append("mypy did not complete")
+    return status == 0 and not malformed, errors

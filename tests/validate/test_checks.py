@@ -179,7 +179,7 @@ def test_mypy_rechecks_unmatched_diagnostics_without_guessing_by_basename(monkey
 
     def fake_run(args, **kwargs):
         calls.append(args)
-        current = Path(args[-1])
+        current = Path(args[-1].removeprefix("@")).parent
         if len(calls) == 1:
             text = f"{current.parent / 'old' / second}:4: error: bad type"
         else:
@@ -207,7 +207,7 @@ def test_partial_or_unattributed_failure_cannot_clear_the_batch(retry, monkeypat
     def fake_run(args, **kwargs):
         nonlocal calls
         calls += 1
-        known = f"{Path(args[-1]) / paths[0]}:1: error: known"
+        known = f"{Path(args[-1].removeprefix('@')).parent / paths[0]}:1: error: known"
         errors = [known, "/unrelated/two.py:2: error: other"]
         if calls == 2:
             errors = {"clean": [], "partial": [known], "unmatched": errors}[retry]
@@ -232,7 +232,7 @@ def test_failed_mypy_stderr_and_incomplete_batch(code, monkeypatch) -> None:
     bad, good = Path("error.py"), Path("clean.py")
 
     def fake_run(args, **kwargs):
-        error = f"{Path(args[-1]) / bad}:4: error: bad type"
+        error = f"{Path(args[-1].removeprefix('@')).parent / bad}:4: error: bad type"
         return subprocess.CompletedProcess(args, code, stdout="", stderr=error)
 
     monkeypatch.setattr(checks.subprocess, "run", fake_run)
@@ -256,7 +256,7 @@ def test_ruff_unmapped_diagnostic_is_not_a_pass(monkeypatch) -> None:
 
 def test_uncached_error_in_other_package_cannot_explain_cached_error(monkeypatch):
     def fake_run(args, **kwargs):
-        root = Path(args[-1])
+        root = Path(args[-1].removeprefix("@")).parent
         stale = root.parent / "old" / "one" / "Item.py"
         current = root / "two" / "Item.py"
         path = current if "--no-incremental" in args else stale
@@ -276,7 +276,8 @@ def test_recheck_with_different_error_cannot_discard_the_original(monkeypatch):
     def fake_run(args, **kwargs):
         nonlocal calls
         calls += 1
-        error = "/old/a.py:1: error: old" if calls == 1 else f"{args[-1]}/b.py:1: error: new"
+        root = Path(args[-1].removeprefix("@")).parent
+        error = "/old/a.py:1: error: old" if calls == 1 else f"{root}/b.py:1: error: new"
         return subprocess.CompletedProcess(args, 1, stdout=error, stderr="")
 
     monkeypatch.setattr(checks, "_run_ruff", lambda path: (True, []))
@@ -309,6 +310,139 @@ def test_unparseable_ruff_output_with_a_known_error_cannot_clear_other_files(mon
     results = validate_directory(files, tier="lint")
     assert all(not result.ok for result in results.values())
     assert "invalid-syntax" in results[Path("other.py")].ruff_errors[0]
+
+
+@pytest.mark.parametrize("tool", ["ruff", "mypy", "dmypy", "indented", "spaces"])
+def test_mixed_checker_failure_never_certifies_a_clean_sibling(tool, monkeypatch):
+    def output(command, **kwargs):
+        root = Path(command[-1]) if "ruff" in command else kwargs["mypy"].root
+        first = root / "first.py"
+        if "ruff" in command:
+            if tool != "ruff":
+                return 0, ["All checks passed!"]
+            return 1, [f"{first}:1:1: F821 bad", "other.py:2: F821 private details"]
+        stray = "error: private details"
+        if tool == "dmypy":
+            stray = "dmypy: error: private details"
+        elif tool == "indented":
+            stray = "  error: private details"
+        elif tool == "spaces":
+            stray = "other.py:2:  error: private details"
+        return 1, [f"{first}:1: error: incompatible", stray]
+
+    monkeypatch.setattr(checks, "_checker_output", output)
+    monkeypatch.setattr(checks, "_dmypy_available", lambda: True)
+    files = {Path("first.py"): "x = 1", Path("other.py"): "y = 2"}
+    results = validate_directory(
+        files, tier="lint" if tool == "ruff" else "full", use_mypy_daemon=tool == "dmypy"
+    )
+    assert all(not result.ok and result.incomplete for result in results.values())
+    for result in results.values():
+        assert "private details" not in str(result.ruff_errors + result.mypy_errors)
+
+
+def test_ruff_checks_generated_files_even_in_excluded_package_names() -> None:
+    bad = Path("dist/Bad.py")
+    good = Path("ok/Good.py")
+    results = validate_directory({bad: "x = missing", good: "x = 1"}, tier="lint")
+    assert not results[bad].ok
+    assert results[bad].ruff_errors[0].startswith("dist/Bad.py:1:5: F821")
+    assert results[good].ok
+
+
+@pytest.mark.parametrize("filename", ["node_modules/Bad.py", "pkg/bad.pyi"])
+def test_mypy_checks_every_staged_module_even_in_excluded_directories(
+    filename, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    bad = Path(filename)
+    good = Path("ok/Good.py")
+    files = {bad: 'n: int = "str"', good: "n = 1"}
+    results = validate_directory(files, use_mypy_daemon=False)
+    assert not results[bad].ok
+    assert "Incompatible types" in results[bad].mypy_errors[0]
+    assert results[good].ok
+
+
+@pytest.mark.parametrize("provider", ["local.Provider", "Provider", ".Provider"])
+def test_bad_sibling_blocks_implicit_package_imports_and_their_callers(
+    provider, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    bad = Path("local/Provider.py")
+    caller = Path("local/Caller.py")
+    outer = Path("client/Outer.py")
+    good = Path("client/Good.py")
+    files = {
+        bad: "def broken(:",
+        caller: f"from {provider} import value\nresult = value()",
+        outer: "from local.Caller import result\nn = result",
+        good: "n = 1",
+    }
+    results = validate_directory(files, use_mypy_daemon=False)
+    assert not results[bad].syntax_ok
+    assert results[good].ok
+    for path in (caller, outer):
+        assert not results[path].ok
+        assert results[path].incomplete
+        assert "dependency syntax" in " ".join(results[path].mypy_errors)
+
+
+@pytest.mark.parametrize("provider", ["local.Provider", "Provider"])
+@pytest.mark.parametrize("other_package", [False, True])
+def test_package_type_error_survives_other_packages(provider, other_package, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    caller = Path("local/Caller.py")
+    files = {
+        Path("local/Provider.py"): "def value() -> str:\n    return 'a'",
+        caller: f"from {provider} import value\nresult: int = value()",
+    }
+    if other_package:
+        files[Path("other/Other.py")] = "n = 1"
+        files[Path("other/Main.py")] = (
+            "from other.Other import n\nfrom local.Caller import result\nx = n + result"
+        )
+    results = validate_directory(files, use_mypy_daemon=False)
+    assert not results[caller].ok
+    assert "Incompatible types" in results[caller].mypy_errors[0]
+    assert all(r.ok for p, r in results.items() if p != caller)
+
+
+@pytest.mark.parametrize("mode", ["environment", "option", "implicit-root"])
+def test_directory_uses_the_current_package_root_for_mypy(mode, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(checks, "_dmypy_available", lambda: True)
+    # A daemon that retained the previous MYPYPATH cannot see the new package.
+    monkeypatch.setattr(checks, "_run_dmypy", lambda path: (True, []))
+    monkeypatch.setenv("J2PY_VALIDATE_DAEMON", "1" if mode == "environment" else "0")
+    output = tmp_path / "out"
+    caller = output / "local" / "Caller.py"
+    files = {
+        output / "local" / "Provider.py": "value = 'a'",
+        caller: "from local.Provider import value\nx: int = value",
+    }
+    results = validate_directory(
+        files,
+        output_root=None if mode == "implicit-root" else output,
+        use_mypy_daemon=True if mode == "option" else None,
+    )
+    assert not results[caller].ok
+    assert "Incompatible types" in results[caller].mypy_errors[0]
+
+
+def test_ambiguous_bare_import_cannot_certify_callers(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    caller, clean = Path("Caller.py"), Path("Other.py")
+    files = {
+        Path("a/Provider.py"): "value = 'a'",
+        Path("b/Provider.py"): "value = 1",
+        caller: "from Provider import value\nx: int = value",
+        clean: "x = 1",
+    }
+    results = validate_directory(files, use_mypy_daemon=False)
+    assert results[caller].incomplete
+    assert "ambiguous import" in " ".join(results[caller].mypy_errors)
+    assert results[clean].ok
 
 
 def test_temporary_validation_paths_normalize_parents_and_detect_aliases(tmp_path, monkeypatch):

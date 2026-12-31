@@ -12,6 +12,7 @@ from collections import deque
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import Literal, TypeVar, cast
 
@@ -22,7 +23,7 @@ from j2py.analyze.symbols import FileSymbols, extract_symbols
 from j2py.config.loader import TranslationConfig
 from j2py.llm.review import LlmReviewFinding
 from j2py.parse.java_ast import ParsedFile, parse_file
-from j2py.state import StateEntry, output_key, sha256_file, source_key
+from j2py.state import StateEntry, output_key, safe_output, source_key
 from j2py.translate.diagnostics import TranslationDiagnostic, TranslationDiagnostics
 from j2py.validate.checks import (
     ValidationResult,
@@ -64,6 +65,9 @@ class TranslationResult:
     llm_review_error: str | None = None
     skipped: bool = False
     input_fingerprint: str | None = None
+    source_sha256: str | None = None
+    source_loc: int | None = None
+    validation_context: str | None = None
 
 
 @dataclass
@@ -478,11 +482,23 @@ def _surface_confidence(
 
 
 def _retained_checker_errors(
-    tool: str, errors: list[str], passed: bool, skipped: str | None
+    tool: str, current: list[str], previous: list[str], passed: bool, skipped: str | None
 ) -> list[str]:
-    if errors or passed or skipped is not None:
-        return errors
-    return [f"{tool} previously failed without usable diagnostics"]
+    if not previous and not passed and skipped is None:
+        previous = [f"{tool} previously failed without usable diagnostics"]
+    return [*current, *(error for error in previous if error not in current)]
+
+
+def _validation_context(outputs: dict[Path, TranslationResult], output_root: Path) -> str:
+    """Identify the full set of types visible to mypy, including reviewed edits."""
+    from j2py.translate.runtime import runtime_module_source
+
+    modules = sorted(
+        (output_key(path, output_root), hashlib.sha256(r.python_source.encode()).hexdigest())
+        for path, r in outputs.items()
+    )
+    runtime = hashlib.sha256(runtime_module_source().encode()).hexdigest()
+    return hashlib.sha256(json.dumps((runtime, modules)).encode()).hexdigest()
 
 
 def _refresh_result_validation(
@@ -504,7 +520,7 @@ def _refresh_result_validation(
         and previous.output_path == output_key(validation.path, output_root)
         and previous.output_sha256
         == hashlib.sha256(result.python_source.encode("utf-8")).hexdigest()
-        and previous.sha256 == sha256_file(result.source_path)
+        and previous.sha256 == result.source_sha256
     ):
         checks = previous.evidence.get("validation")
         if checks:
@@ -512,11 +528,19 @@ def _refresh_result_validation(
     if old is not None and old.syntax_ok:
         if validation.ruff_skipped_reason == "unavailable":
             validation.ruff_errors = _retained_checker_errors(
-                "ruff", old.ruff_errors, old.ruff_ok, old.ruff_skipped_reason
+                "ruff",
+                validation.ruff_errors,
+                old.ruff_errors,
+                old.ruff_ok,
+                old.ruff_skipped_reason,
             )
         if validation.mypy_skipped_reason == "unavailable":
             validation.mypy_errors = _retained_checker_errors(
-                "mypy", old.mypy_errors, old.mypy_ok, old.mypy_skipped_reason
+                "mypy",
+                validation.mypy_errors,
+                old.mypy_errors,
+                old.mypy_ok,
+                old.mypy_skipped_reason,
             )
     result.validation = validation
     if result.diagnostics is None:
@@ -627,7 +651,9 @@ def translate_directory(
     # Only persist a digest. Configuration may include private endpoint details.
     inputs = (
         __version__,
+        _translator_fingerprint(Path(__file__).parent),
         _config_fingerprint(cfg),
+        WIRING_METADATA_SCHEMA_VERSION if cfg.emit_wiring_metadata else None,
         use_llm,
         effective_model,
         effective_provider,
@@ -675,6 +701,7 @@ def translate_directory(
                 output_root=output_root,
                 symbols_by_path=symbols_by_path,
                 graph=graph,
+                parsed_by_path=parsed_by_path,
                 previous=previous_state,
                 fingerprint=fingerprint,
             )
@@ -702,20 +729,34 @@ def translate_directory(
             llm_semaphore=llm_semaphore,
         )
 
+    # A watch edit can arrive during translation. Pin the state to the snapshot
+    # used for this batch so the next pass still notices the edit.
+    for result in results:
+        result.input_fingerprint = fingerprint
+        snapshot = parsed_by_path[result.source_path]
+        result.source_sha256 = snapshot.source_sha256
+        result.source_loc = len(snapshot.source.splitlines())
+
     if validate:
         outputs = {r.output_path: r for r in results if r.output_path is not None}
-        targets = {
-            path: r
-            for path, r in outputs.items()
-            if not r.skipped
-            or (r.validation is not None and skip_entries[r.source_path].needs_validation_refresh)
-        }
+        # A helper-only update or a reviewed edit can change a caller's type
+        # checks without changing the Java or requiring another translation.
+        context = _validation_context(outputs, output_root) if validation_tier == "full" else None
+        targets = {}
+        for path, result in outputs.items():
+            result.validation_context = context
+            if not result.skipped or (
+                result.validation is not None
+                and skip_entries[result.source_path].needs_validation_refresh(context)
+            ):
+                targets[path] = result
         # A full check needs the same import context as a clean translation.
         # With --ignore-missing-imports, an omitted sibling can silently turn
         # its return type into Any. Only targets receive new evidence.
         staged = outputs if targets and validation_tier == "full" else targets
         validation_results = validate_directory(
             {path: r.python_source for path, r in staged.items()},
+            output_root=output_root,
             tier=validation_tier,
             use_mypy_daemon=effective_validation_use_mypy_daemon,
         )
@@ -729,18 +770,13 @@ def translate_directory(
         for path, result in targets.items():
             checks = validation_results[path]
             if checks.syntax_ok and str(result.source_path) in blocked:
-                checks.incomplete = True
-                checks.mypy_ok = False
-                checks.mypy_errors.append(f"{path}: mypy validation incomplete (dependency syntax)")
+                checks.block_dependency()
             _refresh_result_validation(
                 result,
                 checks,
                 previous=previous_state.get(source_key(result.source_path, source_root)),
                 output_root=output_root,
             )
-
-    for result in results:
-        result.input_fingerprint = fingerprint
 
     graph_warnings = [str(warning.message) for warning in caught]
     parse_warnings = [
@@ -938,6 +974,7 @@ def _incremental_skip_entries(
     output_root: Path,
     symbols_by_path: dict[Path, FileSymbols],
     graph: nx.DiGraph,
+    parsed_by_path: dict[Path, ParsedFile],
     previous: dict[str, StateEntry],
     fingerprint: str,
 ) -> dict[Path, StateEntry]:
@@ -950,10 +987,12 @@ def _incremental_skip_entries(
             entry is None
             or not entry.evidence
             or entry.input_fingerprint != fingerprint
+            or entry.output_path != output_key(output_path, output_root)
+            or not safe_output(output_path, output_root)
             or not output_path.exists()
         ):
             continue
-        if entry.sha256 == sha256_file(path):
+        if entry.sha256 == parsed_by_path[path].source_sha256:
             unchanged[path] = entry
     changed = set(java_files) - set(unchanged)
     invalidated = set(changed)
@@ -1107,6 +1146,25 @@ def _structural_summary(verification: StructuralVerificationResult | None) -> st
     if verification.ok:
         return "Structural verification passed."
     return "\n".join(verification.errors)
+
+
+@cache
+def _translator_fingerprint(root: Path) -> str:
+    """Identify the loaded build's rules once per process, including editable installs."""
+    from j2py.state import sha256_file
+
+    sources = [root / "pipeline.py", root / "framework.py"]
+    for package in ("analyze", "config", "framework_plugins", "parse", "translate"):
+        sources.extend((root / package).rglob("*.py"))
+    # Only the copied implementation has a separate digest. The package
+    # initializer also defines import lines that get written into callers.
+    helper = root / "translate" / "runtime" / "j2py_runtime.py"
+    entries = sorted(
+        (source.relative_to(root).as_posix(), sha256_file(source))
+        for source in sources
+        if source != helper and not source.is_symlink() and source.is_file()
+    )
+    return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
 
 
 def _config_fingerprint(cfg: TranslationConfig) -> str:

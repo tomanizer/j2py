@@ -8,14 +8,30 @@ from typing import TypeAlias
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.diagnostics import TranslationContext
-from j2py.translate.expr.access import _checked_read
+from j2py.translate.expr.access import (
+    _checked_read,
+    _is_value_operand,
+    _runtime_helper_name,
+    _unbox_argument,
+    _widen_integral,
+)
 from j2py.translate.expr.types import infer_expression_py_type
 from j2py.translate.java_types import (
+    FLOATING_MATH_METHODS,
+    INTEGRAL_TEXT_FORMATS,
+    declares_hash_code,
     is_integral_java_type,
+    is_objects_hash_call,
+    is_type_parameter,
     java_expression_type,
     java_integral_width,
     java_type_simple_name,
+    java_type_width,
+    math_round_return_type,
+    reference_type_name,
+    resolved_reference_type,
 )
+from j2py.translate.node_utils import ternary_expression_operands, unwrap_parens
 from j2py.translate.rules.literals import normalize_java_format_literal_expr
 from j2py.translate.rules.naming import _receiver_simple_name
 from j2py.translate.rules.types import is_list_like_type
@@ -47,8 +63,62 @@ def translate_known_static_method_invocation(
     arg_nodes: list[JavaNode],
     args: list[str],
     ctx: TranslationContext,
+    reference_arg_type: str | None = None,
 ) -> str | None:
     receiver = _receiver_simple_name(raw_receiver)
+    conversion = INTEGRAL_TEXT_FORMATS.get((f"java.lang.{receiver}", method_name))
+    if receiver in {"String", "Character"} or conversion is not None:
+        target = node.child_by_field("object")
+        owner = resolved_reference_type(target, ctx) if target is not None else None
+        if (owner or reference_type_name(raw_receiver, ctx)) != f"java.lang.{receiver}":
+            return None
+    if conversion is not None and len(args) == 1:
+        bits, spec = conversion
+        primitive = java_expression_type(arg_nodes[0], ctx) if arg_nodes else reference_arg_type
+        if spec == "d" and primitive in {"byte", "short", "int", "long"}:
+            return f"str({args[0]})"
+        if spec == "c" and primitive == "char":
+            return f"str({args[0]})"
+        return _checked_read(node, "_j2py_int_text", [args[0], str(bits), repr(spec)], ctx)
+    if receiver == "String" and method_name == "valueOf" and len(args) == 1:
+        argument_type = (
+            resolved_reference_type(arg_nodes[0], ctx) if arg_nodes else reference_arg_type
+        )
+        # A bare null and a conditional containing only nulls select char[].
+        if "".join((argument_type or "").split()) == "char[]" or (
+            arg_nodes and _only_null_branches(arg_nodes[0])
+        ):
+            args = [_checked_read(node, "_j2py_unbox", [args[0]], ctx)]
+        elif arg_nodes:
+            operand = unwrap_parens(arg_nodes[0])
+            source = ctx.stream_element_types.get(operand.text)
+            if source and "".join(source.split()).endswith("[]"):
+                # An array passed as Object uses identity, never its contents.
+                ctx.diagnostics.record(
+                    operand,
+                    supported=False,
+                    reason="String.valueOf(Object) needs JVM array identity",
+                )
+                ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_value")
+                return f"_j2py_string_value({args[0]}, array_as_object=True)"
+    if len(args) == 1 and receiver in {"Integer", "Long", "Double"}:
+        argument_type = java_expression_type(arg_nodes[0], ctx) if arg_nodes else reference_arg_type
+        boxed = (argument_type or "").removeprefix("java.lang.")
+        narrow = boxed in {"Byte", "Short", "Character", "Integer"}
+        if (receiver == "Integer" and narrow and method_name == "valueOf") or (
+            receiver == "Long"
+            and (narrow or boxed == "Long")
+            and method_name in {"valueOf", "hashCode"}
+        ):
+            args = [_unbox_argument(node, args[0], argument_type, ctx)]
+        elif not arg_nodes:
+            # String parsing is a different overload, with its own syntax,
+            # ranges and exceptions. Do not treat it as primitive unboxing.
+            return None
+    if receiver == "Math":
+        return _translate_math_static_call(
+            node, method_name, arg_nodes, args, ctx, reference_arg_type
+        )
     translator = _STATIC_CALL_TRANSLATORS.get(receiver)
     if translator is None:
         return None
@@ -63,6 +133,116 @@ _UTF16_CALLS = {
 }
 
 
+def _only_null_branches(node: JavaNode) -> bool:
+    node = unwrap_parens(node)
+    if node.type != "ternary_expression":
+        return node.type == "null_literal"
+    parts = ternary_expression_operands(node)
+    return parts is not None and all(_only_null_branches(branch) for branch in parts[1:])
+
+
+def _hash_operand_type(value: JavaNode, ctx: TranslationContext) -> str | None:
+    """Recover the promoted width before Objects.hashCode boxes a numeric expression."""
+    value = unwrap_parens(value)
+    result = resolved_reference_type(value, ctx)
+    if result is not None:
+        return result
+    if value.type == "binary_expression":
+        width = java_integral_width(value, ctx)
+        if width:
+            return "long" if width == 64 else "int"
+        op = value.child_by_field("operator")
+        left, right = value.child_by_field("left"), value.child_by_field("right")
+        if not left or not right or not op or op.text not in {"+", "-", "*", "/", "%"}:
+            return None
+    elif value.type == "ternary_expression" and (parts := ternary_expression_operands(value)):
+        left, right = parts[1:]
+    else:
+        return None
+    types = {_hash_operand_type(branch, ctx) for branch in (left, right)}
+    if types <= {"byte", "short", "char", "int", "long", "float", "double"}:
+        for promoted in ("double", "float", "long"):
+            if promoted in types:
+                return promoted
+        return "int"
+    return None
+
+
+def _translate_value_hash(
+    node: JavaNode,
+    value: JavaNode,
+    expression: str,
+    ctx: TranslationContext,
+    *,
+    nullable: bool,
+) -> str | None:
+    """Resolve a direct virtual call or Objects.hashCode's nullable dispatch."""
+    value = unwrap_parens(value)
+    java_type = _hash_operand_type(value, ctx)
+    if value.type == "null_literal" or java_type == "java.lang.String":
+        if nullable:
+            helper = _runtime_helper_name("_j2py_string_hash", ctx)
+            return f"{helper}({expression}, nullable=True)"
+        return _checked_read(node, "_j2py_string_hash", [expression], ctx)
+
+    if value.type == "field_access" and expression in {"True", "False"}:
+        return "1231" if expression == "True" else "1237"
+
+    if value.type in {"this", "super"}:
+        java_type = ctx.containing_class_name
+    declared = declares_hash_code(java_type, 0, ctx, start_at_super=value.type == "super")
+    if declared and not nullable:
+        return None
+    if (
+        (declared is False and java_type not in {"Object", "java.lang.Object"})
+        or (java_type and java_type.endswith("[]"))
+        or java_type in {"float", "double", "java.lang.Float", "java.lang.Double"}
+    ):
+        ctx.diagnostics.record(node, supported=False, reason="hashCode requires a Java adapter")
+        return None
+    if nullable and java_type in {"Object", "java.lang.Object"}:
+        ctx.diagnostics.record(
+            node, supported=False, reason="Objects.hashCode requires a known Java value type"
+        )
+        # Preserve an existing Objects adapter for an explicitly erased argument.
+        return None
+
+    kind = ""
+    if java_type in {
+        "byte",
+        "short",
+        "int",
+        "java.lang.Byte",
+        "java.lang.Short",
+        "java.lang.Integer",
+    }:
+        kind = "int"
+    elif java_type in {"long", "java.lang.Long"}:
+        kind = "long"
+    elif java_type == "java.math.BigInteger":
+        kind = "bigint"
+    elif java_type:
+        raw = java_type.partition("<")[0]
+        if reference_type_name(raw, ctx) in {
+            "java.util.List",
+            "java.util.ArrayList",
+            "java.util.LinkedList",
+            "java.util.Vector",
+        }:
+            kind = "list"
+    if not declared and kind not in {"int", "long", "bigint"}:
+        ctx.diagnostics.warn(node, reason="verify runtime hashCode dispatch and erased Java types")
+    args = [expression]
+    if kind:
+        args.append(f"kind={kind!r}")
+    if not ctx.cfg.snake_case_methods:
+        args.append("snake_case=False")
+    if nullable:
+        helper = _runtime_helper_name("_j2py_hash_code", ctx)
+        return f"{helper}({', '.join(args)}, nullable=True)"
+    return _checked_read(node, "_j2py_hash_code", args, ctx)
+
+
 def translate_jdk_instance_method_invocation(
     node: JavaNode,
     *,
@@ -75,6 +255,14 @@ def translate_jdk_instance_method_invocation(
     args: str,
     ctx: TranslationContext,
 ) -> str | None:
+    if method_name == "getClass" and not arg_nodes and _is_value_operand(node):
+        # super.getClass() still observes this object's most-derived runtime class.
+        target = "self" if receiver_nodes[0].type == "super" else receiver
+        return _checked_read(node, "_j2py_get_class", [target], ctx)
+    if method_name == "toString" and not arg_nodes and _is_value_operand(node):
+        return _checked_read(node, "_j2py_to_string", [receiver], ctx)
+    if method_name == "hashCode" and not arg_nodes and receiver_nodes:
+        return _translate_value_hash(node, receiver_nodes[0], receiver, ctx, nullable=False)
     if receiver_nodes and method_name in _UTF16_CALLS:
         helper, arities = _UTF16_CALLS[method_name]
         if len(arg_nodes) in arities:
@@ -123,13 +311,93 @@ def _is_spread_parameter_arg(node: JavaNode, ctx: TranslationContext) -> bool:
     return node.type == "identifier" and node.text in ctx.spread_param_names
 
 
+def _floating_math_mapper(
+    node: JavaNode,
+    method: str,
+    argument: str,
+    java_type: str | None,
+    width: int | None,
+    ctx: TranslationContext,
+) -> str | None:
+    """Choose the Java overload before Python erases the argument width."""
+    source = (java_type or "").removeprefix("java.lang.")
+    if not width and source not in {"float", "Float", "double", "Double"}:
+        return None
+    if source in {"Byte", "Short", "Integer", "Long", "Float", "Double", "Character"}:
+        argument = _unbox_argument(node, argument, java_type, ctx)
+    elif source == "char":
+        argument = f"ord({argument})"
+    helper = f"_j2py_{method}"
+    ctx.diagnostics.imports.need_line(f"from j2py_runtime import {helper}")
+    if method == "round":
+        # Even a long selects round(float), which saturates at the int limits.
+        if width:
+            argument = _widen_integral(argument, "float", ctx)
+        bits = 64 if math_round_return_type(source) == "long" else 32
+        return f"{helper}({argument}, {bits})"
+    if width:
+        argument = _widen_integral(argument, "double", ctx)
+    return f"{helper}({argument})"
+
+
 def _translate_math_static_call(
     node: JavaNode,
     method_name: str,
     arg_nodes: list[JavaNode],
     args: list[str],
     ctx: TranslationContext,
+    reference_arg_type: str | None,
 ) -> str | None:
+    # Both method references and forwarding lambdas can supply the stream
+    # element directly, without translating an argument AST.
+    width = java_type_width(reference_arg_type) if reference_arg_type else None
+    if method_name in FLOATING_MATH_METHODS and len(args) == 1:
+        if not arg_nodes:
+            return _floating_math_mapper(node, method_name, args[0], reference_arg_type, width, ctx)
+        if ctx.expression_aliases:
+            # A lambda may pass an expression or a captured value, whose
+            # Java type is independent of the stream element's type.
+            value = arg_nodes[0]
+            source = java_expression_type(value, ctx)
+            width = java_integral_width(value, ctx)
+            if not source and not width and method_name != "round":
+                # These calls take double only, even after a preceding map
+                # has erased the element type. Unbox computed values too.
+                args = [_unbox_argument(node, args[0], source, ctx)]
+                source = "double"
+            mapped = _floating_math_mapper(node, method_name, args[0], source, width, ctx)
+            if mapped is not None:
+                return mapped
+            ctx.diagnostics.record(
+                value, supported=False, reason=f"Math.{method_name} mapper type unresolved"
+            )
+            ctx.diagnostics.imports.need_todo_sentinel()
+            return f"__j2py_todo__({node.text!r})"
+    if not arg_nodes and len(args) == 1:
+        if (
+            method_name == "abs"
+            and not width
+            and java_type_simple_name(reference_arg_type or "") not in {"Float", "Double"}
+        ):
+            return None
+        if method_name in {"incrementExact", "decrementExact", "negateExact"} and not width:
+            return None
+        args = [_unbox_argument(node, args[0], reference_arg_type, ctx)]
+    elif len(arg_nodes) == 1:
+        argument = arg_nodes[0]
+        argument_type = java_expression_type(argument, ctx)
+        # A composed mapper still has an argument AST. Use its arithmetic
+        # width, which may differ from the element's after numeric promotion.
+        if method_name == "abs" and any(
+            name.text in ctx.expression_aliases for name in argument.find_all("identifier")
+        ):
+            width = java_integral_width(argument, ctx)
+        if width or argument_type in {"Character", "java.lang.Character"}:
+            args = [_unbox_argument(node, args[0], argument_type, ctx)]
+    if method_name == "abs" and width:
+        # The minimum signed value has no positive counterpart.
+        ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_signed")
+        return f"_j2py_signed(abs({args[0]}), {width})"
     exact = {"addExact": "+", "subtractExact": "-", "multiplyExact": "*"}
     expression = None
     if method_name in exact and len(args) == 2:
@@ -142,7 +410,9 @@ def _translate_math_static_call(
             "toIntExact": args[0],
         }.get(method_name)
     if expression is not None:
-        widths = [java_integral_width(arg, ctx) for arg in arg_nodes]
+        widths = (
+            [width] if reference_arg_type else [java_integral_width(arg, ctx) for arg in arg_nodes]
+        )
         if method_name == "toIntExact":
             widths = [32]
         if widths and None not in widths:
@@ -152,6 +422,8 @@ def _translate_math_static_call(
             )
             ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_signed")
             return f"_j2py_signed({expression}, {bits}, checked=True)"
+        if not arg_nodes:
+            return None
         ctx.diagnostics.warn(node, reason=f"Math.{method_name} overflow width unresolved")
         return f"({expression})"
     return _translate_math_call(node, method_name, args, ctx)
@@ -164,6 +436,8 @@ def _translate_integer_static_call(
     args: list[str],
     ctx: TranslationContext,
 ) -> str | None:
+    if method_name == "compare" and len(args) == 2 and ctx.expression_aliases:
+        return _checked_read(node, "_j2py_integer_compare", args, ctx)
     return _translate_integer_call(method_name, args, ctx)
 
 
@@ -176,8 +450,6 @@ def _translate_character_static_call(
 ) -> str | None:
     if method_name == "valueOf" and len(args) == 1:
         return args[0]
-    if method_name == "toString" and len(args) == 1:
-        return f"str({args[0]})"
     case_conversion = _translate_character_case_conversion(method_name, arg_nodes, args, ctx)
     if case_conversion is not None:
         return case_conversion
@@ -224,19 +496,34 @@ def _translate_string_static_call(
     ctx: TranslationContext,
 ) -> str | None:
     if method_name == "valueOf" and len(args) == 1:
-        ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_value")
-        return f"_j2py_string_value({args[0]})"
+        return f"{_runtime_helper_name('_j2py_string_value', ctx)}({args[0]})"
     if method_name == "format" and args:
         format_args = args[1:] if arg_nodes and _is_locale_argument(arg_nodes[0]) else args
         format_arg_nodes = (
             arg_nodes[1:] if arg_nodes and _is_locale_argument(arg_nodes[0]) else arg_nodes
         )
+        if len(format_args) == 2 and format_args[0] == '"%s"':
+            argument = resolved_reference_type(format_arg_nodes[1], ctx)
+            if argument in {"java.lang.String", "java.lang.String[]"}:
+                helper = (
+                    "_j2py_format_first"
+                    if argument == "java.lang.String[]"
+                    else "_j2py_string_value"
+                )
+                return f"{_runtime_helper_name(helper, ctx)}({format_args[1]})"
         return translate_string_format(format_args, arg_nodes=format_arg_nodes, ctx=ctx)
     if method_name == "join" and len(args) >= 2:
-        if len(args) == 2:
-            ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_string_join")
-            return f"_j2py_string_join({args[0]}, {args[1]})"
-        return f"{args[0]}.join([{', '.join(args[1:])}])"
+        # A single String is one vararg, even when null. A null array is an error.
+        element_type = resolved_reference_type(arg_nodes[1], ctx)
+        single = element_type in {
+            "java.lang.String",
+            "java.lang.CharSequence",
+            "java.lang.StringBuilder",
+        }
+        if element_type in {"CharSequence", "StringBuilder"}:
+            single = element_type not in ctx.name_resolver.bindings.declared_classes
+        elements = f"[{', '.join(args[1:])}]" if len(args) > 2 or single else args[1]
+        return _checked_read(node, "_j2py_string_join", [args[0], elements], ctx)
     return None
 
 
@@ -306,6 +593,8 @@ def _translate_objects_static_call(
     args: list[str],
     ctx: TranslationContext,
 ) -> str | None:
+    if method_name == "hashCode" and len(arg_nodes) == 1 and is_objects_hash_call(node, ctx):
+        return _translate_value_hash(node, arg_nodes[0], args[0], ctx, nullable=True)
     return _translate_objects_call(method_name, arg_nodes, args)
 
 
@@ -345,6 +634,56 @@ def _simple_instance_translator(
         return template.format(receiver=receiver, args=args)
 
     return translate
+
+
+def _translate_is_empty_call(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    if arg_nodes or not receiver_nodes:
+        return None
+    target = unwrap_parens(receiver_nodes[0])
+    if target.type in {"this", "super"}:
+        return None
+    # Leave known project methods to normal dispatch. For ambiguous receivers
+    # the runtime checks for a project method before using the value's length.
+    java_type = java_expression_type(target, ctx)
+    if java_type and java_type != "var" and target.type != "string_literal":
+        raw = java_type.partition("<")[0].strip()
+        bindings = ctx.name_resolver.bindings
+        if raw in bindings.compilation_unit_types or raw in ctx.nested_class_names:
+            return None
+        # A nested type shadows a JDK name only inside its enclosing class.
+        if nested := bindings.file_type_paths.get(raw):
+            enclosing = nested.rpartition(".")[0]
+            owner = ctx.containing_class_name or ""
+            scope = bindings.file_type_paths.get(owner, owner)
+            if scope == enclosing or scope.startswith(f"{enclosing}."):
+                return None
+        imported = bindings.imported_types.get(raw)
+        qualified = (imported.java_name if imported else None) or raw
+        mapped = ctx.cfg.collection_map.get(raw) or ctx.cfg.type_map.get(raw)
+        if (
+            "." in qualified
+            and not qualified.startswith(("java.lang.", "java.util."))
+            and mapped not in {"str", "list", "set", "dict", "tuple", "collections.deque"}
+        ):
+            return None
+    elif (
+        raw_receiver in ctx.declared_type_method_return_types
+        or infer_expression_py_type(target, ctx) in ctx.declared_type_method_return_types
+    ):
+        return None
+    operands = [receiver]
+    if not ctx.cfg.snake_case_methods:
+        operands.append("snake_case=False")
+    return _checked_read(node, "_j2py_is_empty", operands, ctx)
 
 
 def _translate_contains_call(
@@ -546,6 +885,13 @@ def _translate_index_of_call(
     args: str,
     ctx: TranslationContext,
 ) -> str | None:
+    if (
+        receiver_nodes
+        and receiver_nodes[0].text in ctx.expression_aliases
+        and java_expression_type(receiver_nodes[0], ctx) in {"String", "java.lang.String"}
+        and len(arg_expressions) in {1, 2}
+    ):
+        return _checked_read(node, "_j2py_index_of", [receiver, *arg_expressions], ctx)
     if args and not raw_receiver.split(".")[-1][:1].isupper():
         return f"{receiver}.find({args})"
     return None
@@ -620,6 +966,14 @@ def _translate_to_upper_case_call(
     return _translate_case_conversion_call(node, receiver, "upper", arg_nodes, ctx)
 
 
+def _erased_comparable(target: JavaNode, java_type: str, ctx: TranslationContext) -> bool:
+    """A Comparable parameter can hold either a Java string or a project instance."""
+    raw = java_type.partition("<")[0].strip()
+    if reference_type_name(raw, ctx) == "java.lang.Comparable":
+        return True
+    return is_type_parameter(target, raw)
+
+
 def _translate_compare_to_call(
     node: JavaNode,
     receiver: str,
@@ -630,9 +984,40 @@ def _translate_compare_to_call(
     args: str,
     ctx: TranslationContext,
 ) -> str | None:
-    if args:
-        return f"({receiver} > {args}) - ({receiver} < {args})"
-    return None
+    if len(arg_expressions) != 1 or not receiver_nodes:
+        return None
+    target = receiver_nodes[0]
+    java_type = resolved_reference_type(target, ctx)
+    if java_type in {"java.lang.String", "java.lang.Character"}:
+        # A Java Character is exactly one UTF-16 code unit, including lone surrogates.
+        return _checked_read(node, "_j2py_utf16_compare", [receiver, *arg_expressions], ctx)
+    if java_type in {
+        "java.lang.Byte",
+        "java.lang.Short",
+        "java.lang.Integer",
+        "java.lang.Long",
+        "java.lang.Float",
+        "java.lang.Double",
+        "java.lang.Boolean",
+        "java.math.BigDecimal",
+        "java.math.BigInteger",
+    }:
+        # Preserve the numeric comparison while evaluating computed operands once.
+        return f"(lambda a, b: (a > b) - (a < b))({receiver}, {args})"
+    unresolved = java_type in {None, "var"} and target.type not in {"this", "super"}
+    if unresolved:
+        ctx.diagnostics.record(node, supported=False, reason="unresolved compareTo receiver type")
+    elif java_type and _erased_comparable(target, java_type, ctx):
+        ctx.diagnostics.warn(
+            node, reason="verify erased Comparable dispatch and numeric wrapper width"
+        )
+    else:
+        # A project class may define any ordering. Use its translated method.
+        return None
+    operands = [receiver, *arg_expressions]
+    if not ctx.cfg.snake_case_methods:
+        operands.append("snake_case=False")
+    return _checked_read(node, "_j2py_compare_to", operands, ctx)
 
 
 def _translate_math_call(
@@ -664,7 +1049,12 @@ def _translate_integer_call(
     ctx: TranslationContext,
 ) -> str | None:
     if method_name == "compare" and len(args) == 2:
-        return f"({args[0]} > {args[1]}) - ({args[0]} < {args[1]})"
+        if all(arg.isidentifier() for arg in args):
+            # A method invocation binds as one operand, including under unary minus.
+            return f"(({args[0]} > {args[1]}) - ({args[0]} < {args[1]}))"
+        # Keep each conditional grouped and evaluate each key only once.
+        ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_integer_compare")
+        return f"_j2py_integer_compare({args[0]}, {args[1]})"
     if method_name == "parseInt" and len(args) in {1, 2}:
         return f"int({', '.join(args)})"
     if method_name == "valueOf" and len(args) in {1, 2}:
@@ -672,12 +1062,6 @@ def _translate_integer_call(
     if method_name == "decode" and len(args) == 1:
         ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_decode_int")
         return f"_j2py_decode_int({args[0]})"
-    if method_name == "toString" and len(args) == 1:
-        return f"str({args[0]})"
-    if method_name == "toBinaryString" and len(args) == 1:
-        return f"format({args[0]}, 'b')"
-    if method_name == "toHexString" and len(args) == 1:
-        return f"format({args[0]}, 'x')"
     return None
 
 
@@ -915,7 +1299,6 @@ _STATIC_CALL_TRANSLATORS: dict[str, StaticCallTranslator] = {
     "EnumSet": _translate_enum_set_static_call,
     "Integer": _translate_integer_static_call,
     "Long": _translate_long_static_call,
-    "Math": _translate_math_static_call,
     "Objects": _translate_objects_static_call,
     "Optional": _translate_optional_static_call,
     "Preconditions": _translate_preconditions_static_call,
@@ -937,9 +1320,8 @@ _INSTANCE_CALL_TRANSLATORS: dict[str, InstanceCallTranslator] = {
         "{receiver}.lower() == ({args}).lower()",
         arg_count=1,
     ),
-    "hashCode": _simple_instance_translator("hash({receiver})", require_no_args=True),
     "indexOf": _translate_index_of_call,
-    "isEmpty": _simple_instance_translator("not {receiver}", require_no_args=True),
+    "isEmpty": _translate_is_empty_call,
     "length": _simple_instance_translator("len({receiver})", require_no_args=True),
     "size": _simple_instance_translator("len({receiver})", require_no_args=True),
     "startsWith": _simple_instance_translator(

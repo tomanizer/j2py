@@ -9,6 +9,7 @@ from j2py.validate.checks import validate_source
 from tests.translate.skeleton.helpers import (
     CFG,
     FIXTURES,
+    assert_module_executes,
     assert_valid_python,
     translate_source,
     translate_source_with_diagnostics,
@@ -575,8 +576,7 @@ def test_enum_constant_class_body_runs_at_runtime() -> None:
     parsed = parse_file(FIXTURES / "corpus" / "constructs" / "EnumConstantClassBody.java")
     result = translate_skeleton_with_diagnostics(parsed, extract_symbols(parsed), CFG)
 
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<translated>", "exec"), namespace)
+    namespace = assert_module_executes(result.source)
     enum_cls = namespace["EnumConstantClassBody"]
     assert enum_cls.EXPLICIT.was_evicted() is False
     assert enum_cls.REPLACED.was_evicted() is False
@@ -601,8 +601,7 @@ def test_enum_constant_class_body_dispatches_method_arguments() -> None:
     assert result.coverage == 1.0
     assert "def score(self, base: int)" in result.source
     assert "return body_cls.score(self, base)" in result.source
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<translated>", "exec"), namespace)
+    namespace = assert_module_executes(result.source)
     assert namespace["Scored"].HIGH.score(5) == 15
 
 
@@ -627,8 +626,7 @@ def test_enum_constant_class_body_synthesizes_interface_method_dispatcher() -> N
     assert result.coverage == 1.0
     assert "def matches(self, value: str)" in result.source
     assert "return body_cls.matches(self, value)" in result.source
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<translated>", "exec"), namespace)
+    namespace = assert_module_executes(result.source)
     assert namespace["Token"].LETTER.matches("a") is True
     assert namespace["Token"].LETTER.matches("b") is False
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -52,7 +53,9 @@ def resolve_llm_options(
     return provider, effective_model
 
 
-def load_config(config: list[Path], auto_root: Path | None = None) -> TranslationConfig:
+def load_config(
+    config: list[Path], auto_root: Path | None = None, *, json_output: bool = False
+) -> TranslationConfig:
     from j2py.config.loader import ConfigError, ConfigLoader
 
     loader = ConfigLoader().add_defaults()
@@ -64,5 +67,8 @@ def load_config(config: list[Path], auto_root: Path | None = None) -> Translatio
             loader.add_auto_discovered(auto_root)
         return loader.build()
     except ConfigError as exc:
-        console.print(f"[red]{exc}[/red]")
+        if json_output:
+            typer.echo(json.dumps({"error": str(exc)}))
+        else:
+            console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=2) from exc

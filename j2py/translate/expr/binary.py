@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import ast
+
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.expr.access import _checked_read, _unbox_argument, _widen_integral
 from j2py.translate.expr.assignments import (
     _ASSIGN_OR_UPDATE,
     _conditional_value,
@@ -13,16 +16,22 @@ from j2py.translate.expr.assignments import (
 from j2py.translate.expr.facade import _ordered_expressions, _save_before, translate_expression
 from j2py.translate.expr.types import _expression_py_type
 from j2py.translate.java_types import (
+    is_type_parameter,
     java_expression_type,
     java_integral_width,
     java_type_simple_name,
+    reference_type_name,
+    resolved_reference_type,
 )
-from j2py.translate.node_utils import unwrap_parens
+from j2py.translate.node_utils import is_get_class_call, unwrap_parens
 from j2py.translate.rules.literals import java_string_literal_value
 from j2py.translate.rules.naming import translate_field_name
+from j2py.translate.rules.types import translate_type
 
 
-def _translate_binary_expression(node: JavaNode, ctx: TranslationContext) -> str:
+def _translate_binary_expression(
+    node: JavaNode, ctx: TranslationContext, *, return_indent: str | None = None
+) -> str:
     f_string = _translate_string_concat(node, ctx)
     if f_string is not None:
         return f_string
@@ -30,6 +39,10 @@ def _translate_binary_expression(node: JavaNode, ctx: TranslationContext) -> str
     if parts is not None:
         left_node, operator_node, right_node = parts
         operator_text = operator_node.text
+        if operator_text in {"==", "!="}:
+            test = _translate_class_comparison(node, left_node, right_node, operator_text, ctx)
+            if test is not None:
+                return test
         if operator_text in {"/", "%"}:
             return _translate_division(node, left_node, right_node, operator_text, ctx)
         if operator_text == ">>>":
@@ -56,10 +69,17 @@ def _translate_binary_expression(node: JavaNode, ctx: TranslationContext) -> str
         )
         if null_comparison is not None:
             return null_comparison
+        if binary_operator in {"==", "!="} and any(
+            unwrap_parens(side).type == "this" for side in (left_node, right_node)
+        ):
+            binary_operator = "is" if binary_operator == "==" else "is not"
         left = _translate_binary_operand(left_node, operator_text, ctx, is_right=False)
         before_right = len(ctx.hoisted_pre_stmts)
         right = _translate_binary_operand(right_node, operator_text, ctx, is_right=True)
         after_right = len(ctx.hoisted_pre_stmts)
+        if operator_text in _COMPARISON_OPERATORS:
+            left = _promote_comparison_operand(left_node, left, right_node, ctx)
+            right = _promote_comparison_operand(right_node, right, left_node, ctx)
         if after_right > before_right:
             if operator_text == "&&":
                 return _conditional_value(ctx, left, right, "False", before_right, after_right)
@@ -67,6 +87,13 @@ def _translate_binary_expression(node: JavaNode, ctx: TranslationContext) -> str
                 return _conditional_value(ctx, left, "True", right, before_right, before_right)
             left = _save_before(left, ctx, before_right)
         expression = f"{left} {binary_operator} {right}"
+        if (
+            return_indent is not None
+            and operator_text in {"&&", "||"}
+            and len(f"{return_indent}return {expression}") > 88
+        ):
+            pad = return_indent + "    "
+            return f"(\n{pad}{left}\n{pad}{binary_operator} {right}\n{return_indent})"
         if operator_text in {"+", "-", "*"}:
             width = java_integral_width(node, ctx)
             if width:
@@ -150,12 +177,12 @@ def _translate_binary_operand(
         return _desugar_embedded_assign(inner, ctx)
     if node.type != "parenthesized_expression" or len(node.named_children) != 1:
         expression = translate_expression(node, ctx)
-        if _binary_operand_needs_parentheses(parent_operator, node):
+        if _binary_operand_needs_parentheses(parent_operator, node, expression):
             return f"({expression})"
         return expression
     # Parenthesized non-assignment: decide whether to keep parens for precedence.
     expression = translate_expression(inner, ctx)
-    if _binary_operand_needs_parentheses(parent_operator, inner):
+    if _binary_operand_needs_parentheses(parent_operator, inner, expression):
         return f"({expression})"
     if inner.type in {"switch_expression", "ternary_expression"}:
         return f"({expression})"
@@ -172,13 +199,27 @@ def _translate_binary_operand(
     return expression
 
 
-def _binary_operand_needs_parentheses(parent_operator: str, node: JavaNode) -> bool:
+def _binary_operand_needs_parentheses(
+    parent_operator: str, node: JavaNode, expression: str
+) -> bool:
+    if parent_operator not in {"&", "|", "^", "==", "!="}:
+        return False
+    # Python's `not` binds below both comparisons and bitwise operators.
+    if node.type == "unary_expression" and node.text.startswith("!"):
+        return True
+    # A method such as equals or contains can itself become a Python comparison.
+    if node.type == "method_invocation":
+        try:
+            parsed = ast.parse(expression, mode="eval").body
+        except SyntaxError:
+            return True
+        return isinstance(parsed, ast.Compare | ast.BoolOp | ast.IfExp) or (
+            isinstance(parsed, ast.UnaryOp) and isinstance(parsed.op, ast.Not)
+        )
+    # A comparison is a boolean operand in Java. Python would either chain it
+    # with another comparison or evaluate a neighboring bitwise operator first.
     parts = _binary_parts(node)
-    if parts is None:
-        return False
-    if parent_operator not in {"&", "|", "^"}:
-        return False
-    return parts[1].text in {"==", "!=", "<", "<=", ">", ">="}
+    return parts is not None and parts[1].text in {"==", "!=", "<", "<=", ">", ">="}
 
 
 def _binary_parentheses_change_meaning(
@@ -326,7 +367,25 @@ def _translate_division(
 _CHAR_JAVA_TYPES = {"char", "Character"}
 # Operators that are numeric in Java when applied to char operands.
 _CHAR_NUMERIC_OPERATORS = {"+", "-", "*", "%", "&", "|", "^", "<<", ">>"}
-_CHAR_COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
+_COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
+
+
+def _promote_comparison_operand(
+    node: JavaNode, expression: str, other: JavaNode, ctx: TranslationContext
+) -> str:
+    """Python compares integers exactly. Java first rounds to the other operand's width."""
+    target = java_expression_type(other, ctx)
+    if target not in {"float", "double"}:
+        return expression
+    width = java_integral_width(node, ctx)
+    if not width:
+        return expression
+    source = java_expression_type(node, ctx)
+    if source and java_type_simple_name(source) in {"Byte", "Short", "Integer", "Long"}:
+        expression = _unbox_argument(node, expression, source, ctx)
+    if target == "double" and width == 32:
+        return expression  # All 32-bit integers are exactly representable.
+    return _widen_integral(expression, target, ctx)
 
 
 def _is_char_operand(node: JavaNode, ctx: TranslationContext) -> bool:
@@ -357,7 +416,7 @@ def _translate_char_arithmetic(
     ``_translate_cast_expression``); the warning flags arithmetic sites for reviewers.
     """
     is_numeric_op = operator in _CHAR_NUMERIC_OPERATORS
-    is_comparison_op = operator in _CHAR_COMPARISON_OPERATORS
+    is_comparison_op = operator in _COMPARISON_OPERATORS
     if not (is_numeric_op or is_comparison_op):
         return None
     if left_node.type == "null_literal" or right_node.type == "null_literal":
@@ -386,6 +445,94 @@ def _translate_char_arithmetic(
             ),
         )
     return f"{left} {operator} {right}"
+
+
+def _translate_class_comparison(
+    node: JavaNode, left: JavaNode, right: JavaNode, operator: str, ctx: TranslationContext
+) -> str | None:
+    """Compare exact runtime types only when Python retains the Java distinction."""
+    left, right = unwrap_parens(left), unwrap_parens(right)
+    left_call, right_call = is_get_class_call(left), is_get_class_call(right)
+    if not (left_call or right_call):
+        return None
+    bindings = ctx.name_resolver.bindings
+
+    def class_name(operand: JavaNode, is_call: bool) -> str | None:
+        if is_call:
+            receiver = operand.child_by_field("object")
+            if receiver is None or unwrap_parens(receiver).type in {"this", "super"}:
+                # Only the enclosing class itself can use its simple-name alias.
+                return bindings.concrete_type_paths.get(ctx.containing_class_name or "")
+            name = resolved_reference_type(receiver, ctx)
+            if name and is_type_parameter(receiver, name):
+                return None
+        elif operand.type == "class_literal" and operand.named_children:
+            name = reference_type_name(operand.named_children[0].text, ctx)
+        else:
+            return None
+        if name in {"Character", "CharSequence"} and name not in bindings.declared_classes:
+            return f"java.lang.{name}"
+        return name
+
+    first, second = class_name(left, left_call), class_name(right, right_call)
+    # Use canonical paths. A simple alias for a nested class in another
+    # scope is not a type proof. Enum constants can have distinct classes.
+    concrete = {
+        name: path
+        for name, path in bindings.concrete_type_paths.items()
+        if name == path
+        and name in bindings.declared_classes
+        and not bindings.declared_classes[name].is_enum
+    }
+    # One project class gives the comparison a distinct Python type, even
+    # against an erased base. The other operand must still read a runtime class.
+    nominal = (first in concrete and right_call) or (second in concrete and left_call)
+    # String and StringBuilder retain distinct types. Character also becomes
+    # str, but cannot be a CharSequence. The interface literal itself is not str.
+    sequences = left_call and right_call and first == second == "java.lang.CharSequence"
+    same_final = first == second and first in {
+        "java.lang.String",
+        "java.lang.Boolean",
+        "java.lang.Byte",
+        "java.lang.Short",
+        "java.lang.Integer",
+        "java.lang.Long",
+        "java.lang.Float",
+        "java.lang.Double",
+        "java.lang.Character",
+    }
+    if not (nominal or sequences or same_final or "null_literal" in {left.type, right.type}):
+        ctx.diagnostics.record(
+            node, supported=False, reason="getClass comparison requires distinct runtime types"
+        )
+        return f"__j2py_todo__({node.text!r})"
+
+    def render(operand: JavaNode, ctx: TranslationContext) -> str:
+        if operand.type == "null_literal":
+            return "None"
+        if operand.type == "class_literal":
+            name = first if operand is left else second
+            assert name is not None
+            literal = concrete.get(name)
+            if literal is None:
+                return translate_type(name, ctx.cfg)
+            root, dot, path = literal.partition(".")
+            # Java class literals occupy a separate namespace from local values.
+            if any(
+                translate_field_name(raw, snake_case=ctx.cfg.snake_case_fields) == root
+                for raw in ctx.local_names | ctx.param_names
+            ):
+                return f"globals()[{root!r}]{dot}{path}"
+            return literal
+        receiver = operand.child_by_field("object")
+        target = "self"
+        if receiver is not None and unwrap_parens(receiver).type not in {"this", "super"}:
+            target = translate_expression(receiver, ctx)
+        return _checked_read(operand, "_j2py_get_class", [target], ctx)
+
+    # Save the checked left type before any update hoisted from the right.
+    lhs, rhs = _ordered_expressions((left, right), ctx, render)
+    return f"{lhs} {'is' if operator == '==' else 'is not'} {rhs}"
 
 
 def _translate_null_comparison(

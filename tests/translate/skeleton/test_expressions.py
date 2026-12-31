@@ -1,6 +1,9 @@
 """Skeleton translator tests — expressions, literals, and calls."""
 
+import subprocess
 import sys
+from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
@@ -18,8 +21,6 @@ from tests.translate.skeleton.helpers import (
     translate_source,
     translate_source_with_diagnostics,
 )
-
-sys.modules.setdefault("j2py_runtime", _j2py_runtime_module)
 
 
 def test_comments_and_dropped_annotations_do_not_reduce_coverage() -> None:
@@ -414,11 +415,11 @@ def test_static_standard_library_methods_translate_to_python_equivalents() -> No
         "return int(value)",
         "return int(value, 16)",
         'return f"{_j2py_string_value(str(value))}'
-        "{_j2py_string_value(format(value, 'b'))}"
-        "{_j2py_string_value(format(value, 'x'))}\"",
+        "{_j2py_string_value(_j2py_int_text(value, 32, 'b'))}"
+        "{_j2py_string_value(_j2py_int_text(value, 32, 'x'))}\"",
         "return 2**31 - 1",
         "return float(value)",
-        "from j2py_runtime import _j2py_string_value",
+        "from j2py_runtime import _j2py_int_text, _j2py_string_value",
         "return _j2py_string_value(value)",
         'return "%s:%d" % (name, count)',
         "return [first, second]",
@@ -677,11 +678,11 @@ def test_character_case_apis_on_int_code_points_lower_to_chr_ord() -> None:
         ("return Integer.parseInt(text, 16);", "return int(text, 16)"),
         ("return Integer.valueOf(value);", "return int(value)"),
         ("return Integer.toString(left);", "return str(left)"),
-        ("return Integer.toBinaryString(left);", "return format(left, 'b')"),
-        ("return Integer.toHexString(left);", "return format(left, 'x')"),
+        ("return Integer.toBinaryString(left);", "return _j2py_int_text(left, 32, 'b')"),
+        ("return Integer.toHexString(left);", "return _j2py_int_text(left, 32, 'x')"),
         ("return Integer.MAX_VALUE;", "return 2**31 - 1"),
         ("return Character.valueOf(ch);", "return ch"),
-        ("return Character.toString(ch);", "return str(ch)"),
+        ("return Character.toString(ch);", "return _j2py_int_text(ch, 32, 'c')"),
         ("return Character.toLowerCase(left);", "return ord(chr(left).lower())"),
         ("return Long.parseLong(text);", "return int(text)"),
         ("return Double.parseDouble(text);", "return float(text)"),
@@ -1284,7 +1285,7 @@ def test_varargs_parameter_normalizes_to_mutable_list() -> None:
         """
         public class VarargsMutation {
             public static String first(String... values) {
-                values[0] = String.valueOf(null);
+                values[0] = String.valueOf((Object) null);
                 return values[0];
             }
         }
@@ -1299,8 +1300,7 @@ def test_varargs_parameter_normalizes_to_mutable_list() -> None:
     assert "values = list(values)" in python_source
     assert "values = tuple" not in python_source
     assert "_j2py_string_value" in python_source
-    namespace: dict[str, object] = {}
-    exec(compile(python_source, "<translated>", "exec"), namespace)
+    namespace = assert_module_executes(python_source)
     translated = namespace["VarargsMutation"]
     assert translated.first("x") == "null"  # type: ignore[attr-defined]
     assert translated.first(None) == "null"  # type: ignore[attr-defined]
@@ -1321,8 +1321,7 @@ def test_string_format_spreads_varargs_parameter_after_list_normalization() -> N
     assert coverage == 1.0
     assert "args = list(args)" in python_source
     assert "return pattern % tuple(args)" in python_source
-    namespace: dict[str, object] = {}
-    exec(compile(python_source, "<translated>", "exec"), namespace)
+    namespace = assert_module_executes(python_source)
     translated = namespace["FormatSpread"]
     assert translated.format_("%s:%d", "n", 3) == "n:3"  # type: ignore[attr-defined]
 
@@ -1417,6 +1416,350 @@ def test_array_type_class_literals_translate_to_runtime_comparable_types() -> No
     assert instance.is_string_array(list[str]) is True
     assert instance.is_qualified_string_array(list[str]) is True
     assert instance.is_primitive_int_matrix(list[list[int]]) is True
+
+
+def test_get_class_nested_receiver_compares_the_exact_runtime_type() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Cache {
+            static final class Key {
+                boolean accepts(Object obj) {
+                    if (this == obj) return true;
+                    if (obj == null) return false;
+                    if (getClass() != obj.getClass()) return false;
+                    return true;
+                }
+                boolean same(Key other) { return this.getClass() == other.getClass(); }
+            }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    cache = assert_module_executes(result.source)["Cache"]
+    key = cache.Key()
+    assert key.accepts(key) is True
+    assert key.accepts(cache.Key()) is True
+    assert key.accepts(None) is False
+    assert key.accepts(cache()) is False
+    assert key.same(cache.Key()) is True
+    with pytest.raises(AttributeError):
+        key.same(None)
+
+
+def test_get_class_concrete_receiver_against_a_generic_base() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.function.Supplier;
+        class Factory implements Supplier<String> {
+            public String get() { return "x"; }
+            boolean canUseFor(Supplier<?> other) {
+                return other.getClass() == getClass();
+            }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    factory = assert_module_executes(result.source)["Factory"]
+
+    class Child(factory):
+        pass
+
+    assert factory().can_use_for(factory()) is True
+    assert factory().can_use_for(Child()) is False
+    assert Child().can_use_for(factory()) is False
+    assert Child().can_use_for(Child()) is True
+    with pytest.raises(AttributeError):
+        factory().can_use_for(None)
+
+
+def test_get_class_character_sequence_fields_keep_distinct_implementations() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Formatter {
+            static class Token {
+                private final CharSequence value;
+                Token(CharSequence value) { this.value = value; }
+                boolean different(Token other) {
+                    return this.value.getClass() != other.value.getClass();
+                }
+            }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    token = assert_module_executes(result.source)["Formatter"].Token
+    text = token("x")
+    buffer = token(_j2py_runtime_module.StringBuilder().append("x"))
+    assert text.different(token("y")) is False
+    assert buffer.different(token(_j2py_runtime_module.StringBuilder())) is False
+    assert text.different(buffer) is True
+    assert buffer.different(text) is True
+    with pytest.raises(AttributeError):
+        text.different(token(None))
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        """class C { static <CharSequence> boolean same(CharSequence a, CharSequence b) {
+            return a.getClass() == b.getClass();
+        }}""",
+        """class C { static boolean same(CharSequence a, Object b) {
+            return a.getClass() == b.getClass();
+        }}""",
+        """class C { static boolean exact(CharSequence a) {
+            return a.getClass() == CharSequence.class;
+        }}""",
+        """enum CharSequence { NORMAL, SPECIAL {} }
+           class C { static boolean same(CharSequence a, CharSequence b) {
+               return a.getClass() == b.getClass();
+           }}""",
+        """enum Character { NORMAL, SPECIAL {} }
+           class C { static boolean same(Character a, Character b) {
+               return a.getClass() == b.getClass();
+           }}""",
+        """class C { boolean same(Class<?> other) { return getClass() == other; } }""",
+    ],
+)
+def test_get_class_does_not_guess_interface_or_erased_class_tokens(declaration: str) -> None:
+    result = translate_source_with_diagnostics(declaration)
+    assert any("getClass" in gap.reason for gap in result.diagnostics.unhandled)
+
+
+@pytest.mark.parametrize("error", [AttributeError, ValueError])
+def test_get_class_string_comparison_checks_each_receiver(error: type[Exception]) -> None:
+    cfg = CFG
+    if error is ValueError:
+        cfg = CFG.model_copy(
+            update={"exception_map": {"java.lang.NullPointerException": "ValueError"}}
+        )
+    result = translate_source_with_diagnostics(
+        """
+        class Probe {
+            static boolean same(String a, java.lang.String b) {
+                return (a.getClass()) == b.getClass(/* no arguments */);
+            }
+            static boolean different(String a, String b) {
+                return a.getClass() != b.getClass();
+            }
+            static boolean exact(String value) { return String.class == value.getClass(); }
+            static boolean present(Object value) { return value.getClass() != null; }
+            static boolean guarded(String value) {
+                return value != null && value.getClass() == java.lang.String.class;
+            }
+        }
+        """,
+        cfg,
+    )
+    assert not result.diagnostics.unhandled
+    probe = assert_module_executes(result.source)["Probe"]
+    assert probe.same("a", "") is True
+    assert probe.different("a", "") is False
+    assert probe.exact("text") is True
+    assert probe.present("text") is True
+    assert probe.guarded("text") is True
+    assert probe.guarded(None) is False
+    with pytest.raises(error):
+        probe.same(None, "b")
+    with pytest.raises(error):
+        probe.different("a", None)
+    with pytest.raises(error):
+        probe.exact(None)
+    with pytest.raises(error):
+        probe.present(None)
+
+
+def test_get_class_project_type_is_exact_including_implicit_this() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Widget {
+            boolean same(Object other) {
+                return other != null && other.getClass() == getClass();
+            }
+            boolean different(Widget other) { return this.getClass() != other.getClass(); }
+            static boolean exact(Object value) { return value.getClass() == Widget.class; }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    widget = assert_module_executes(result.source)["Widget"]
+
+    class Meta(type):
+        def __eq__(self, other):
+            raise AssertionError("class comparison called Python equality")
+
+        __ne__ = __eq__
+
+    class Child(widget, metaclass=Meta):
+        pass
+
+    assert widget().same(widget()) is True
+    assert widget().same(Child()) is False
+    assert Child().same(Child()) is True
+    assert Child().different(widget()) is True
+    assert widget().same(None) is False
+    assert widget.exact(widget()) is True
+    assert widget.exact(Child()) is False
+    with pytest.raises(AttributeError):
+        widget.exact(None)
+
+
+def test_get_class_literals_respect_declared_types_and_known_wrappers() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Outer {
+            static class String {}
+            static boolean nested(Object item) { return String.class == item.getClass(); }
+            static boolean box(Integer value) { return value.getClass() == Integer.class; }
+            static boolean text(java.lang.String value) {
+                return value.getClass() == java.lang.String.class;
+            }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    outer = assert_module_executes(result.source)["Outer"]
+    assert outer.nested(outer.String()) is True
+    assert outer.nested("x") is False
+    assert outer.box(7) is True
+    assert outer.text("x") is True
+
+
+def test_get_class_reference_guard_uses_identity_for_this() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Widget {
+            boolean same(Object other) { return other == this; }
+            boolean different(Object other) { return (this) != other; }
+        }
+        """
+    )
+    widget = assert_module_executes(result.source)["Widget"]()
+
+    class Pretender:
+        def __eq__(self, other):
+            raise AssertionError("reference comparison called Python equality")
+
+    assert widget.same(widget) is True
+    assert widget.same(Pretender()) is False
+    assert widget.different(Pretender()) is True
+
+
+@pytest.mark.parametrize(
+    "comparison",
+    [
+        "(other.getClass() == getClass()) == expected",
+        "expected == (this.getClass() == other.getClass())",
+        "(this == other) == expected",
+        "(getClass() == other.getClass()) != !expected",
+        "(this == other) != !expected",
+    ],
+)
+def test_get_class_reference_comparisons_keep_boolean_grouping(comparison: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class Widget {{
+            boolean agrees(Object other, boolean expected) {{ return {comparison}; }}
+        }}
+        """
+    )
+    assert not result.diagnostics.unhandled
+    widget = assert_module_executes(result.source)["Widget"]()
+    assert widget.agrees(widget, True) is True
+    assert widget.agrees("other", False) is True
+    assert widget.agrees(widget, False) is False
+
+
+def test_get_class_checks_left_before_hoisted_right_receiver() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Probe {
+            int index = 0;
+            String first(String value) { index++; return value; }
+            boolean same(String value, String[] rest) {
+                return first(value).getClass() == rest[index++].getClass();
+            }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    probe = assert_module_executes(result.source)["Probe"]()
+    assert probe.same("left", [None, "right"]) is True
+    assert probe.index == 2
+    probe.index = 0
+    with pytest.raises(AttributeError):
+        probe.same(None, [])
+    assert probe.index == 1
+    probe.index = 0
+    with pytest.raises(AttributeError):
+        probe.same("left", ["wrong index", None])
+    assert probe.index == 2
+
+
+@pytest.mark.parametrize(
+    ("parameters", "right", "args"),
+    [
+        ("Object a, Object b", "b.getClass()", (1, 1)),
+        # Widen one receiver so the class tokens are comparable in Java.
+        ("Integer a, Long b", "((Number) b).getClass()", (1, 1)),
+        ("String a, Object b", "b.getClass()", ("x", "x")),
+        ("Object a", "String.class", ("x",)),
+        ("Object[] a, String[] b", "b.getClass()", ([], [])),
+        ("Object a, Class<?> b", "b", (1, int)),
+    ],
+)
+def test_get_class_comparison_reports_erased_identity(
+    parameters: str, right: str, args: tuple[object, ...]
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class Probe {{
+            static boolean same({parameters}) {{ return a.getClass() == {right}; }}
+        }}
+        """
+    )
+    assert result.coverage < 1
+    assert any("getClass" in gap.reason for gap in result.diagnostics.unhandled)
+    probe = assert_module_executes(result.source)["Probe"]
+    with pytest.raises(NotImplementedError, match="untranslated Java construct"):
+        probe.same(*args)
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        """class C { static class Token {}
+               static <Token> boolean same(Token a, Object b) {
+                   return a.getClass() == b.getClass();
+               }
+           }""",
+        """class Other { static class Object {} }
+           class C { static boolean same(Object a, Object b) {
+               return a.getClass() == b.getClass();
+           }}""",
+        """class C { static <Character> boolean same(Character a, Character b) {
+               return a.getClass() == b.getClass();
+           }}""",
+        """enum Mode { NORMAL, SPECIAL {} }
+           class C { static boolean same(Mode x) { return x.getClass() == Mode.class; } }""",
+    ],
+)
+def test_get_class_cannot_prove_erased_types_from_name_alone(declaration: str) -> None:
+    result = translate_source_with_diagnostics(declaration)
+    assert any("getClass" in gap.reason for gap in result.diagnostics.unhandled)
+
+
+def test_get_class_overload_with_arguments_remains_a_project_call() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Widget {
+            int getClass(int code) { return code; }
+            boolean check() { return getClass(2) == 2; }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["Widget"]().check() is True
 
 
 def test_nested_type_class_literals_are_enclosing_qualified() -> None:
@@ -1584,6 +1927,456 @@ def test_multidimensional_array_creation_uses_nested_allocations() -> None:
     assert cube[0][0] is not cube[0][1]
 
 
+def test_is_empty_in_long_return_keeps_both_branches_lazy_and_grouped() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Labels {
+            static String label(String text, boolean enabled) {
+                return text == null || text.isEmpty()
+                    ? (enabled ? "missing if enabled" : "else disabled")
+                    : text.substring(0, 1);
+            }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    label = assert_module_executes(result.source)["Labels"].label
+    assert label(None, True) == "missing if enabled"
+    assert label("", False) == "else disabled"
+    assert label("name", True) == "n"
+    assert all(len(line) <= 88 for line in result.source.splitlines())
+
+
+@pytest.mark.parametrize("snake_case", [True, False])
+@pytest.mark.parametrize(
+    ("value", "empty"),
+    [
+        ("Optional.empty()", True),
+        ('Optional.of("")', False),
+        ("java.util.Optional.ofNullable(null)", True),
+        ("new StringBuilder(16)", True),
+        ('new StringBuilder().append("")', True),
+        ('new StringBuilder().append("v")', False),
+        ('new StringBuilder("v")', False),
+    ],
+)
+def test_is_empty_on_runtime_types(value: str, empty: bool, snake_case: bool) -> None:
+    cfg = CFG.model_copy(update={"snake_case_methods": snake_case})
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.Optional;
+        class Check {{
+            static boolean empty() {{ return {value}.isEmpty(); }}
+        }}
+        """,
+        cfg,
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["Check"].empty() is empty
+
+
+def test_is_empty_returns_booleans_for_strings_and_collections() -> None:
+    source = (FIXTURES / "java/BooleanEmptiness.java").read_text()
+    result = translate_source_with_diagnostics(source)
+    assert not result.diagnostics.unhandled
+    subject = assert_module_executes(result.source)["BooleanEmptiness"]
+    instance = subject()
+    assert instance.has_snapshot() is False
+    instance._snapshot_info = "alpha"
+    assert instance.has_snapshot() is True
+    assert subject.empty("") is True
+    assert subject.empty("alpha") is False
+    assert subject.snapshot(None) is False
+    assert subject.snapshot("") is False
+    assert subject.snapshot(" ") is True
+    assert subject.by_capacity("a") is True
+    assert subject.by_content("a") is False
+    assert subject.by_content("") is True
+    assert subject.assigned([]) is False
+    assert subject.assigned([""]) is True
+    assert subject.has_tags(set()) is False
+    assert subject.has_tags({""}) is True
+    assert subject.has_keys(None) is False
+    assert subject.has_keys({}) is False
+    assert subject.has_keys({"a": 0}) is True
+    with pytest.raises(AttributeError):
+        subject.assigned(None)
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_is_empty_checks_null_and_preserves_short_circuiting(custom: bool) -> None:
+    cfg = CFG.model_copy(deep=True)
+    if custom:
+        cfg.exception_map["java.lang.NullPointerException"] = "ValueError"
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            String read() { return ""; }
+            boolean empty(String value) { return value.isEmpty(); }
+            boolean include(boolean active) { return active && !read().isEmpty(); }
+            boolean skip(boolean bypass) { return bypass || !read().isEmpty(); }
+            int branch() {
+                if (!read().isEmpty()) return 1;
+                return 0;
+            }
+        }
+        """,
+        cfg,
+    )
+    assert not result.diagnostics.unhandled
+    subject = assert_module_executes(result.source)["C"]()
+    assert subject.empty("") is True
+    assert subject.empty("x") is False
+    error = ValueError if custom else AttributeError
+    with pytest.raises(error):
+        subject.empty(None)
+    reads = iter(["alpha", "", "x", "", None])
+    subject.read = lambda: next(reads)
+    assert subject.include(False) is False
+    assert subject.skip(True) is True
+    assert subject.include(True) is True
+    assert subject.skip(False) is False
+    assert subject.branch() == 1
+    assert subject.branch() == 0
+    with pytest.raises(error):
+        subject.include(True)
+    assert list(reads) == []
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("!s.isEmpty() & flag", lambda s, flag: bool(s) and flag),
+        ("flag | (!s.isEmpty())", lambda s, flag: flag or bool(s)),
+        ("(!s.isEmpty()) ^ flag", lambda s, flag: bool(s) != flag),
+        ("flag == !s.isEmpty()", lambda s, flag: flag == bool(s)),
+        ("!s.isEmpty() != !flag", lambda s, flag: bool(s) == flag),
+        ("s.isEmpty() & flag", lambda s, flag: not s and flag),
+        ("flag != s.isEmpty()", lambda s, flag: flag != (not s)),
+        ("s.isEmpty() == flag == false", lambda s, flag: bool(s) == flag),
+        ("s.isEmpty() == (flag != true)", lambda s, flag: bool(s) == flag),
+        ('!s.isEmpty() == s.equals("x")', lambda s, flag: bool(s) == (s == "x")),
+        ('s.contains("x") != !s.isEmpty()', lambda s, flag: ("x" in s) != bool(s)),
+        ('!s.isEmpty() & s.equals("x")', lambda s, flag: bool(s) and s == "x"),
+        ('(s.contains("x")) ^ s.isEmpty()', lambda s, flag: ("x" in s) != (not s)),
+    ],
+)
+def test_is_empty_boolean_operands(expression: str, expected: Callable[[str, bool], bool]) -> None:
+    result = translate_source_with_diagnostics(
+        f"class C {{ static boolean check(String s, boolean flag) {{ return {expression}; }} }}"
+    )
+    assert not result.diagnostics.unhandled
+    check = assert_module_executes(result.source)["C"].check
+    for text in ("", "x", "xy", "y"):
+        for flag in (False, True):
+            assert check(text, flag) is expected(text, flag)
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ('new StringBuilder().append("😀", 1, 2)', False),
+        ('new StringBuilder().append("😀", 1, 1)', True),
+        ("new StringBuilder().append(new char[]{'a', 'b'}, 1, 1)", False),
+        ("new StringBuilder().append(new char[]{'a', 'b'}, 1, 0)", True),
+    ],
+)
+def test_builder_emptiness_after_a_ranged_append(expression: str, expected: bool) -> None:
+    result = translate_source_with_diagnostics(
+        f"class C {{ static boolean empty() {{ return {expression}.toString().isEmpty(); }} }}"
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["C"].empty() is expected
+
+
+@pytest.mark.parametrize(
+    ("expression", "error"),
+    [
+        ("new StringBuilder(-1)", ValueError),
+        ("new StringBuilder((String) null)", AttributeError),
+        ('new StringBuilder().append("😀", 2, 3)', IndexError),
+        ("new StringBuilder().append(new char[]{'a', 'b'}, 1, 2)", IndexError),
+    ],
+)
+def test_builder_emptiness_does_not_hide_invalid_arguments(
+    expression: str, error: type[Exception]
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"class C {{ static boolean empty() {{ return {expression}.toString().isEmpty(); }} }}"
+    )
+    assert not result.diagnostics.unhandled
+    with pytest.raises(error):
+        assert_module_executes(result.source)["C"].empty()
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_builder_capacity_exception_is_catchable(custom: bool) -> None:
+    cfg = CFG.model_copy(deep=True)
+    if custom:
+        cfg.exception_map["java.lang.NegativeArraySizeException"] = "RuntimeError"
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static boolean empty(int size) {
+                try {
+                    return new StringBuilder(size).toString().isEmpty();
+                } catch (NegativeArraySizeException invalid) {
+                    return false;
+                }
+            }
+            static boolean direct(int size) {
+                return new StringBuilder(size).toString().isEmpty();
+            }
+        }
+        """,
+        cfg,
+    )
+    assert not result.diagnostics.unhandled
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.empty(1) is True
+    assert subject.empty(-1) is False
+    with pytest.raises(RuntimeError if custom else ValueError):
+        subject.direct(-1)
+
+
+def test_builder_emptiness_reports_unresolved_capacity_or_content() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static boolean empty(Source input) {
+                return new StringBuilder(input.initial()).toString().isEmpty();
+            }
+        }
+        """
+    )
+    assert any(
+        "StringBuilder" in gap.reason and "capacity" in gap.reason
+        for gap in result.diagnostics.unhandled
+    )
+
+
+def test_is_empty_on_literals_with_a_project_string_type() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Labels {
+            static class String { int isEmpty() { return 7; } }
+            static boolean literal() { return "".isEmpty(); }
+            static boolean grouped() { return ("").isEmpty(); }
+            static boolean joined() { return ("" + "x").isEmpty(); }
+            static boolean choice(boolean pick) { return (pick ? "" : "x").isEmpty(); }
+            static int custom(String value) { return (value).isEmpty(); }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    labels = assert_module_executes(result.source)["Labels"]
+    assert labels.literal() is True
+    assert labels.grouped() is True
+    assert labels.joined() is False
+    assert labels.choice(True) is True
+    assert labels.choice(False) is False
+    assert labels.custom(labels.String()) == 7
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_builder_emptiness_distinguishes_capacity_from_contents(custom: bool) -> None:
+    cfg = CFG.model_copy(deep=True)
+    if custom:
+        cfg.exception_map["java.lang.NullPointerException"] = "ValueError"
+    result = translate_source_with_diagnostics(
+        """
+        class Builder {
+            static boolean literal() { return new StringBuilder('A').toString().isEmpty(); }
+            static boolean text(String s) { return new StringBuilder(s).toString().isEmpty(); }
+            static boolean size(char c) { return new StringBuilder(c).toString().isEmpty(); }
+            static boolean boxed(Character c) { return new StringBuilder(c).toString().isEmpty(); }
+            static boolean at(String s) {
+                return new StringBuilder(s.charAt(0)).toString().isEmpty();
+            }
+            static boolean choice(boolean pick) {
+                return new StringBuilder(pick ? 'a' : 'b').toString().isEmpty();
+            }
+        }
+        """,
+        cfg,
+    )
+    assert not result.diagnostics.unhandled
+    builder = assert_module_executes(result.source)["Builder"]
+    assert builder.literal() is True
+    assert builder.text("A") is False
+    assert builder.text("") is True
+    assert builder.size("A") is True
+    assert builder.boxed("A") is True
+    assert builder.at("abc") is True
+    assert builder.choice(True) is True
+    error = ValueError if custom else AttributeError
+    with pytest.raises(error):
+        builder.boxed(None)
+    with pytest.raises(error):
+        builder.text(None)
+
+
+def test_is_empty_ignores_types_nested_in_unrelated_scopes() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+        class C {
+            static class Other {
+                static class String {}
+                static class List {}
+            }
+            static boolean empty(String text) { return text.isEmpty(); }
+            static boolean items(List<String> values) { return values.isEmpty(); }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.empty("") is True
+    assert subject.empty("x") is False
+    assert subject.items([]) is True
+    assert subject.items(["x"]) is False
+
+
+def test_is_empty_keeps_the_return_type_of_a_declared_project_method() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static class Token { int isEmpty() { return 7; } }
+            static class Reader {
+                static int read(Token value) { return value.isEmpty(); }
+            }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.Reader.read(subject.Token()) == 7
+
+
+def test_is_empty_on_an_imported_collection_mapped_to_a_dict() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import org.springframework.util.MultiValueMap;
+        class Check {
+            static boolean empty(MultiValueMap<String, String> items) {
+                return items.isEmpty();
+            }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    empty = assert_module_executes(result.source)["Check"].empty
+    assert empty({}) is True
+    assert empty({"key": []}) is False
+
+
+def test_is_empty_on_a_sorted_set_view_of_a_tree_set() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.TreeSet;
+        class C {
+            static boolean empty() {
+                java.util.SortedSet<String> values = new TreeSet<>();
+                return values.isEmpty();
+            }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["C"].empty() is True
+
+
+@pytest.mark.parametrize("name", ["Token", "List"])
+def test_is_empty_keeps_project_dispatch(name: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static class Token {
+                boolean isEmpty() { return true; }
+                boolean present() { return !this.isEmpty(); }
+            }
+            static boolean accept(Token value) { return !value.isEmpty(); }
+            static boolean items(java.util.List<String> values) { return !values.isEmpty(); }
+        }
+        """.replace("Token", name),
+    )
+    assert not result.diagnostics.unhandled
+    subject = assert_module_executes(result.source)["C"]
+    token = getattr(subject, name)()
+    assert subject.accept(token) is False
+    assert token.present() is False
+    assert subject.items([]) is False
+    assert subject.items(["a"]) is True
+
+
+@pytest.mark.parametrize("snake_case", [True, False])
+def test_is_empty_dispatches_on_project_stream_elements(snake_case: bool) -> None:
+    cfg = CFG.model_copy(update={"snake_case_methods": snake_case})
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+        import java.util.stream.Collectors;
+
+        class C {
+            static class Token {
+                boolean isEmpty() { return true; }
+            }
+
+            static List<Token> present(List<Token> tokens) {
+                return tokens.stream().filter(t -> !t.isEmpty()).collect(Collectors.toList());
+            }
+        }
+        """,
+        cfg,
+    )
+    assert not result.diagnostics.unhandled
+    subject = assert_module_executes(result.source)["C"]
+
+    class SizedToken(subject.Token):
+        def __len__(self) -> int:
+            return 1
+
+    assert subject.present([SizedToken()]) == []
+    assert subject.present([subject.Token()]) == []
+
+
+@pytest.mark.parametrize("snake_case", [True, False])
+def test_is_empty_keeps_the_value_of_an_untyped_stream_method(snake_case: bool) -> None:
+    cfg = CFG.model_copy(update={"snake_case_methods": snake_case})
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+        import java.util.stream.Collectors;
+        class Marks {
+            static class Token {
+                String isEmpty() { return "N"; }
+            }
+            static List<String> labels(List<Token> tokens) {
+                return tokens.stream().map(t -> t.isEmpty()).collect(Collectors.toList());
+            }
+        }
+        """,
+        cfg,
+    )
+    subject = assert_module_executes(result.source)["Marks"]
+    assert subject.labels([subject.Token()]) == ["N"]
+    assert not result.diagnostics.unhandled
+
+
+def test_is_empty_keeps_project_static_dispatch() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static boolean isEmpty() { return true; }
+            static boolean accept() { return !C.isEmpty(); }
+        }
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["C"].accept() is False
+
+
 def test_common_spring_expression_shapes_translate() -> None:
     python_source, coverage = translate_source(
         """
@@ -1616,12 +2409,16 @@ def test_common_spring_expression_shapes_translate() -> None:
     assert coverage == 1.0
     assert "def type_(self) -> type[Any]:" in python_source
     assert "return Expressions" in python_source
-    assert (
-        'return _j2py_array_get(values, 0) if _j2py_array_length(values) > 0 else "default"'
-        in python_source
-    )
+    assert "_j2py_array_get(values, 0)" in python_source
+    assert "_j2py_array_length(values) > 0" in python_source
     assert "is not None" not in python_source
-    assert 'return values and "x" in values' in python_source
+    assert 'return not _j2py_is_empty(values) and "x" in values' in python_source
+    subject = assert_module_executes(python_source)["Expressions"]()
+    assert subject.first([]) == "default"
+    assert subject.first(["a", "b"]) == "a"
+    assert subject.has([]) is False
+    assert subject.has(["y"]) is False
+    assert subject.has(["x"]) is True
     assert "return values[0]" in python_source
     assert "return [1, 2]" in python_source
     assert_valid_python(python_source)
@@ -1654,6 +2451,1875 @@ def test_static_utility_contains_not_lowered_to_in() -> None:
     assert "my_utils.contains(" in python_source
     assert "in my_utils" not in python_source
     assert_valid_python(python_source)
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "expected"),
+    [
+        ("", "", 0),
+        ("", "//0.0.0", -7),
+        ("alpha", "zeta", -25),
+        ("😀", "\ue000", -1987),
+        ("prefix", "prefix😀", -2),
+        ("a\ud800", "a\ud803", -3),
+        ("\udfff", "\udffe", 1),
+        ("\ud83d\ude00", "😀", 0),
+        ("a😀", "a😃", -3),
+    ],
+)
+def test_string_compare_to_matches_java(left: str, right: str, expected: int) -> None:
+    result = translate_source_with_diagnostics((FIXTURES / "java/StringCompare.java").read_text())
+    assert not result.diagnostics.unhandled
+    subject = assert_module_executes(result.source)["StringCompare"]
+    assert subject.compare(left, right) == expected
+    assert subject.compare(right, left) == -expected
+    assert subject.suffix("x" + left, right) == expected
+    assert subject.joined_lookup({"k": left}, right) == expected
+    assert subject.joined_lookup({}, "null") == 0
+    a, b = subject(), subject()
+    with pytest.raises(AttributeError):
+        a.compare_label(b)
+    a.label, b.label = left, right
+    assert a.compare_label(b) == expected
+
+
+@pytest.mark.parametrize(
+    ("method", "value", "other", "expected"),
+    [
+        ("formatted", "😀", "\ue000", -1987),
+        ("joined", ["alpha", "zeta"], "alpha,alpha", 25),
+        ("formatted", None, "null", 0),
+        ("formatted_array", ["alpha", "1"], "alpha", 0),
+        ("formatted_array", [None, "1"], "null", 0),
+        ("joined", ["a", None, "b"], "a,null,b", 0),
+    ],
+)
+def test_compare_to_string_factory_result(
+    method: str, value: str | list[str | None] | None, other: str, expected: int
+) -> None:
+    result = translate_source_with_diagnostics((FIXTURES / "java/StringCompare.java").read_text())
+    subject = assert_module_executes(result.source)["StringCompare"]
+    compare = getattr(subject, method)
+    assert compare(value, other) == expected
+    with pytest.raises(AttributeError):
+        compare(value, None)
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize("kind", ["String...", "String[]", "java.lang.String[]"])
+def test_compare_to_formatted_string_array_uses_only_the_first_element(kind: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class Text {{
+            static int first(String other, {kind} values) {{
+                return String.format("%s", (values)).compareTo(other);
+            }}
+        }}
+        """,
+    )
+    ns = assert_module_executes(result.source)
+    first = ns["Text"].first
+    assert first("alpha", ["alpha", "1"]) == 0
+    assert first("\ue000", ["😀", "x"]) == -1987
+    assert first("null", [None]) == 0
+    assert first("null", ns.get("_j2py_null_varargs")) == 0
+    with pytest.raises(ValueError):
+        first("", [])
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_formatter_keeps_the_string_argument_available() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Text {
+            static int first(String _j2py_string_value) {
+                return String.format("%s", _j2py_string_value).compareTo("null");
+            }
+        }
+        """,
+    )
+    assert assert_module_executes(result.source)["Text"].first(None) == 0
+
+
+def test_compare_to_formatted_inline_string_array() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Text {
+            static int first() {
+                return String.format("%s", new String[]{"alpha", "1"}).compareTo("alpha");
+            }
+        }
+        """,
+    )
+    assert assert_module_executes(result.source)["Text"].first() == 0
+
+
+def test_compare_to_join_distinguishes_varargs_array_from_one_null_element() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Text {
+            static int joined(String other, String... values) {
+                return String.join(".", (values)).compareTo(other);
+            }
+            static int first(String... values) {
+                return String.join(".", values[0]).compareTo("null");
+            }
+        }
+        """,
+    )
+    ns = assert_module_executes(result.source)
+    text = ns["Text"]
+    assert text.joined("alpha.1", "alpha", "1") == 0
+    assert text.joined("null", None) == 0
+    assert text.joined("") == 0
+    with pytest.raises(AttributeError):
+        text.joined("null", ns["_j2py_null_varargs"])
+    assert text.first(None) == 0
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize("form", ["many", "one", "array"])
+def test_compare_to_joined_string_preserves_nulls(form: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Names {
+            static int one(String d, String a) {
+                return String.join(d, a).compareTo("null");
+            }
+            static int many(String d, String a) {
+                return String.join(d, a, "x").compareTo("null-x");
+            }
+            static int array(String d, String[] a) {
+                return String.join(d, a).compareTo("null");
+            }
+        }
+        """,
+        CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}}),
+    )
+    compare = getattr(assert_module_executes(result.source)["Names"], form)
+    value = [None] if form == "array" else None
+    assert compare("-", value) == 0
+    with pytest.raises(ValueError):
+        compare(None, value)
+    if form == "array":
+        with pytest.raises(ValueError):
+            compare("-", None)
+
+
+@pytest.mark.parametrize("method", ["characters", "boxed"])
+def test_compare_to_character_uses_the_code_unit_difference(method: str) -> None:
+    cfg = CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}})
+    result = translate_source_with_diagnostics(
+        (FIXTURES / "java/StringCompare.java").read_text(), cfg
+    )
+    subject = assert_module_executes(result.source)["StringCompare"]
+    compare = getattr(subject, method)
+    assert compare("a", "z") == -25
+    assert compare("\ud803", "\ud800") == 3
+    assert compare("\uffff", "\x00") == 65535
+    assert compare("a", "a") == 0
+    with pytest.raises(ValueError):
+        compare("a", None)
+    if method == "characters":
+        with pytest.raises(ValueError):
+            compare(None, "a")
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize(
+    "expression", ['String.format("%s", another)', 'String.join(",", another)']
+)
+def test_compare_to_keeps_project_string_factories(expression: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static class String {
+                int compareTo(String value) { return 17; }
+                static String format(java.lang.String spec, String value) { return value; }
+                static String join(java.lang.String delimiter, String value) { return value; }
+            }
+            static int compare(String another) {
+                return EXPR.compareTo(another);
+            }
+        }
+        """.replace("EXPR", expression),
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare(subject.String()) == 17
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_keeps_project_value_named_string() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static class Factory {
+                Factory format(java.lang.String spec, Factory other) { return other; }
+                int compareTo(Factory other) { return 17; }
+            }
+            static int compare(Factory String, Factory other) {
+                return String.format("%s", other).compareTo(other);
+            }
+        }
+        """,
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare(subject.Factory(), subject.Factory()) == 17
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_value_shadows_a_nested_type_but_keeps_qualified_calls() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static class String {
+                static java.lang.String format(java.lang.String spec, java.lang.String text) {
+                    return "z";
+                }
+            }
+            static class Factory {
+                java.lang.String format(java.lang.String spec, java.lang.String text) {
+                    return text;
+                }
+            }
+            static class Reader {
+                Factory String;
+                Reader(Factory factory) { this.String = factory; }
+                int field() { return String.format("%s", "a").compareTo("b"); }
+                int explicit() { return this.String.format("%s", "a").compareTo("b"); }
+            }
+            static int parameter(Factory String) {
+                return String.format("%s", "a").compareTo("b");
+            }
+            static int local(Factory factory) {
+                Factory String = factory;
+                return String.format("%s", "a").compareTo("b");
+            }
+            static int qualified(Factory String) {
+                return C.String.format("%s", "a").compareTo("b");
+            }
+        }
+        """
+    )
+    subject = assert_module_executes(result.source)["C"]
+    factory = subject.Factory()
+    reader = subject.Reader(factory)
+    assert subject.qualified(factory) == 24
+    assert subject.parameter(factory) == -1
+    assert subject.local(factory) == -1
+    assert reader.field() == -1
+    assert reader.explicit() == -1
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_keeps_project_character_value_of() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static class Character {
+                int compareTo(Character value) { return 17; }
+                static Character valueOf(Character[] values) { return values[0]; }
+            }
+            static int compare(Character[] values) {
+                return Character.valueOf(values).compareTo(values[0]);
+            }
+        }
+        """,
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare([subject.Character()]) == 17
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_string_compare_to_evaluates_once_in_order_before_null_check(custom: bool) -> None:
+    cfg = CFG.model_copy(deep=True)
+    if custom:
+        cfg.exception_map["java.lang.NullPointerException"] = "ValueError"
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            String read(int index) { return ""; }
+            int compare() { return read(0).compareTo(read(1)); }
+        }
+        """,
+        cfg,
+    )
+    assert not result.diagnostics.unhandled
+    subject = assert_module_executes(result.source)["C"]()
+    calls: list[int] = []
+    values: list[str | None] = ["alpha", "zeta"]
+
+    def read(index: int) -> str | None:
+        calls.append(index)
+        return values[index]
+
+    subject.read = read
+    difference = subject.compare()
+    assert calls == [0, 1]
+    assert difference == -25
+    for pair in ([None, "x"], ["x", None]):
+        values[:] = pair
+        calls.clear()
+        with pytest.raises(ValueError if custom else AttributeError):
+            subject.compare()
+        assert calls == [0, 1]
+
+
+@pytest.mark.parametrize("name", ["Rank", "String", "Character"])
+def test_compare_to_calls_the_project_method(name: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static class Rank {
+                int compareTo(Rank other) { return 17; }
+            }
+
+            static int compare(Rank left, Rank right) { return left.compareTo(right); }
+            static Rank identity(Rank value) { return value; }
+            static int viaCall(Rank left, Rank right) { return identity(left).compareTo(right); }
+            static int text(java.lang.String left) { return left.compareTo("z"); }
+        }
+        """.replace("Rank", name),
+    )
+    assert not result.diagnostics.unhandled
+    subject = assert_module_executes(result.source)["C"]
+    rank = getattr(subject, name)
+    assert subject.compare(rank(), rank()) == 17
+    assert subject.via_call(rank(), rank()) == 17
+    assert subject.text("a") == -25
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_compare_to_object_to_string_checks_null_before_the_next_operand(custom: bool) -> None:
+    cfg = CFG.model_copy(deep=True)
+    if custom:
+        cfg.exception_map["java.lang.NullPointerException"] = "ValueError"
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            Object read(int index) { return ""; }
+            int compare() { return read(0).toString().compareTo(read(1).toString()); }
+
+            static int direct(Object left, Object right) {
+                return left.toString().compareTo(right.toString());
+            }
+
+            static int mixed(String left, Object right) {
+                return left.compareTo(right.toString());
+            }
+        }
+        """,
+        cfg,
+    )
+    subject = assert_module_executes(result.source)["C"]()
+    calls: list[str] = []
+
+    class Display:
+        def __init__(self, text: str) -> None:
+            self.text = text
+
+        def __str__(self) -> str:
+            calls.append(self.text)
+            return self.text
+
+    values: list[object] = [Display("alpha"), Display("zeta")]
+
+    def read(index: int) -> object:
+        calls.append(f"read {index}")
+        return values[index]
+
+    subject.read = read
+    assert subject.direct("😀", "\ue000") == -1987
+    assert subject.compare() == -25
+    assert calls == ["read 0", "alpha", "read 1", "zeta"]
+    error = ValueError if custom else AttributeError
+    calls.clear()
+    values[1] = None
+    with pytest.raises(error):
+        subject.compare()
+    assert calls == ["read 0", "alpha", "read 1"]
+    calls.clear()
+    values[0] = None
+    with pytest.raises(error):
+        subject.compare()
+    assert calls == ["read 0"]
+    with pytest.raises(error):
+        subject.mixed("alpha", None)
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        '(use ? value.toString() : "ok").compareTo("ok")',
+        '("pre" + (use ? value.toString() : "ok")).compareTo("preok")',
+        '-"ok".compareTo(use ? value.toString() : "ok")',
+    ],
+)
+def test_compare_to_checks_to_string_in_the_selected_operand(expression: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class Check {{
+            static int compare(boolean use, Object value) {{ return {expression}; }}
+        }}
+        """,
+        CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}}),
+    )
+    assert not result.diagnostics.unhandled
+    compare = assert_module_executes(result.source)["Check"].compare
+    assert compare(False, None) == 0
+    assert compare(True, True) == 5
+    with pytest.raises(ValueError):
+        compare(True, None)
+
+
+@pytest.mark.parametrize(
+    ("factory", "right", "expected"),
+    [
+        ("Integer.toString(10)", "2", -1),
+        ("java.lang.Integer.toString(10)", "9", -8),
+        ("Long.toString(-20L)", "-1", 1),
+        ("java.lang.Long.toString(10000000000L)", "1", 10),
+        ("Integer.toBinaryString(8)", "1", 3),
+        ("Integer.toHexString(255)", "a", 5),
+        ("Integer.toBinaryString(-1)", "1", 31),
+        ("Integer.toHexString(-1)", "f", 7),
+        ("Long.toBinaryString(-1L)", "1", 63),
+        ("Long.toHexString(-1L)", "f", 15),
+        ("Character.toString('a')", "z", -25),
+        ("Integer.toString('A')", "65", 0),
+        ("Character.toString(65)", "A", 0),
+        ("Character.toString(128512)", "\ue000", -1987),
+    ],
+)
+def test_compare_to_numeric_string_factory(factory: str, right: str, expected: int) -> None:
+    result = translate_source_with_diagnostics(
+        f"class C {{ static int compare(String right) {{ return {factory}.compareTo(right); }} }}"
+    )
+    compare = assert_module_executes(result.source)["C"].compare
+    assert compare(right) == expected
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize("owner", ["Integer", "Long"])
+def test_compare_to_keeps_project_numeric_string_factories(owner: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class C {{
+            static class {owner} {{
+                static String toHexString(int value) {{ return "z"; }}
+            }}
+            static int compare() {{ return {owner}.toHexString(10).compareTo("a"); }}
+        }}
+        """
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["C"].compare() == 25
+
+
+@pytest.mark.parametrize("method", ["toString", "toBinaryString", "toHexString"])
+def test_compare_to_numeric_string_factory_unboxes_the_argument(method: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class C {{
+            static int compare(Integer n) {{ return Integer.{method}(n).compareTo("0"); }}
+        }}
+        """,
+        CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}}),
+    )
+    compare = assert_module_executes(result.source)["C"].compare
+    with pytest.raises(ValueError):
+        compare(None)
+    assert compare(0) == 0
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_boolean_object_uses_java_spelling() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static int compare(Object left, String right) {
+                return left.toString().compareTo(right);
+            }
+        }
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare(True, "true") == 0
+    assert subject.compare(False, "false") == 0
+
+
+def test_compare_to_inferred_string_local() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static int compare(String right) {
+                var left = "alpha";
+                return left.compareTo(right);
+            }
+        }
+        """,
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare("zeta") == -25
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize(
+    ("wrapper", "primitive", "left", "right", "expected"),
+    [
+        ("Character", "char", "a", "z", -25),
+        ("java.lang.Character", "char", "\uffff", "\x00", 65535),
+        ("Integer", "int", 10, 30, -1),
+        ("Long", "long", 50, 2, 1),
+    ],
+)
+def test_compare_to_inferred_boxed_local(
+    wrapper: str, primitive: str, left: str | int, right: str | int, expected: int
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class C {{
+            static int compare({primitive} left, {primitive} right) {{
+                var boxed = {wrapper}.valueOf(left);
+                return boxed.compareTo(right);
+            }}
+        }}
+        """
+    )
+    compare = assert_module_executes(result.source)["C"].compare
+    assert compare(left, right) == expected
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_on_declared_string_return() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            String label() { return "alpha"; }
+
+            int compare(C other) {
+                return this.label().compareTo(other.label());
+            }
+
+            int compareOther(C other) {
+                return other.label().compareTo("zeta");
+            }
+        }
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    assert not result.diagnostics.warnings
+    cls = assert_module_executes(result.source)["C"]
+    left, right = cls(), cls()
+    right.label = lambda: "zeta"
+    assert left.compare(right) == -25
+    assert left.compare_other(left) == -25
+
+
+def test_compare_to_reports_an_unknown_receiver_and_keeps_project_dispatch() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static int compare(Factory factory) {
+                return factory.rank().compareTo(factory.rank());
+            }
+        }
+        """,
+    )
+
+    class Factory:
+        def rank(self):
+            return self
+
+        def compare_to(self, other):
+            return 17
+
+    assert any(
+        "compareTo" in gap.reason and "unresolved" in gap.reason
+        for gap in result.diagnostics.unhandled
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare(Factory()) == 17
+
+    class TextFactory:
+        def __init__(self):
+            self.values = iter(["😀", "\ue000"])
+
+        def rank(self):
+            return next(self.values)
+
+    assert subject.compare(TextFactory()) == -1987
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("String.valueOf(flag)", -6),
+        ("flag ? x : y", -25),
+        ("!flag ? x : y", -7),
+        ('"a" + x', -25),
+        ('x + "b"', -25),
+    ],
+)
+def test_compare_to_string_expressions(expression: str, expected: int) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static int compare(boolean flag, String x, String y) {
+                return (EXPR).compareTo("zeta");
+            }
+        }
+        """.replace("EXPR", expression),
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare(True, "alpha", "sigma") == expected
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize("expression", ["label()", "text", "other"])
+def test_compare_to_distinguishes_shadowed_string(expression: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static class String {
+                int compareTo(String value) { return 17; }
+            }
+            static java.lang.String label() { return "alpha"; }
+            static int compare() {
+                var text = "alpha";
+                var other = label();
+                return EXPR.compareTo("zeta");
+            }
+        }
+        """.replace("EXPR", expression),
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare() == -25
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_ignores_string_declared_inside_another_class() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Unrelated {
+            static class String {}
+        }
+        class C {
+            static int compare(String s) { return s.trim().compareTo("zeta"); }
+        }
+        """,
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare(" alpha ") == -25
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_keeps_project_string_value_of() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static class String {
+                int compareTo(String value) { return 17; }
+                static String valueOf(String value) { return value; }
+            }
+            static int compare(String another) {
+                return String.valueOf(another).compareTo(another);
+            }
+            static int inferred(String another) {
+                var first = String.valueOf(another);
+                return first.compareTo(another);
+            }
+        }
+        """,
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare(subject.String()) == 17
+    assert subject.inferred(subject.String()) == 17
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ["left", "((Comparable<Object>) left)"],
+)
+@pytest.mark.parametrize("snake_case", [False, True])
+def test_compare_to_erased_comparable(expression: str, snake_case: bool) -> None:
+    cfg = CFG.model_copy(deep=True)
+    cfg.snake_case_methods = snake_case
+    cfg.exception_map["java.lang.NullPointerException"] = "LookupError"
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static int compare(Comparable left, Object right) {
+                return EXPR.compareTo(right);
+            }
+        }
+        """.replace("EXPR", expression),
+        cfg,
+    )
+
+    class Rank:
+        def compare_to(self, other):
+            return 17
+
+        compareTo = compare_to
+
+    compare = assert_module_executes(result.source)["C"].compare
+    assert compare("alpha", "zeta") == -25
+    assert compare("😀", "\ue000") == -1987
+    assert compare(2, 10) == -1
+    assert compare(False, True) == -1
+    assert compare(float("nan"), float("inf")) == 1
+    assert compare(-0.0, 0.0) == -1
+    assert compare(0.0, -0.0) == 1
+    assert compare(float("nan"), float("nan")) == 0
+    assert compare(Rank(), Rank()) == 17
+    with pytest.raises(LookupError):
+        compare(None, None)
+    with pytest.raises(LookupError):
+        compare("a", None)
+    assert any("Comparable" in w.reason for w in result.diagnostics.warnings)
+
+
+@pytest.mark.parametrize("scope", ["class", "method"])
+def test_compare_to_type_parameter(scope: str) -> None:
+    param = "<T extends Comparable<T>>"
+    result = translate_source_with_diagnostics(
+        f"""
+        class C{param if scope == "class" else ""} {{
+            {param if scope == "method" else ""} int compare(T left, T right) {{
+                return left.compareTo(right);
+            }}
+        }}
+        """,
+    )
+    compare = assert_module_executes(result.source)["C"]().compare
+    assert compare("😀", "\ue000") == -1987
+    assert compare(6, 10) == -1
+    assert any("Comparable" in w.reason for w in result.diagnostics.warnings)
+
+
+@pytest.mark.parametrize("expression", ["h.token", "h.tokens[0]", "h.values.get(0)"])
+def test_compare_to_uses_the_scope_of_the_field_declaration(expression: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.List;
+        class C {
+            static class Holder {
+                static class String {
+                    int compareTo(String other) { return 17; }
+                }
+                String token;
+                String[] tokens;
+                List<String> values;
+            }
+
+            static int compare(Holder h) { return EXPR.compareTo(h.token); }
+        }
+        """.replace("EXPR", expression),
+    )
+    subject = assert_module_executes(result.source)["C"]
+    holder = subject.Holder()
+    holder.token = subject.Holder.String()
+    holder.tokens = holder.values = [holder.token]
+    assert subject.compare(holder) == 17
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_ignores_caller_shadowing_on_another_types_field() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static class Holder { String text; }
+            static class Reader {
+                static class String {}
+                static int compare(Holder h) { return h.text.compareTo("zeta"); }
+            }
+        }
+        """,
+    )
+    subject = assert_module_executes(result.source)["C"]
+    holder = subject.Holder()
+    holder.text = "alpha"
+    assert subject.Reader.compare(holder) == -25
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize("name", ["String", "Integer", "Character"])
+def test_compare_to_recognizes_a_type_parameter_shadowing_java_lang(name: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static <TOKEN extends Comparable<TOKEN>> int compare(TOKEN a, TOKEN b) {
+                return a.compareTo(b);
+            }
+            static int text(java.lang.String a) { return a.compareTo("zeta"); }
+        }
+        """.replace("TOKEN", name),
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare(2, 10) == -1
+    assert subject.compare("alpha", "zeta") == -25
+    assert subject.text("alpha") == -25
+    assert any("Comparable" in w.reason for w in result.diagnostics.warnings)
+
+
+@pytest.mark.parametrize("expression", ["identity(left)", "box.value"])
+def test_compare_to_reports_type_parameter_outside_its_declaration(expression: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static class Holder<String> { String value; }
+            static <String> String identity(String value) { return value; }
+            static int compare(Holder<Integer> box, Integer left, Integer right) {
+                return EXPR.compareTo(right);
+            }
+        }
+        """.replace("EXPR", expression),
+    )
+    assert any("unresolved compareTo" in gap.reason for gap in result.diagnostics.unhandled)
+    assert "_j2py_utf16_compare" not in result.source
+
+
+def test_compare_to_preserves_java_pattern_type_for_guard_and_value() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static int compare(Object value) {
+                return switch (value) {
+                    case String s when s.compareTo("alpha") == 0 -> s.compareTo("zeta");
+                    default -> 0;
+                };
+            }
+        }
+        """,
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare("alpha") == -25
+    assert subject.compare("beta") == 0
+    assert subject.compare(3) == 0
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_finds_a_statically_imported_string_type() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        package p;
+        import static p.Owner.String;
+        class Owner {
+            static class String {
+                int compareTo(String other) { return 17; }
+            }
+        }
+        class C {
+            static int compare(String value) { return value.compareTo(value); }
+        }
+        """,
+    )
+    classes = assert_module_executes(result.source)
+    assert classes["C"].compare(classes["Owner"].String()) == 17
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_marks_ambiguous_external_static_import() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import static external.Owner.String;
+        class C {
+            static int compare(String value) { return value.compareTo(value); }
+        }
+        """,
+    )
+    assert any("unresolved compareTo" in gap.reason for gap in result.diagnostics.unhandled)
+    assert "_j2py_utf16_compare" not in result.source
+
+
+def test_compare_to_big_integer_with_no_runtime_import() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.math.BigInteger;
+        class C {
+            static int compare(BigInteger left, BigInteger right) {
+                return left.compareTo(right);
+            }
+        }
+        """,
+    )
+    compare = assert_module_executes(result.source)["C"].compare
+    assert compare(1 << 80, 1 << 90) == -1
+    assert not result.diagnostics.unhandled
+
+
+def test_string_compare_to_numeric_control() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class C {
+            static int compare(String a, String b) {
+                return Long.valueOf(a).compareTo(Long.valueOf(b));
+            }
+        }
+        """,
+    )
+    assert not result.diagnostics.unhandled
+    compare = assert_module_executes(result.source)["C"].compare
+    assert compare("10", "2") == 1
+    assert compare("11", "100") == -1
+
+
+@pytest.mark.parametrize(
+    ("imports", "call"),
+    [
+        ("import java.util.Objects;", "Objects.hashCode"),
+        ("import java.util.*;", "Objects.hashCode"),
+        ("", "java.util.Objects.hashCode"),
+        # Source fragments may use static imports. javac rejects these two calls
+        # in a class because the inherited Object.hashCode() takes precedence.
+        ("import static java.util.Objects.hashCode;", "hashCode"),
+        ("import static java.util.Objects.*;", "hashCode"),
+    ],
+)
+def test_string_hash_code_owners(imports: str, call: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""{imports}
+        class Names {{
+            static int of(String text) {{ return {call}(text); }}
+            static int absent() {{ return {call}(null); }}
+        }}"""
+    )
+    assert not result.diagnostics.unhandled
+    names = assert_module_executes(result.source)["Names"]
+    assert names.absent() == 0
+    for value, expected in [
+        (None, 0),
+        ("", 0),
+        ("abc", 96354),
+        ("abcdef", -1424385949),
+        ("😀", 1772899),
+        ("\ud83d\ude00", 1772899),
+        ("\ud83d", 55357),
+        ("\ude00", 56832),
+    ]:
+        assert names.of(value) == expected
+    if call == "hashCode":
+        assert any("Object.hashCode()" in w.reason for w in result.diagnostics.warnings)
+
+
+@pytest.mark.parametrize("imports", ["import java.util.Objects;", "import java.util.*;"])
+@pytest.mark.parametrize("binding", ["lambda", "inherited"])
+def test_hash_call_keeps_an_objects_value_binding(imports: str, binding: str) -> None:
+    if binding == "lambda":
+        owner = """
+        class Reader {
+            static ToIntFunction<Adapter> read() {
+                return Objects -> Objects.hashCode("a");
+            }
+        }
+        """
+    else:
+        owner = """
+        class Base { static Adapter Objects = new Adapter(); }
+        class Reader extends Base {
+            static int read() { return Objects.hashCode("a"); }
+        }
+        """
+    result = translate_source_with_diagnostics(
+        imports
+        + """
+        import java.util.function.ToIntFunction;
+        class Adapter { int hashCode(String s) { return 17; } }
+        """
+        + owner
+    )
+    assert not result.diagnostics.unhandled
+    module = assert_module_executes(result.source)
+    answer = module["Reader"].read()
+    if binding == "lambda":
+        answer = answer(module["Adapter"]())
+    assert answer == 17
+
+
+@pytest.mark.parametrize("member", ["hashCode", "*"])
+def test_hash_call_prefers_project_varargs_to_static_import(member: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import static java.util.Objects.{member};
+        class Names {{
+            static int hashCode(String first, String... rest) {{ return 42; }}
+            static int read() {{ return hashCode("a"); }}
+        }}
+        """
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["Names"].read() == 42
+
+
+@pytest.mark.parametrize(
+    ("declaration", "name", "value", "expected"),
+    [
+        ("String", "_j2py_string_hash", "a", 97),
+        ("Integer", "_j2py_hash_code", -1, -1),
+    ],
+)
+def test_hash_call_avoids_parameter_names(
+    declaration: str, name: str, value: str | int, expected: int
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.Objects;
+        class Names {{
+            static int read({declaration} {name}) {{ return Objects.hashCode({name}); }}
+        }}
+        """
+    )
+    read = assert_module_executes(result.source)["Names"].read
+    assert read(value) == expected
+    assert read(None) == 0
+
+
+@pytest.mark.parametrize("collection", ["List", "ArrayList", "LinkedList", "Vector"])
+def test_hash_call_recognises_wildcard_lists(collection: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        class Names {{
+            static int read({collection}<String> items) {{ return items.hashCode(); }}
+        }}
+        """
+    )
+    read = assert_module_executes(result.source)["Names"].read
+    assert read(["a"]) == 128
+    assert read([]) == 1
+
+
+@pytest.mark.parametrize(("operand", "expected"), [("int", -1), ("long", 0)])
+def test_hash_call_preserves_primitive_expression_width(operand: str, expected: int) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class Numbers {{
+            static int read({operand} n) {{ return java.util.Objects.hashCode(n - 1); }}
+        }}
+        """
+    )
+    assert not result.diagnostics.unhandled
+    read = assert_module_executes(result.source)["Numbers"].read
+    assert read(0) == expected
+    assert read(2) == 1
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("b ? -1 : 0L", 0),
+        ("b ? -1L : 0", 0),
+        ("b ? (-1 + 0) : 0L", 0),
+        ("b ? -1 : -2", -1),
+    ],
+)
+def test_hash_call_boxes_promoted_integers(expression: str, expected: int) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class Numbers {{
+            static int read(boolean b) {{ return java.util.Objects.hashCode({expression}); }}
+        }}
+        """
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["Numbers"].read(True) == expected
+
+
+@pytest.mark.parametrize("expression", ["b ? 1 : 2.0", "n + 1.0", "b ? n : 2.0f"])
+def test_hash_call_reports_promoted_floating_point(expression: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class Numbers {{
+            static int read(boolean b, int n) {{
+                return java.util.Objects.hashCode({expression});
+            }}
+        }}
+        """
+    )
+    assert any("hashCode" in gap.reason for gap in result.diagnostics.unhandled)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "use ? text : new char[0]",
+        "use ? null : null",
+        "use ? null : new char[]{'x'}",
+    ],
+)
+def test_hash_call_checks_nullable_character_branches(expression: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class Check {{
+            static int read(boolean use, char[] text) {{
+                return String.valueOf({expression}).hashCode();
+            }}
+        }}
+        """
+    )
+    assert not result.diagnostics.unhandled
+    read = assert_module_executes(result.source)["Check"].read
+    with pytest.raises(AttributeError):
+        read(True, None)
+
+
+def test_hash_call_uses_the_inherited_instance_field() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.Objects;
+        class Adapter { int hashCode(String s) { return 29; } }
+        class Base { Adapter Objects = new Adapter(); }
+        class Reader extends Base { int read() { return Objects.hashCode("a"); } }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["Reader"]().read() == 29
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "text.hashCode()",
+        "java.util.Objects.hashCode(text)",
+        "text.getClass() == String.class ? 1 : 0",
+    ],
+)
+def test_hash_call_reports_an_uncaptured_outer_field(expression: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class Outer {{
+            String text = "a";
+            class Reader {{
+                int read(boolean use) {{ return use ? ({expression}) : 7; }}
+            }}
+            int sample(boolean use) {{ return new Reader().read(use); }}
+        }}
+        """
+    )
+    assert any("outer instance" in gap.reason for gap in result.diagnostics.unhandled)
+    outer = assert_module_executes(result.source)["Outer"]()
+    assert outer.sample(False) == 7
+    with pytest.raises(NotImplementedError):
+        outer.sample(True)
+
+
+def test_string_hash_code_width_and_null_mapping() -> None:
+    cfg = CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}})
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.Objects;
+        class Names {
+            static int direct(String s) { return s.hashCode(); }
+            static int combine(String label, String group, String artifact, int n) {
+                return artifact.hashCode() ^ group.hashCode() ^ Objects.hashCode(label) + n - 1 + 1;
+            }
+            static int increment(String s) { return s.hashCode() + 2147483647; }
+        }
+        """,
+        cfg,
+    )
+    assert not result.diagnostics.unhandled
+    names = assert_module_executes(result.source)["Names"]
+    with pytest.raises(ValueError):
+        names.direct(None)
+    assert names.direct("abcdef") == -1424385949
+    assert names.direct("😀") == 1772899
+    assert names.combine(None, "", "", 2) == 2
+    assert names.combine("é", "a", "b", 2147483647) == -2147483413
+    assert names.increment("a") == -2147483552
+
+
+def test_string_hash_code_is_stable_in_fresh_processes() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.Objects;
+        class Names {
+            static int run(String s) { return s.hashCode() + Objects.hashCode(s); }
+        }
+        """
+    )
+    program = (
+        "import sys\nsys.path.insert(0, sys.argv[1])\n"
+        "exec(sys.argv[2])\nprint(Names.run('abcdef'), Names.run('😀'))"
+    )
+    for _ in range(2):
+        actual = subprocess.check_output(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                program,
+                str(Path(_j2py_runtime_module.__file__).parent),
+                result.source,
+            ],
+            text=True,
+        )
+        assert actual.strip() == "1446195398 3545798"
+
+
+@pytest.mark.parametrize(
+    "call", ["Objects.hashCode(value)", "((int[]) value).hashCode()", "Objects.hashCode(1.0)"]
+)
+def test_string_hash_code_diagnoses_unproven_operands(call: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""import java.util.Objects;
+        class Names {{ int f(Object value) {{ return {call}; }} }}"""
+    )
+    assert [gap.text for gap in result.diagnostics.unhandled] == [call]
+    assert "hashCode" in result.diagnostics.unhandled[0].reason
+    assert "hash(" not in result.source
+
+
+@pytest.mark.parametrize("snake", [True, False])
+def test_string_hash_code_dispatches_erased_receivers(snake: bool) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.Objects;
+        class Names<T> {
+            static int direct(Object value) { return value.hashCode(); }
+            int optional(T value) { return Objects.hashCode(value); }
+        }
+        """,
+        CFG.model_copy(
+            update={
+                "snake_case_methods": snake,
+                "exception_map": {"java.lang.NullPointerException": "ValueError"},
+            }
+        ),
+    )
+
+    class Key:
+        def __hash__(self) -> int:
+            raise AssertionError("Python hashing leaked into a Java virtual call")
+
+        def hash_code(self) -> int:
+            return 23
+
+        def hashCode(self) -> int:
+            return 41
+
+    names = assert_module_executes(result.source)["Names"]()
+    assert names.optional(None) == 0
+    with pytest.raises(ValueError):
+        names.direct(None)
+    for run in (names.direct, names.optional):
+        assert run(Key()) == (23 if snake else 41)
+        assert run("abcdef") == -1424385949
+        assert run("😀") == 1772899
+        assert run(True) == 1231
+        assert run(False) == 1237
+        assert run(17) == 17
+        # Integer(-1) and Long(-1) have different hashes, as do arrays and lists.
+        for value in (-1, 2**40, 1.5, [], object()):
+            with pytest.raises(NotImplementedError, match="hashCode"):
+                run(value)
+    assert not result.diagnostics.unhandled
+    assert any("hashCode" in w.reason for w in result.diagnostics.warnings)
+
+
+@pytest.mark.parametrize(
+    ("declaration", "argument", "expected"),
+    [
+        ("java.math.BigInteger", 18446744073709551617, 962),
+        ("java.math.BigInteger", -123456789012345678901234567890123456789, -1932860589),
+        ("Integer", -1, -1),
+        ("Long", -1, 0),
+        ("Long", 4294967297, 0),
+        ("java.util.List<String>", ["g", None, "h"], 128878),
+        ("java.util.Set<String>", {"g", None, "h"}, 207),
+        ("java.util.Map<String,String>", {"one": "a", "two": "b"}, 225333),
+    ],
+)
+def test_string_hash_code_runtime_declarations(
+    declaration: str, argument: object, expected: int
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.Objects;
+        class Names {{
+            static int direct({declaration} x) {{ return x.hashCode(); }}
+            static int optional({declaration} x) {{ return Objects.hashCode(x); }}
+        }}
+        """
+    )
+    names = assert_module_executes(result.source)["Names"]
+    assert names.direct(argument) == expected
+    assert names.optional(argument) == expected
+    assert names.optional(None) == 0
+    with pytest.raises(AttributeError):
+        names.direct(None)
+    assert not result.diagnostics.unhandled
+
+
+def test_string_hash_code_calculates_boxed_constants() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        package sample;
+        import java.util.Objects;
+        class Values {
+            static int flag(boolean v) {
+                return v ? Boolean.TRUE.hashCode() : Boolean.FALSE.hashCode();
+            }
+            static int boxed() { return Objects.hashCode((java.lang.Boolean.FALSE)); }
+            static int number() { return java.util.Objects.hashCode(1); }
+        }
+        """
+    )
+    values = assert_module_executes(result.source)["Values"]
+    assert values.flag(True) == 1231
+    assert values.flag(False) == 1237
+    assert values.boxed() == 1237
+    assert values.number() == 1
+    assert not result.diagnostics.unhandled
+
+
+def test_string_hash_code_boxed_constant_does_not_capture_a_field() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Flags { String TRUE = "a"; }
+        class Parent { Flags Boolean = new Flags(); }
+        class Child extends Parent {
+            int read() { return Boolean.TRUE.hashCode(); }
+        }
+        """
+    )
+    child = assert_module_executes(result.source)["Child"]
+    assert child().read() == 97
+
+
+@pytest.mark.parametrize(
+    ("binding", "use", "method"),
+    [
+        ("import support.Token;", "static Token VALUE = new Token();", False),
+        ("", "boolean test(Object x) { return x instanceof Token; }", True),
+    ],
+)
+def test_get_class_gap_does_not_remove_another_runtime_type_binding(
+    monkeypatch: pytest.MonkeyPatch, binding: str, use: str, method: bool
+) -> None:
+    from types import ModuleType
+
+    token = ModuleType("Token")
+    assert_module_executes(translate_source("public class Token {}")[0], vars(token))
+    monkeypatch.setitem(sys.modules, "support.Token" if binding else "sample.Token", token)
+    result = translate_source_with_diagnostics(
+        f"""
+        package sample;
+        {binding}
+        class Probe {{
+            {use}
+            boolean exact(Object value) {{ return value.getClass() == Token.class; }}
+        }}
+        """
+    )
+    assert any("getClass" in gap.reason for gap in result.diagnostics.unhandled)
+    probe = assert_module_executes(result.source)["Probe"]
+    if method:
+        assert probe().test(token.Token()) is True
+        assert probe().test(object()) is False
+    else:
+        assert isinstance(probe.VALUE, token.Token)
+
+
+def test_get_class_comparison_does_not_eagerly_import_a_jdk_adapter() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        package sample;
+        import java.util.concurrent.atomic.AtomicInteger;
+        class Probe {
+            static int ok() { return 7; }
+            static Object fresh() { return new AtomicInteger(3); }
+            static boolean test(Object x) { return x instanceof AtomicInteger; }
+            static boolean exact(Object x) { return x.getClass() == AtomicInteger.class; }
+        }
+        """
+    )
+    assert any("getClass" in gap.reason for gap in result.diagnostics.unhandled)
+    assert assert_module_executes(result.source)["Probe"].ok() == 7
+
+
+def test_get_class_gap_keeps_the_configured_adapter() -> None:
+    cfg = CFG.model_copy(update={"import_map": {**CFG.import_map, "support.Token": ""}})
+    source, _ = translate_source(
+        """
+        package sample;
+        import support.Token;
+        class Probe {
+            static boolean test(Object x) { return x instanceof Token; }
+            static Token fresh() { return new Token(); }
+            static boolean exact(Object x) { return x.getClass() == Token.class; }
+        }
+        """,
+        cfg,
+    )
+
+    class Token:
+        pass
+
+    probe = assert_module_executes(source, {"Token": Token})["Probe"]
+    assert probe.test(Token()) is True
+    assert isinstance(probe.fresh(), Token)
+
+
+@pytest.mark.parametrize(
+    ("declarations", "expression"),
+    [
+        ("class String {}", "new String() instanceof String"),
+        ("import support.String;", "new String() instanceof String"),
+        ("class String {}", 'new java.lang.String("text") instanceof java.lang.String'),
+    ],
+)
+def test_get_class_and_instanceof_keep_project_and_jdk_strings_distinct(
+    declarations: str, expression: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import ModuleType
+
+    adapter = ModuleType("String")
+    assert_module_executes(translate_source("public class String {}")[0], vars(adapter))
+    monkeypatch.setitem(sys.modules, "support.String", adapter)
+    result = translate_source_with_diagnostics(
+        f"""
+        {declarations}
+        class Probe {{
+            static boolean yes() {{ return {expression}; }}
+        }}
+        """
+    )
+    assert assert_module_executes(result.source)["Probe"].yes() is True
+
+
+def test_get_class_gap_uses_the_mapped_python_name_in_other_expressions() -> None:
+    cfg = CFG.model_copy(
+        update={
+            "import_map": {**CFG.import_map, "support.String": "from builtins import list as Text"}
+        }
+    )
+    source, _ = translate_source(
+        """
+        import support.String;
+        class Probe {
+            static String fresh() { return new String(); }
+            static boolean test(Object x) { return x instanceof String; }
+            static boolean exact(Object x) { return (String.class) == (x.getClass()); }
+        }
+        """,
+        cfg,
+    )
+    probe = assert_module_executes(source)["Probe"]
+    assert probe.fresh() == []
+    assert probe.test([]) is True
+    assert probe.test("") is False
+
+
+def test_get_class_gap_rejects_a_python_keyword_in_the_project_import_path() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import support.async.String;
+        class Probe {
+            static Object fresh() { return new String(); }
+        }
+        """
+    )
+    assert any("import" in gap.reason for gap in result.diagnostics.unhandled)
+    probe = assert_module_executes(result.source)["Probe"]
+    with pytest.raises(NotImplementedError):
+        probe.fresh()
+
+
+def test_get_class_comparison_keeps_a_captured_outer_constructor_argument() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Probe {
+            int seed = 17;
+            class Token {
+                int read() { return Probe.this.seed; }
+            }
+            int check() {
+                Token t = new Token();
+                return t.getClass() == Token.class ? t.read() : 0;
+            }
+        }
+        """
+    )
+    assert assert_module_executes(result.source)["Probe"]().check() == 17
+
+
+def test_string_hash_code_external_inheritance() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Child extends Parent {
+            int direct() { return hashCode(); }
+            int base() { return super.hashCode(); }
+        }
+        """
+    )
+
+    class Parent:
+        def hash_code(self) -> int:
+            return 912
+
+    from tests.equivalence.harness import load_translated_module
+
+    module = load_translated_module(result.source, "_HashChild", {"Parent": Parent})
+    instance = module.Child()
+    assert instance.direct() == 912
+    assert instance.base() == 912
+    assert not result.diagnostics.unhandled
+
+
+def test_string_hash_code_class_token_does_not_invoke_an_instance_method() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Key {
+            public int hashCode() { return 98; }
+            int runtime() { return getClass().hashCode(); }
+            int parent() { return super.getClass().hashCode(); }
+            static int other(Key k) { return k.getClass().hashCode(); }
+            static int token(Class<?> c) { return c.hashCode(); }
+        }
+        """
+    )
+    key = assert_module_executes(result.source)["Key"]
+    code = key().runtime()
+    assert -(2**31) <= code < 2**31
+    assert code == key.other(key()) == key.token(key)
+    assert code == key().parent()
+    with pytest.raises(AttributeError):
+        key.other(None)
+    assert not result.diagnostics.unhandled
+    assert any("hashCode" in w.reason for w in result.diagnostics.warnings)
+
+
+def test_get_class_literal_is_not_a_shadowing_value() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class URL {
+            static boolean exact(Object URL) { return URL.getClass() == URL.class; }
+        }
+        class Match {
+            static boolean exact(Object URL) { return URL.class == URL.getClass(); }
+        }
+        """
+    )
+    scope = assert_module_executes(result.source)
+    for cls in (scope["URL"], scope["Match"]):
+        assert cls.exact(scope["URL"]()) is True
+        assert cls.exact(scope["Match"]()) is False
+    assert not result.diagnostics.unhandled
+
+
+def test_string_hash_code_null_is_not_a_project_varargs_array() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class HashInputs {
+            static int hashCode(String... values) { return 17; }
+            static int absent() { return java.util.Objects.hashCode(null); }
+        }
+        """
+    )
+    assert assert_module_executes(result.source)["HashInputs"].absent() == 0
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize(
+    "call", ["String.valueOf(b).hashCode()", "Objects.hashCode(String.valueOf(b))"]
+)
+def test_string_hash_code_boxed_text(call: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"import java.util.Objects; class Flags {{static int flag(boolean b) {{ return {call}; }}}}"
+    )
+    flag = assert_module_executes(result.source)["Flags"].flag
+    assert flag(True) == 3569038
+    assert flag(False) == 97196323
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize("method", ["chars", "missing"])
+def test_string_hash_code_null_char_array_is_not_a_null_object(method: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class HashInputs {
+            static int chars(char[] s) { return String.valueOf(s).hashCode(); }
+            static int missing() { return String.valueOf(null).hashCode(); }
+            static int absent() { return String.valueOf((Object) null).hashCode(); }
+        }
+        """,
+        CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}}),
+    )
+    inputs = assert_module_executes(result.source)["HashInputs"]
+    assert inputs.chars(["a", "b"]) == 3105
+    assert inputs.absent() == 3392903
+    with pytest.raises(ValueError):
+        getattr(inputs, method)(*([None] if method == "chars" else []))
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ["chars()", "use ? chars() : null", "use ? text : null", "(char[]) null"],
+)
+def test_string_hash_checks_nullable_array_expressions(expression: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class Check {{
+            static char[] chars() {{ return null; }}
+            static int read(boolean use, char[] text) {{
+                return String.valueOf({expression}).hashCode();
+            }}
+        }}
+        """,
+        CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}}),
+    )
+    assert not result.diagnostics.unhandled
+    read = assert_module_executes(result.source)["Check"].read
+    with pytest.raises(ValueError):
+        read(True, None)
+    with pytest.raises(ValueError):
+        read(False, ["a"])
+
+
+@pytest.mark.parametrize(
+    ("java_return", "expression", "selected", "fallback"),
+    [
+        ("int", '(use ? value.toString() : "ok").hashCode()', 3569038, 3548),
+        ("int", 'Objects.hashCode(use ? value.toString() : "ok")', 3569038, 3548),
+        ("int", '("" + (use ? value.toString() : "ok")).hashCode()', 3569038, 3548),
+        ("boolean", '(use ? value.toString() : "ok").getClass() == String.class', True, True),
+    ],
+)
+def test_string_hash_and_class_preserve_lazy_conversion(
+    java_return: str, expression: str, selected: object, fallback: object
+) -> None:
+    result = translate_source_with_diagnostics(
+        "import java.util.Objects; class Check {"
+        f"static {java_return} read(boolean use, Object value) {{ return {expression}; }}"
+        "}",
+        CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}}),
+    )
+    assert not result.diagnostics.unhandled
+    read = assert_module_executes(result.source)["Check"].read
+    assert read(False, None) == fallback
+    with pytest.raises(ValueError):
+        read(True, None)
+    assert read(True, True) == selected
+
+
+def test_string_hash_code_method_on_a_project_value_of_result() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class String {
+            public int hashCode() { return 17; }
+            static String valueOf(int v) { return new String(); }
+        }
+        class HashInputs {
+            static int number(int value) { return String.valueOf(value).hashCode(); }
+        }
+        """
+    )
+    assert assert_module_executes(result.source)["HashInputs"].number(3) == 17
+
+
+def test_string_hash_code_preserves_project_dispatch() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Objects {
+            static int hashCode(java.lang.String s) { return 17; }
+        }
+        class String {
+            public int hashCode() { return 23; }
+        }
+        class Names {
+            static int fromType(java.lang.String s) { return Objects.hashCode(s); }
+            static int fromInstance(String value) { return value.hashCode(); }
+            static int jdk(java.lang.String s) { return java.util.Objects.hashCode(s); }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    scope = assert_module_executes(result.source)
+    names = scope["Names"]
+    assert names.from_type("abc") == 17
+    assert names.from_instance(scope["String"]()) == 23
+    assert names.jdk("abc") == 96354
+
+
+@pytest.mark.parametrize(
+    "imports",
+    ["import static java.util.Objects.*;", "import static java.util.Objects.hashCode;"],
+)
+def test_string_hash_code_keeps_locally_declared_overloads(imports: str) -> None:
+    result = translate_source_with_diagnostics(
+        imports
+        + """
+        class Names {
+            static int hashCode(String value) { return 29; }
+            static int run(String value) { return hashCode(value); }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["Names"].run("abc") == 29
+
+
+def test_string_hash_code_respects_external_dispatch_and_reports_erasure() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.Objects;
+        import org.example.Key;
+        class Names {
+            static int direct(Key value) { return value.hashCode(); }
+            static int erased(Object value) { return Objects.hashCode(value); }
+        }
+        """
+    )
+
+    class Key:
+        def hash_code(self) -> int:
+            return 31
+
+    class Objects:
+        @staticmethod
+        def hash_code(value: Key) -> int:
+            return value.hash_code()
+
+    assert any(gap.text == "Objects.hashCode(value)" for gap in result.diagnostics.unhandled)
+    scope = assert_module_executes(result.source)
+    scope["Objects"] = Objects
+    assert scope["Names"].direct(Key()) == 31
+    assert scope["Names"].erased(Key()) == 31
+
+
+def test_string_hash_code_does_not_override_qualified_or_suppressed_project_owners() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import org.example.Objects;
+        class Names {
+            static int imported(String value) { return Objects.hashCode(value); }
+            static int qualified(String value) { return org.example.Objects.hashCode(value); }
+            static int explicit(String value) { return java.util.Objects.hashCode(value); }
+        }
+        """,
+        CFG.model_copy(update={"import_map": {"org.example.Objects": ""}}),
+    )
+    assert result.source.count("_j2py_string_hash(") == 1
+    assert assert_module_executes(result.source)["Names"].explicit("abc") == 96354
+
+
+def test_string_hash_code_evaluates_nullable_values_once() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.Objects;
+        class Names {
+            static int calls = 0;
+            static String next(String s) { Names.calls = Names.calls + 1; return s; }
+            static int run(String s) { return Objects.hashCode(next(s)); }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    names = assert_module_executes(result.source)["Names"]
+    assert names.run(None) == 0 and names.calls == 1
+    assert names.run("abc") == 96354 and names.calls == 2
+    with pytest.raises(TypeError):
+        names.run(7)
+
+
+@pytest.mark.parametrize(
+    "call", ["a.hashCode()", "hashCode()", "this.hashCode()", "super.hashCode()"]
+)
+def test_string_hash_code_flags_object_identity(call: str) -> None:
+    result = translate_source_with_diagnostics(f"class C {{ int use(C a) {{ return {call}; }} }}")
+    assert any(gap.text == call for gap in result.diagnostics.unhandled)
+
+
+@pytest.mark.parametrize("source", ["hashCode", "*"])
+def test_string_hash_code_prefers_inherited_user_methods(source: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"import static java.util.Objects.{source};"
+        + """
+        class Base {
+            static int hashCode(String s) { return 17; }
+        }
+        class Child extends Base {
+            static int run(String s) { return hashCode(s); }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["Child"].run("abc") == 17
+
+
+def test_string_hash_code_virtual_call_ignores_inherited_static_overload() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Base {
+            public int hashCode() { return 47; }
+            public static int hashCode(String s) { return 22; }
+        }
+        class Middle extends Base {}
+        class Child extends Middle {
+            int implicit() { return hashCode(); }
+            int explicit() { return this.hashCode(); }
+            int other() { return hashCode("yo"); }
+        }
+        """
+    )
+    cls = assert_module_executes(result.source)["Child"]
+    child = cls()
+    assert child.implicit() == child.explicit() == 47
+    assert child.other() == 22
+
+    class Derived(cls):
+        def hash_code(self) -> int:
+            return 53
+
+    assert Derived().implicit() == 53
+    assert not result.diagnostics.unhandled
+
+
+def test_string_hash_code_prefers_inherited_no_argument_override() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Base { public int hashCode() { return 38; } }
+        class Child extends Base {
+            int direct(Child c) { return c.hashCode(); }
+            int implicit() { return hashCode(); }
+            int parent() { return super.hashCode(); }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    child = assert_module_executes(result.source)["Child"]()
+    assert child.direct(child) == child.parent() == child.implicit() == 38
+
+
+@pytest.mark.parametrize(
+    ("java_return", "expression", "expected"),
+    [
+        ("int", "value.toString().hashCode()", 3569038),
+        ("int", "Objects.hashCode(value.toString())", 3569038),
+        ("boolean", "value.toString().getClass() == String.class", True),
+    ],
+)
+def test_string_hash_code_preserves_to_string_dereference(
+    java_return: str, expression: str, expected: object
+) -> None:
+    result = translate_source_with_diagnostics(
+        "import java.util.Objects; class Names {"
+        f"static {java_return} run(Object value) {{ return {expression}; }}"
+        "}",
+        CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}}),
+    )
+    assert not result.diagnostics.unhandled
+    run = assert_module_executes(result.source)["Names"].run
+    assert run(True) == expected
+    with pytest.raises(ValueError):
+        run(None)
 
 
 def test_char_at_uses_utf16() -> None:
@@ -1871,8 +4537,7 @@ def test_new_string_char_array_lowers_to_join() -> None:
     assert "_j2py_string_from_value" not in result.source
     assert "from Chars.String import String" not in result.source
     assert_valid_python(result.source)
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<chars>", "exec"), namespace)
+    namespace = assert_module_executes(result.source, filename="<chars>")
     chars = namespace["Chars"]()
     assert chars.from_chars(["x", "y"]) == "xy"  # type: ignore[attr-defined]
     assert chars.from_parenthesized(["p", "q"]) == "pq"  # type: ignore[attr-defined]
@@ -1930,8 +4595,7 @@ def test_new_string_offset_count_constructor_lowers_per_element_kind() -> None:
     assert 'return "".join(chars[off:off + len_])' in result.source
     assert "return _j2py_string_from_value(bytes_[off:off + len_])" in result.source
     assert_valid_python(result.source)
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<slices>", "exec"), namespace)
+    namespace = assert_module_executes(result.source, filename="<slices>")
     slices = namespace["Slices"]()
     # 0x1F600 (😀) plus surrounding code points; offset/count select a window.
     assert slices.from_code_points([72, 0x1F600, 105], 0, 2) == "H\U0001f600"  # type: ignore[attr-defined]
@@ -2050,6 +4714,403 @@ def test_index_of_lowers_to_find() -> None:
     assert "haystack.find(needle, from_)" in python_source
     assert "indexOf" not in python_source
     assert_valid_python(python_source)
+
+
+@pytest.mark.parametrize(
+    ("declaration", "lookup", "values", "expected"),
+    [
+        ("Map<String, String>", 'values.get("key")', {"key": "alpha"}, -1),
+        ("HashMap<Integer, String>", "values.get(1)", {1: "z"}, 24),
+        ("Map<Integer, ? extends String>", "values.get(1)", {1: "z"}, 24),
+        ("java.util.Map<Integer, java.lang.String>", "values.get(1)", {1: "a"}, -1),
+        ("Map<Map<Integer, String>, String>", "values.get(null)", {None: "z"}, 24),
+        ("Map<String, List<String>>", 'values.get("key").get(0)', {"key": ["z"]}, 24),
+        ("Map<String, Map<Integer, String>>", 'values.get("key").get(1)', {"key": {1: "z"}}, 24),
+    ],
+)
+def test_compare_to_map_get_uses_the_declared_value(
+    declaration: str, lookup: str, values: dict[object, object], expected: int
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.Map;
+        import java.util.HashMap;
+        import java.util.List;
+        class C {{
+            static int compare({declaration} values) {{ return {lookup}.compareTo("b"); }}
+        }}
+        """
+    )
+    compare = assert_module_executes(result.source)["C"].compare
+    assert compare(values) == expected
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize("name", ["A", "String"])
+def test_compare_to_generic_field_in_declaring_class(name: str) -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Checks {
+            static class Builder<TOKEN extends Comparable<TOKEN>> {
+                private final TOKEN a;
+                Builder(TOKEN a) { this.a = a; }
+                int compare(TOKEN b) { return a.compareTo(b); }
+            }
+        }
+        """.replace("TOKEN", name),
+    )
+    builder = assert_module_executes(result.source)["Checks"].Builder
+    assert builder("😀").compare("\ue000") == -1987
+    assert builder(10).compare(1) == 1
+    assert any("Comparable" in w.reason for w in result.diagnostics.warnings)
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize("param", ["text", "(text)", "(String text)"])
+def test_compare_to_lambda_parameter_does_not_capture_an_outer_field(param: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.List;
+        class Outer {{
+            String text = "zero";
+            class Reader {{
+                List<Integer> ranks(List<String> values) {{
+                    return values.stream().map({param} -> text.compareTo("zeta")).toList();
+                }}
+            }}
+        }}
+        """,
+    )
+    reader = assert_module_executes(result.source)["Outer"].Reader()
+    assert reader.ranks(["alpha", "zeta"]) == [-25, 0]
+
+
+def test_compare_to_inherits_member_types_only_from_direct_supertypes() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        interface Base { class String { int compareTo(String other) { return 17; } } }
+        interface Derived extends Base {}
+        interface Marker<T> {}
+        class Child implements Derived {
+            static int cmp(String a, String b) { return a.compareTo(b); }
+        }
+        class Independent implements Marker<Base> {
+            static int cmp(String a, String b) { return a.compareTo(b); }
+        }
+        """,
+    )
+    ns = assert_module_executes(result.source)
+    text = ns["Base"].String
+    assert ns["Child"].cmp(text(), text()) == 17
+    assert ns["Independent"].cmp("alpha", "zeta") == -25
+
+
+def test_compare_to_inherited_field_precedes_the_enclosing_one() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Base { static String text = "a"; }
+        class Outer {
+            String text = "z";
+            class Reader extends Base { int cmp() { return text.compareTo("b"); } }
+            int sample() { return new Reader().cmp(); }
+        }
+        """,
+    )
+    outer = assert_module_executes(result.source)["Outer"]
+    assert outer().sample() == -1
+    assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize(
+    "constructor",
+    [
+        "int sample() { return new Reader().cmp(); }",
+        "int sample(Outer other) { return other.new Reader().cmp(); }",
+        "static int sample(Outer other) { return other.new Reader().cmp(); }",
+    ],
+)
+def test_compare_to_reports_missing_outer_instance(constructor: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class Outer {{
+            String text = "a";
+            class Reader {{
+                int cmp() {{ return text.compareTo("b"); }}
+            }}
+            {constructor}
+        }}
+        """,
+    )
+    assert any("outer instance" in gap.reason for gap in result.diagnostics.unhandled)
+    outer = assert_module_executes(result.source)["Outer"]
+    other = outer()
+    other.text = "c"
+    with pytest.raises(NotImplementedError):
+        outer().sample(*([other] if "other" in constructor else []))
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ['text.trim().compareTo("a")', '"a".compareTo(text)', '(useField ? text : "a").compareTo("a")'],
+)
+def test_compare_to_uncaptured_field_fails_only_if_read(expression: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        class Outer {{
+            String text = "b";
+            class Reader {{
+                int cmp(boolean useField) {{ return {expression}; }}
+            }}
+            int sample(boolean useField) {{ return new Reader().cmp(useField); }}
+        }}
+        """,
+    )
+    assert any("outer instance" in gap.reason for gap in result.diagnostics.unhandled)
+    outer = assert_module_executes(result.source)["Outer"]
+    if "?" in expression:
+        assert outer().sample(False) == 0
+    with pytest.raises(NotImplementedError):
+        outer().sample(True)
+
+
+def test_compare_to_static_outer_field_keeps_its_owner_with_instance_capture() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Outer {
+            private static String label = "one";
+            String text = "text";
+            class Reader {
+                int cmp() { label = Outer.this.text; return label.compareTo("text"); }
+            }
+            int sample() { return new Reader().cmp(); }
+        }
+        """,
+    )
+    outer = assert_module_executes(result.source)["Outer"]
+    assert outer().sample() == 0
+    assert outer.label == "text"
+
+
+def test_compare_to_uses_an_implemented_interfaces_member_type() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        interface Base { class String { int compareTo(String other) { return 17; } } }
+        class Child implements Base {
+            static int cmp(String a, String b) { return a.compareTo(b); }
+        }
+        """,
+    )
+    ns = assert_module_executes(result.source)
+    text = ns["Base"].String
+    assert ns["Child"].cmp(text(), text()) == 17
+
+
+@pytest.mark.parametrize("static", [False, True])
+def test_compare_to_uses_the_enclosing_fields_declaration(static: bool) -> None:
+    modifier = "static " if static else ""
+    result = translate_source_with_diagnostics(
+        f"""
+        class Outer {{
+            {modifier}String text = "alpha";
+            {modifier}class Reader {{
+                class String {{}}
+                {"" if static else "Outer owner() { return Outer.this; }"}
+                int cmp() {{ return text.compareTo("zeta"); }}
+            }}
+            int sample() {{ return new Reader().cmp(); }}
+        }}
+        """
+    )
+    assert not result.diagnostics.unhandled
+    outer = assert_module_executes(result.source)["Outer"]
+    assert outer().sample() == -25
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        "class Base { static class String { int compareTo(String other) { return 17; } } }",
+        "class A { static class String { int compareTo(String other) { return 17; } } } "
+        "class Base extends A {}",
+    ],
+)
+def test_compare_to_uses_an_inherited_member_type(base: str) -> None:
+    result = translate_source_with_diagnostics(
+        base
+        + """
+        class Child extends Base {
+            static int cmp(String a, String b) { return a.compareTo(b); }
+        }
+        """
+    )
+    ns = assert_module_executes(result.source)
+    text = ns["Base"].String
+    assert ns["Child"].cmp(text(), text()) == 17
+
+
+@pytest.mark.parametrize("name", ["Map", "HashMap"])
+def test_compare_to_join_treats_a_null_map_value_as_one_element(name: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        import java.util.*;
+        class Joiner {{
+            static int cmp({name}<String, String> m) {{
+                return String.join(",", m.get("key")).compareTo("null");
+            }}
+        }}
+        """
+    )
+    assert not result.diagnostics.unhandled
+    cmp = assert_module_executes(result.source)["Joiner"].cmp
+    assert cmp({}) == 0
+    assert cmp({"key": None}) == 0
+    assert cmp({"key": "alpha"}) == -13
+
+
+@pytest.mark.parametrize("owner", ["Unknown", "Factories.Imported"])
+def test_compare_to_wildcard_lookup_preserves_unresolved_diagnostics(owner: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""
+        package example;
+        import static example.{owner}.*;
+        class Factories {{
+            static class Imported {{
+                static String toHexString(long x) {{ return "wrong"; }}
+            }}
+            static String toHexString(long x) {{ return "local"; }}
+            static int cmp(long x) {{ return toHexString(x).compareTo("local"); }}
+        }}
+        """,
+    )
+    assert assert_module_executes(result.source)["Factories"].cmp(16) == 0
+    unresolved = [
+        w.facts["member"]
+        for w in result.diagnostics.warnings
+        if w.category == "wildcard_static_import_unresolved" and w.node_type == "method_invocation"
+    ]
+    assert unresolved == (["toHexString"] if owner == "Unknown" else [])
+
+
+def test_compare_to_method_wins_over_imported_numeric_string_factory() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import static java.lang.Long.toHexString;
+        class Factories {
+            static String toHexString(long x) { return "local"; }
+            static int cmp(long x) { return toHexString(x).compareTo("local"); }
+            static int qualified(long x) { return Long.toHexString(x).compareTo("10"); }
+        }
+        """
+    )
+    cls = assert_module_executes(result.source)["Factories"]
+    assert cls.qualified(16) == 0
+    assert cls.cmp(16) == 0
+
+
+def test_compare_to_runtime_helper_does_not_call_an_integer_parameter() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Test {
+            static int cmp(String a, String b, int _j2py_utf16_compare) {
+                return a.compareTo(b) + _j2py_utf16_compare;
+            }
+        }
+        """
+    )
+    cmp = assert_module_executes(result.source)["Test"].cmp
+    assert cmp("alpha", "zeta", 3) == -22
+
+
+def test_compare_to_map_get_checks_missing_and_null_values() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.Map;
+        class C {
+            static int compare(Map<String, String> values) {
+                return values.get("key").compareTo("\\uE000");
+            }
+            static int number(Map<String, Integer> values) {
+                return values.get("key").compareTo(3);
+            }
+        }
+        """,
+        CFG.model_copy(update={"exception_map": {"java.lang.NullPointerException": "ValueError"}}),
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare({"key": "😀"}) == -1987
+    assert subject.number({"key": 23}) == 1
+    for values in ({}, {"key": None}):
+        with pytest.raises(ValueError):
+            subject.compare(values)
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_map_get_resolves_the_value_in_its_declaring_class() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.Map;
+        class C {
+            static class Holder {
+                static class String { int compareTo(String other) { return 17; } }
+                Map<Integer, String> values;
+            }
+            static int compare(Holder h, Holder.String other) {
+                return h.values.get(0).compareTo(other);
+            }
+        }
+        """
+    )
+    subject = assert_module_executes(result.source)["C"]
+    holder = subject.Holder()
+    holder.values = {0: subject.Holder.String()}
+    assert subject.compare(holder, subject.Holder.String()) == 17
+    assert not result.diagnostics.unhandled
+
+
+def test_compare_to_map_get_keeps_a_project_map_method() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        import java.util.Map;
+        class C {
+            static class Rank { int compareTo(Rank other) { return 17; } }
+            static class Holder {
+                static class Map<K, V> {
+                    Rank value;
+                    Rank get(K key) { return value; }
+                }
+                Map<Integer, String> values;
+            }
+            static int compare(Holder h, Rank other) {
+                return h.values.get(0).compareTo(other);
+            }
+        }
+        """
+    )
+    subject = assert_module_executes(result.source)["C"]
+    holder = subject.Holder()
+    holder.values = subject.Holder.Map()
+    holder.values.value = subject.Rank()
+    assert subject.compare(holder, subject.Rank()) == 17
+
+
+def test_compare_to_map_get_does_not_guess_an_imported_project_value_type() -> None:
+    cfg = CFG.model_copy(deep=True)
+    cfg.import_map["example.Map"] = ""
+    result = translate_source_with_diagnostics(
+        """
+        import example.Map;
+        class C {
+            static class Rank { int compareTo(Rank other) { return 17; } }
+            static int compare(Map<Integer, String> values, Rank other) {
+                return values.get(0).compareTo(other);
+            }
+        }
+        """,
+        cfg,
+    )
+    subject = assert_module_executes(result.source)["C"]
+    assert subject.compare({0: subject.Rank()}, subject.Rank()) == 17
+    assert any("unresolved compareTo" in gap.reason for gap in result.diagnostics.unhandled)
 
 
 def test_map_get_preserves_missing_key_semantics() -> None:
@@ -3954,8 +7015,7 @@ def test_binary_expression_ignores_line_comments_before_operator() -> None:
     assert "or _j2py_array_get(bytes_, index) >" in result.source
     assert_valid_python(result.source)
 
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<translated>", "exec"), namespace)
+    namespace = assert_module_executes(result.source)
     translated = namespace["CommentedBinary"]()
     assert translated.both(True, False) is False
     assert translated.both(True, True) is True
@@ -3997,10 +7057,10 @@ def test_multiline_ternary_ignores_comments_around_string_concatenation() -> Non
 
     assert result.coverage == 1.0
     assert not result.diagnostics.unhandled
-    assert (
-        'return f"[{_j2py_string_value(name)}]" if enabled '
-        'else f"missing:{_j2py_string_value(name)}"' in result.source
-    )
+    label = assert_module_executes(result.source)["Ternaries"]().label
+    assert label(True, "a") == "[a]"
+    assert label(False, "b") == "missing:b"
+    assert all(len(line) <= 88 for line in result.source.splitlines())
     assert "malformed ternary expression" not in result.source
     assert "display name" not in result.source
     assert "fallback label" not in result.source
@@ -4613,8 +7673,7 @@ def test_postfix_update_array_access_preserves_original_index() -> None:
     assert "self.values[self.index += 1]" not in src
     assert_valid_python(src)
 
-    namespace: dict[str, object] = {}
-    exec(compile(src, "<postfix-subscripts>", "exec"), namespace)
+    namespace = assert_module_executes(src, filename="<postfix-subscripts>")
     instance = namespace["PostfixSubscripts"]([1, 2, 0])
     assert instance.next_value() == 1  # type: ignore[attr-defined]
     assert instance.store_value() == 2  # type: ignore[attr-defined]
@@ -4651,8 +7710,7 @@ def test_varargs_parameters_are_mutable_inside_method_body() -> None:
     assert "args = tuple(args[0])" not in src
     assert_valid_python(src)
 
-    namespace: dict[str, object] = {}
-    exec(compile(src, "<varargs-mutation>", "exec"), namespace)
+    namespace = assert_module_executes(src, filename="<varargs-mutation>")
     varargs_mutation = namespace["VarargsMutation"]
     assert varargs_mutation.first_or_default() == "fallback"  # type: ignore[attr-defined]
     assert varargs_mutation.first_or_default("old") == "changed"  # type: ignore[attr-defined]
@@ -4683,8 +7741,7 @@ def test_spread_parameter_format_detection_is_scoped_per_method() -> None:
     assert "return template % args" in src
     assert_valid_python(src)
 
-    namespace: dict[str, object] = {}
-    exec(compile(src, "<format-scope>", "exec"), namespace)
+    namespace = assert_module_executes(src, filename="<format-scope>")
     format_scope = namespace["FormatScope"]
     assert format_scope.varargs_message("%s=%X", "n", 10) == "n=A"  # type: ignore[attr-defined]
     assert format_scope.single_arg_message("%s", "ok") == "ok"  # type: ignore[attr-defined]
@@ -4741,8 +7798,7 @@ def test_postfix_update_array_assignment_lhs_remains_assignable() -> None:
     assert "_j2py_value_" not in src
     assert_valid_python(src)
 
-    namespace: dict[str, object] = {}
-    exec(compile(src, "<postfix-array-assignment>", "exec"), namespace)
+    namespace = assert_module_executes(src, filename="<postfix-array-assignment>")
     assert namespace["PostfixArrayAssignment"]().write_first([0]) == 8
 
 
