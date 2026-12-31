@@ -11,6 +11,9 @@ public class Main {
     }
     static int hashOf(String label) { return Objects.hashCode(label); }
     static int direct(String label) { return label.hashCode() + 2147483647; }
+    static int intHash(int n) { return Objects.hashCode(n - 1); }
+    static int longHash(boolean first) { return Objects.hashCode(first ? -1 : 0L); }
+    static int nullChars(boolean first) { return String.valueOf(first ? null : null).hashCode(); }
     public static void main(String[] args) {
         Main a = new Main(1, 2);
         Main b = new Main(4, 6);
@@ -19,6 +22,13 @@ public class Main {
         System.out.println(a.sameType(b) ? "same" : "different");
         System.out.println(a.sameType("point") ? "same" : "different");
         System.out.println(a.sameType(null) ? "same" : "different");
+        System.out.println(intHash(0));
+        System.out.println(longHash(true));
+        try {
+            System.out.println(nullChars(true));
+        } catch (NullPointerException missing) {
+            System.out.println("null conditional");
+        }
         System.out.println(hashOf(null));
         System.out.println(hashOf("abcdef"));
         System.out.println(hashOf("\uD83D\uDE00"));

@@ -89,6 +89,7 @@ JDK_EXCEPTION_MAP: dict[str, str] = {
     "java.io.FileNotFoundException": "FileNotFoundError",
     "java.lang.InterruptedException": "InterruptedError",
     "java.lang.NumberFormatException": "ValueError",
+    "java.lang.NegativeArraySizeException": "ValueError",
     "java.lang.StackOverflowError": "RecursionError",
     "java.lang.OutOfMemoryError": "MemoryError",
     "java.lang.AssertionError": "AssertionError",

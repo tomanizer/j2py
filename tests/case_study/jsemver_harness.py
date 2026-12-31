@@ -24,13 +24,11 @@ The harness keeps external scaffolding separate from any residual translator pat
 
 from __future__ import annotations
 
-import sys
 import types
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import j2py.translate.runtime.j2py_runtime as _j2py_runtime_module
 from j2py.analyze.symbols import extract_symbols
 from j2py.config.loader import ConfigLoader
 from j2py.parse.java_ast import parse_source
@@ -44,10 +42,7 @@ from j2py.translate.classes.members import (
     merge_class_static_method_indexes,
 )
 from j2py.translate.skeleton import translate_skeleton_with_diagnostics
-
-# Translated files emit ``from j2py_runtime import overloaded``; register the module
-# under the expected top-level name so the linked exec() can resolve it.
-sys.modules.setdefault("j2py_runtime", _j2py_runtime_module)
+from tests.translate.skeleton.helpers import assert_module_executes
 
 JAVA_DIR = Path(__file__).parent.parent / "fixtures" / "case_study" / "jsemver" / "java"
 
@@ -206,7 +201,7 @@ def link_util_namespace() -> types.SimpleNamespace:
         stripped = _strip_linked_imports(sources[name])
         patched, applied = _apply_residual_gap_patches(name, stripped)
         applied_gaps.extend(applied)
-        exec(compile(patched, f"<jsemver-util:{name}>", "exec"), shared)  # noqa: S102
+        assert_module_executes(patched, shared, filename=f"<jsemver-util:{name}>")
 
     return types.SimpleNamespace(
         Stream=shared["Stream"],
@@ -229,7 +224,7 @@ def link_version_core_namespace() -> types.SimpleNamespace:
         stripped = _strip_linked_imports(sources[name])
         patched, applied = _apply_residual_gap_patches(name, stripped)
         applied_gaps.extend(applied)
-        exec(compile(patched, f"<jsemver-core:{name}>", "exec"), shared)  # noqa: S102
+        assert_module_executes(patched, shared, filename=f"<jsemver-core:{name}>")
 
     return types.SimpleNamespace(
         ParseException=shared["ParseException"],

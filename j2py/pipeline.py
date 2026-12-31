@@ -12,6 +12,7 @@ from collections import deque
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import Literal, TypeVar, cast
 
@@ -64,6 +65,8 @@ class TranslationResult:
     llm_review_error: str | None = None
     skipped: bool = False
     input_fingerprint: str | None = None
+    source_sha256: str | None = None
+    source_loc: int | None = None
 
 
 @dataclass
@@ -585,7 +588,9 @@ def translate_directory(
     # Only persist a digest. Configuration may include private endpoint details.
     inputs = (
         __version__,
+        _translator_fingerprint(Path(__file__).parent),
         _config_fingerprint(cfg),
+        WIRING_METADATA_SCHEMA_VERSION if cfg.emit_wiring_metadata else None,
         use_llm,
         effective_model,
         effective_provider,
@@ -633,6 +638,7 @@ def translate_directory(
                 output_root=output_root,
                 symbols_by_path=symbols_by_path,
                 graph=graph,
+                parsed_by_path=parsed_by_path,
                 previous=previous_state,
                 fingerprint=fingerprint,
             )
@@ -660,6 +666,14 @@ def translate_directory(
             llm_semaphore=llm_semaphore,
         )
 
+    # A watch edit can arrive during translation. Pin the state to the snapshot
+    # used for this batch so the next pass still notices the edit.
+    for result in results:
+        result.input_fingerprint = fingerprint
+        snapshot = parsed_by_path[result.source_path]
+        result.source_sha256 = snapshot.source_sha256
+        result.source_loc = len(snapshot.source.splitlines())
+
     if validate:
         validation_results = validate_directory(
             {
@@ -674,9 +688,6 @@ def translate_directory(
             if result.output_path is not None and result.output_path in validation_results:
                 result.validation = validation_results[result.output_path]
                 _refresh_result_confidence(result)
-
-    for result in results:
-        result.input_fingerprint = fingerprint
 
     graph_warnings = [str(warning.message) for warning in caught]
     parse_warnings = [
@@ -874,10 +885,11 @@ def _incremental_skip_entries(
     output_root: Path,
     symbols_by_path: dict[Path, FileSymbols],
     graph: nx.DiGraph,
+    parsed_by_path: dict[Path, ParsedFile],
     previous: dict[str, StateEntry],
     fingerprint: str,
 ) -> dict[Path, StateEntry]:
-    from j2py.state import sha256_file, source_key
+    from j2py.state import output_key, safe_output, source_key
 
     unchanged: dict[Path, StateEntry] = {}
     for path in java_files:
@@ -888,10 +900,12 @@ def _incremental_skip_entries(
             entry is None
             or not entry.evidence
             or entry.input_fingerprint != fingerprint
+            or entry.output_path != output_key(output_path, output_root)
+            or not safe_output(output_path, output_root)
             or not output_path.exists()
         ):
             continue
-        if entry.sha256 == sha256_file(path):
+        if entry.sha256 == parsed_by_path[path].source_sha256:
             unchanged[path] = entry
     changed = set(java_files) - set(unchanged)
     invalidated = set(changed)
@@ -1045,6 +1059,25 @@ def _structural_summary(verification: StructuralVerificationResult | None) -> st
     if verification.ok:
         return "Structural verification passed."
     return "\n".join(verification.errors)
+
+
+@cache
+def _translator_fingerprint(root: Path) -> str:
+    """Identify the loaded build's rules once per process, including editable installs."""
+    from j2py.state import sha256_file
+
+    sources = [root / "pipeline.py", root / "framework.py"]
+    for package in ("analyze", "config", "framework_plugins", "parse", "translate"):
+        sources.extend((root / package).rglob("*.py"))
+    # Only the copied implementation has a separate digest. The package
+    # initializer also defines import lines that get written into callers.
+    helper = root / "translate" / "runtime" / "j2py_runtime.py"
+    entries = sorted(
+        (source.relative_to(root).as_posix(), sha256_file(source))
+        for source in sources
+        if source != helper and not source.is_symlink() and source.is_file()
+    )
+    return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
 
 
 def _config_fingerprint(cfg: TranslationConfig) -> str:

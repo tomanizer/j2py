@@ -93,7 +93,7 @@ def _translate_string_literal_node(node: JavaNode, _ctx: TranslationContext) -> 
 def _translate_identifier_node(node: JavaNode, ctx: TranslationContext) -> str:
     from j2py.translate.expr.access import _translate_identifier
 
-    return _translate_identifier(node.text, ctx)
+    return _translate_identifier(node, ctx)
 
 
 def _translate_type_name_node(node: JavaNode, _ctx: TranslationContext) -> str:

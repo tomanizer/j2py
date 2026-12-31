@@ -14,7 +14,9 @@ wrong numeric result. Python also randomises string hashes by process.
 ## Decision
 
 Resolve the owner before lowering a JDK call. Keep declared project
-methods and overloads. A static import is considered only after checking
+methods and overloads. A value named `Objects` can be a lambda parameter
+or an inherited field. Check for value bindings before treating it as the
+JDK class. A static import is considered only after checking
 for methods in the current class and its bases. A bare static import
 of `Objects.hashCode` can conflict with the inherited zero-argument
 `Object.hashCode` in Java. Warn when translating that spelling.
@@ -33,7 +35,10 @@ Long disagree on negative numbers. A declared Long uses its high and
 low halves, and a BigInteger uses its signed magnitude in 32-bit words.
 Fold lists only when their Java type distinguishes them from arrays.
 Hash set elements and map entries recursively using the same dispatch.
-Warn on dynamic calls. Stop explicitly when a value needs a Java type
+Resolve the width of integer arithmetic and numeric conditionals before
+boxing. A promoted floating-point operand needs an adapter, even if the
+selected branch is an integer literal. Warn on dynamic calls. Stop
+explicitly when a value needs a Java type
 or an adapter. For an unsupported static type, record a gap. An existing
 `Objects` adapter remains available for explicitly erased Object arguments.
 
@@ -52,6 +57,16 @@ base or an Object. An instance of a subclass has a distinct runtime
 class. Two strings have the same final type. A null receiver fails
 before the next expression runs. Retain a reference identity check
 when an operand is `this`.
+
+A comparison can be the only place where the translator would have
+requested a class import. If a comparison requires a gap, keep that
+binding for constructors and `instanceof` checks that still use the
+class. Preserve the existing local import policy for sibling classes,
+respect mapped aliases and leave suppressed imports to their adapter.
+Resolve inner constructors before applying a qualified class name so
+the constructor can still receive its enclosing instance. A project
+type named `String` must resolve to the same class at construction
+and in a type check. Reject invalid Python import paths with a gap.
 
 ## Consequences
 
@@ -72,6 +87,8 @@ review.
 
 - [String and nullable hash calls](https://github.com/tomanizer/j2py/issues/923)
 - [Runtime class comparison](https://github.com/tomanizer/j2py/issues/924)
+- [Class imports in expressions](0016-class-reference-expression-imports.md)
+- [Sibling class imports](0021-sibling-type-refs-as-body-local-imports.md)
 - [Java arithmetic and UTF-16](0028-java-boundary-operations.md)
 - [Null checks](0030-null-receivers-on-reads.md)
 - [Jackson Core Version](../CASE_STUDY_JACKSON_CORE_VERSION.md)

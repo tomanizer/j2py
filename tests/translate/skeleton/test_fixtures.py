@@ -20,6 +20,7 @@ from tests.translate.skeleton.helpers import (
     ("fixture_name", "expected_coverage"),
     [
         ("HelloWorld", 1.0),
+        ("StreamFilters", 1.0),
         ("Fields", 1.0),
         ("ValueSemantics", 1.0),
         ("FrameworkAnnotationVisibility", 1.0),
@@ -32,8 +33,11 @@ from tests.translate.skeleton.helpers import (
         ("AbstractClass", 1.0),
         ("AssertProbe", 1.0),
         ("LazyReads", 1.0),
+        ("StreamSorted", 1.0),
+        ("BooleanEmptiness", 1.0),
         ("QualifiedException", 1.0),
         ("Utf16Overload", 1.0),
+        ("StringCompare", 1.0),
         ("JavadocConversion", 1.0),
         ("OuterThisCapture", 1.0),
         ("PatternMatchSwitch", 1.0),
@@ -41,6 +45,7 @@ from tests.translate.skeleton.helpers import (
         ("ClassicForMultipleInitUpdate", 1.0),
         ("ClassLiteralReferences", None),
         ("ChainedStreamMaps", 1.0),
+        ("StreamToMap", 1.0),
     ],
 )
 def test_translate_fixture_with_rule_layer(
@@ -60,8 +65,26 @@ def test_translate_fixture_with_rule_layer(
     assert_valid_python(python_source)
 
 
+def test_stream_to_map_validates_with_the_cli_defaults() -> None:
+    path = FIXTURES / "python/StreamToMap.py"
+    validation = validate_source(path.read_text(), path)
+    assert validation.ok, validation.ruff_errors + validation.mypy_errors
+
+
 def test_utf16_overload_validates_with_the_cli_defaults() -> None:
     path = FIXTURES / "python/Utf16Overload.py"
+    validation = validate_source(path.read_text(), path)
+    assert validation.ok, validation.ruff_errors + validation.mypy_errors
+
+
+def test_string_compare_validates_with_the_cli_defaults() -> None:
+    path = FIXTURES / "python/StringCompare.py"
+    validation = validate_source(path.read_text(), path)
+    assert validation.ok, validation.ruff_errors + validation.mypy_errors
+
+
+def test_boolean_emptiness_validates_with_the_cli_defaults() -> None:
+    path = FIXTURES / "python/BooleanEmptiness.py"
     validation = validate_source(path.read_text(), path)
     assert validation.ok, validation.ruff_errors + validation.mypy_errors
 
@@ -91,6 +114,12 @@ def test_concrete_class_extending_myabc_does_not_import_abc() -> None:
     assert_valid_python(result.source)
 
 
+def test_stream_sorted_validates_with_the_cli_defaults() -> None:
+    path = FIXTURES / "python/StreamSorted.py"
+    validation = validate_source(path.read_text(), path)
+    assert validation.ok, validation.ruff_errors + validation.mypy_errors
+
+
 def test_abstract_class_with_superclass_keeps_superclass_and_abc() -> None:
     parsed = parse_source(
         """
@@ -107,6 +136,12 @@ def test_abstract_class_with_superclass_keeps_superclass_and_abc() -> None:
     assert "class Base:" in result.source
     assert "class Specialized(Base, ABC):" in result.source
     assert_valid_python(result.source)
+
+
+def test_stream_filters_validate_with_the_cli_defaults() -> None:
+    path = FIXTURES / "python/StreamFilters.py"
+    validation = validate_source(path.read_text(), path)
+    assert validation.ok, validation.ruff_errors + validation.mypy_errors
 
 
 def test_import_tracking_ignores_coincidental_strings_and_comments() -> None:

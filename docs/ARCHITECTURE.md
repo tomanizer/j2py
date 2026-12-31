@@ -277,15 +277,19 @@ See [docs/decisions/](decisions/) for full ADR context.
 | Type declaration translation | [ADR 0007](decisions/0007-type-declaration-translation.md) |
 | Post-LLM structural verification | [ADR 0010](decisions/0010-post-llm-structural-verification.md) |
 | Javadoc docstring translation | [ADR 0011](decisions/0011-javadoc-docstring-translation.md) |
+| Exact UTF-16 differences for `String.compareTo` | [ADR 0033](decisions/0033-string-comparison.md) |
 | Sealed type metadata | [ADR 0012](decisions/0012-sealed-type-metadata.md) |
 | Equivalence verification (differential testing) | [ADR 0014](decisions/0014-equivalence-differential-testing.md) |
 | `synchronized(this)` translation | [ADR 0015](decisions/0015-synchronized-this-translation.md) |
+| Boolean results for `isEmpty()` | [ADR 0034](decisions/0034-boolean-emptiness.md) |
 | Class-reference expression imports | [ADR 0016](decisions/0016-class-reference-expression-imports.md) |
 | LLM harvest for rule-layer backlog | [ADR 0023](decisions/0023-llm-harvest-for-rule-layer-backlog.md), [LLM_HARVEST.md](LLM_HARVEST.md) |
 | Cross-file class hierarchies | [ADR 0018](decisions/0018-cross-file-class-hierarchies.md), [CASE_STUDY_COMMONS_LANG_TUPLE.md](CASE_STUDY_COMMONS_LANG_TUPLE.md) |
 | Annotation map framework lowering | [ADR 0019](decisions/0019-annotation-map-framework-lowering.md) |
+| Stream comparators and stable sorting | [ADR 0032](decisions/0032-stream-comparators.md) |
 | JDK lowering vs platform boundary stubs | [ADR 0020](decisions/0020-jdk-lowering-vs-platform-boundary-stubs.md) |
 | Java arithmetic, arrays and UTF-16 reads | [ADR 0028](decisions/0028-java-boundary-operations.md), [ADR 0030](decisions/0030-null-receivers-on-reads.md) |
+| Stream mapper evaluation and duplicate keys | [ADR 0031](decisions/0031-two-argument-to-map.md) |
 | Java string hashes and exact class comparisons | [ADR 0035](decisions/0035-java-hashes-and-runtime-classes.md) |
 | Sibling type refs as body-local imports | [ADR 0021](decisions/0021-sibling-type-refs-as-body-local-imports.md) |
 | Spring extension boundary | [ADR 0024](decisions/0024-spring-extension-boundary.md), [SPRING_DESIGN.md](SPRING_DESIGN.md) |

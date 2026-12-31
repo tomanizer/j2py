@@ -20,18 +20,13 @@ The translated tuple classes use the generated runtime for Java hashes.
 from __future__ import annotations
 
 import abc
-import sys
 import types
 from pathlib import Path
 from typing import Any
 
-import j2py.translate.runtime.j2py_runtime as _j2py_runtime_module
 from j2py.config.loader import ConfigLoader
 from j2py.pipeline import translate_file
-
-# Translated files emit ``from j2py_runtime import overloaded``; register the module
-# under the expected top-level name so the linked exec() can resolve it.
-sys.modules.setdefault("j2py_runtime", _j2py_runtime_module)
+from tests.translate.skeleton.helpers import assert_module_executes
 
 JAVA_DIR = Path(__file__).parent.parent / "fixtures" / "case_study" / "commons_lang_tuple" / "java"
 
@@ -113,7 +108,7 @@ def link_tuple_namespace() -> types.SimpleNamespace:
 
     for name in _LINK_ORDER:
         linked = _strip_linked_imports(sources[name])
-        exec(compile(linked, f"<case_study:{name}>", "exec"), shared)  # noqa: S102
+        assert_module_executes(linked, shared, filename=f"<case_study:{name}>")
 
     # The translated Pair implements Map.Entry; register it as a virtual subclass so
     # isinstance(pair, Map.Entry) checks in equals() resolve true.

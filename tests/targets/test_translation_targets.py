@@ -97,26 +97,6 @@ FUTURE_TARGETS: tuple[TranslationTarget, ...] = (
         reason="Keep regex escapes literal when emitting a Python docstring",
         expected_fragments=(r"The whitespace pattern [\\t\\n] uses two escapes.",),
     ),
-    TranslationTarget(
-        fixture="VersionQualifierProbe.java",
-        tracking="issue-921",
-        raises=AssertionError,
-        reason="Negating isEmpty in a short circuit must yield a boolean",
-        expected_fragments=("def is_snapshot(",),
-        calls=(("is_snapshot", ("",), False), ("is_snapshot", ("a",), True)),
-    ),
-    TranslationTarget(
-        fixture="VersionQualifierProbe.java",
-        tracking="issue-922",
-        raises=AssertionError,
-        reason="String.compareTo returns the exact UTF-16 difference",
-        expected_fragments=("def compare(",),
-        calls=(
-            ("compare", ("", "//0.0.0"), -7),
-            ("compare", ("😀", "\ue000"), -1987),
-            ("compare", ("alpha", "zeta"), -25),
-        ),
-    ),
 )
 GRADUATED_LLM_FIXTURES = ("MultiDimArray.java",)
 GRADUATED_TARGET_FIXTURES = tuple(
@@ -204,6 +184,17 @@ def test_future_targets_empty_state_is_explicitly_documented() -> None:
         assert "strict `TranslationTarget`" in doc_content
 
 
+def test_graduated_snapshot_flag_is_boolean() -> None:
+    parsed = parse_file(TARGET_FIXTURES / "VersionQualifierProbe.java")
+    result = translate_skeleton_with_diagnostics(parsed, extract_symbols(parsed), CFG)
+    assert result.coverage == 1.0
+    assert not result.diagnostics.unhandled
+    probe = load_translated_module(result.source, "_SnapshotProbe").VersionQualifierProbe
+    assert probe.is_snapshot(None) is False
+    assert probe.is_snapshot("") is False
+    assert probe.is_snapshot("a") is True
+
+
 def test_future_targets_have_actionable_contract_metadata() -> None:
     """Future xfail targets should be specific enough for an agent to implement later."""
     for target in FUTURE_TARGETS:
@@ -265,6 +256,25 @@ if FUTURE_TARGETS:
                 actual = getattr(subject, method)(*args)
                 assert type(actual) is type(expected)
                 assert_equivalent(expected, actual)
+
+
+def test_graduated_version_qualifier_compare() -> None:
+    """Keep the null-guarded #922 contract while the other probe methods remain targets."""
+    parsed = parse_file(TARGET_FIXTURES / "VersionQualifierProbe.java")
+    result = translate_skeleton_with_diagnostics(parsed, extract_symbols(parsed), CFG)
+    assert result.coverage == 1.0
+    assert not result.diagnostics.unhandled
+    probe = load_translated_module(result.source, "_VersionQualifierProbe").VersionQualifierProbe
+    for left, right, expected in [
+        ("", "//0.0.0", -7),
+        ("😀", "\ue000", -1987),
+        ("alpha", "zeta", -25),
+        (None, "zeta", 0),
+        ("alpha", None, 0),
+    ]:
+        actual = probe.compare(left, right)
+        assert type(actual) is int
+        assert_equivalent(expected, actual)
 
 
 @pytest.fixture(scope="module")

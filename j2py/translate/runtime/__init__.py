@@ -6,6 +6,7 @@ its source verbatim into the output tree. See ADR 0009.
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 from j2py.translate.runtime.j2py_runtime import (
@@ -95,10 +96,34 @@ __all__ = [
     "rest_controller",
     "service",
     "transactional",
+    "imports_runtime",
     "runtime_module_source",
 ]
 
 
+def imports_runtime(source: str, *, depth: int = 0) -> bool:
+    """Check static imports of the root helper, even in skipped, edited callers."""
+    if RUNTIME_MODULE_NAME not in source:
+        return False
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        # Keep the generated import check for incomplete translations.
+        return f"from {RUNTIME_MODULE_NAME} import " in source
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            # A relative import climbs one directory for each dot after the first.
+            if node.level not in {0, depth + 1}:
+                continue
+            if node.module == RUNTIME_MODULE_NAME:
+                return True
+            if node.module is None and any(n.name == RUNTIME_MODULE_NAME for n in node.names):
+                return True
+        if isinstance(node, ast.Import) and any(n.name == RUNTIME_MODULE_NAME for n in node.names):
+            return True
+    return False
+
+
 def runtime_module_source() -> str:
     """Return the source of the vendored runtime module for output emission."""
-    return (Path(__file__).parent / "j2py_runtime.py").read_text()
+    return (Path(__file__).parent / "j2py_runtime.py").read_text(encoding="utf-8")

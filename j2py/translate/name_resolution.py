@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 from j2py.config.default import EXCEPTION_MAP
-from j2py.translate.node_utils import type_parameter_names
+from j2py.translate.node_utils import is_get_class_call, type_parameter_names, unwrap_parens
 from j2py.translate.rules.imports import implicit_java_lang_type_policy, java_import_policy
 from j2py.translate.rules.imports import (
     python_binding_from_import_map as _python_binding_from_import_map,
@@ -14,7 +15,7 @@ from j2py.translate.rules.imports import (
 from j2py.translate.rules.naming import translate_class_name, translate_field_name
 
 if TYPE_CHECKING:
-    from j2py.analyze.symbols import ClassSymbol, FileSymbols
+    from j2py.analyze.symbols import ClassSymbol, FieldSymbol, FileSymbols
     from j2py.config.loader import TranslationConfig
     from j2py.parse.java_ast import JavaNode, ParsedFile
     from j2py.translate.diagnostics import TranslationContext
@@ -84,16 +85,49 @@ class FileNameBindings:
     package_name: str = ""
     imported_types: dict[str, TypeBinding] = field(default_factory=dict)
     java_type_imports: dict[str, str] = field(default_factory=dict)
-    wildcard_packages: set[str] = field(default_factory=set)
+    wildcard_packages: frozenset[str] = frozenset()
     compilation_unit_types: set[str] = field(default_factory=set)
+    compared_class_literals: frozenset[str] = frozenset()
     file_type_paths: dict[str, str] = field(default_factory=dict)
     concrete_type_paths: dict[str, str] = field(default_factory=dict)
     declared_classes: dict[str, ClassSymbol] = field(default_factory=dict)
     type_parameters: dict[tuple[str, str], set[str]] = field(default_factory=dict)
+    interface_names: dict[str, tuple[str, ...]] = field(default_factory=dict)
     enum_constant_paths: dict[str, str] = field(default_factory=dict)
     wildcard_static_method_owners: dict[str, str] = field(default_factory=dict)
     static_field_aliases: dict[str, str] = field(default_factory=dict)
     static_method_imports: dict[str, str] = field(default_factory=dict)
+
+    def type_hierarchy(self, owner: str) -> Iterator[str]:
+        """Search declared supertypes before the enclosing lexical scope."""
+        pending = [owner]
+        seen: set[str] = set()
+        while pending:
+            name = pending.pop()
+            current = (
+                name if name in self.declared_classes else self.file_type_paths.get(name, name)
+            )
+            declaration = self.declared_classes.get(current)
+            if current in seen or not declaration:
+                continue
+            seen.add(current)
+            yield current
+            pending.extend(self.interface_names.get(current, ()))
+            if declaration.superclass:
+                pending.append(declaration.superclass.partition("<")[0])
+
+    def lexical_field(self, containing: str, name: str) -> tuple[str, FieldSymbol, bool] | None:
+        """Return the declaring type, field and whether it needs an enclosing instance."""
+        owner = self.file_type_paths.get(containing, containing)
+        enclosing = False
+        while owner:
+            for current in self.type_hierarchy(owner):
+                for member in self.declared_classes[current].fields:
+                    if member.name == name:
+                        return current, member, enclosing and not member.is_static
+            owner = owner.rpartition(".")[0]
+            enclosing = True
+        return None
 
 
 @dataclass(frozen=True)
@@ -185,7 +219,14 @@ class NameResolver:
                 reason="local shadows type-like bindings",
             )
 
-        if raw_name in scope.class_field_types:
+        # An anonymous class can share the enclosing type's symbol table.
+        # Keep its captured fields on the explicit outer receiver below.
+        if raw_name in scope.class_field_types or (
+            scope.in_method
+            and not scope.outer_self_alias
+            and scope.containing_class_name
+            and self.bindings.lexical_field(scope.containing_class_name, raw_name)
+        ):
             return ResolvedName(
                 raw_name=raw_name,
                 python_name=self._field_python_name(raw_name, py_name, scope),
@@ -323,6 +364,16 @@ class NameResolver:
                 scope.containing_class_name,
                 scope.containing_class_name,
             )
+            binding = self.bindings.lexical_field(containing, raw_name)
+            if binding:
+                owner, member, needs_outer = binding
+                if member.is_static:
+                    return f"{owner}.{py_name}"
+                if scope.in_instance_method:
+                    if needs_outer and scope.outer_self_alias:
+                        return f"{scope.outer_self_alias}.{py_name}"
+                    if not needs_outer:
+                        return f"self.{py_name}"
             return f"{containing}.{py_name}"
         return py_name
 
@@ -358,20 +409,27 @@ def build_file_name_bindings(
 ) -> FileNameBindings:
     compilation_unit_types = {translate_class_name(cls.name) for cls in symbols.classes}
     file_type_paths, declared_classes = _file_type_index(symbols)
-    concrete_type_paths, type_parameters = _file_declaration_index(parsed.root)
+    concrete_type_paths, type_parameters, interface_names, literals = _file_declaration_index(
+        parsed.root
+    )
     java_type_imports: dict[str, str] = {}
-    wildcard_packages: set[str] = set()
     return FileNameBindings(
         package_name=symbols.package,
-        imported_types=imported_type_bindings(
-            parsed, cfg, java_names=java_type_imports, wildcard_packages=wildcard_packages
-        ),
-        wildcard_packages=wildcard_packages,
+        imported_types=imported_type_bindings(parsed, cfg, java_names=java_type_imports),
         java_type_imports=java_type_imports,
+        wildcard_packages=frozenset(
+            java_import_name(node)
+            for node in parsed.root.named_children
+            if node.type == "import_declaration"
+            and not is_static_import(node)
+            and node.children_by_type("asterisk")
+        ),
         compilation_unit_types=compilation_unit_types,
         file_type_paths=file_type_paths,
         concrete_type_paths=concrete_type_paths,
+        compared_class_literals=literals,
         type_parameters=type_parameters,
+        interface_names=interface_names,
         declared_classes=declared_classes,
         enum_constant_paths=_file_enum_constant_paths(parsed.root),
         wildcard_static_method_owners=_wildcard_static_method_owners(
@@ -424,8 +482,13 @@ def _wildcard_static_method_owners(
 
 def _file_declaration_index(
     root: JavaNode,
-) -> tuple[dict[str, str], dict[tuple[str, str], set[str]]]:
-    """Index concrete type paths and type parameters by declaring class and method.
+) -> tuple[
+    dict[str, str],
+    dict[tuple[str, str], set[str]],
+    dict[str, tuple[str, ...]],
+    frozenset[str],
+]:
+    """Index concrete paths, type parameters, direct interfaces and class literals.
 
     Classes, enums and records become ordinary Python classes, so ``isinstance`` agrees with
     Java. Interfaces and annotation types do not: they become protocols or decorators and
@@ -434,11 +497,34 @@ def _file_declaration_index(
     """
     paths_by_name: dict[str, set[str | None]] = {}
     type_parameters: dict[tuple[str, str], set[str]] = {}
+    interface_names: dict[str, tuple[str, ...]] = {}
+    literals: set[str] = set()
 
     def walk(node: JavaNode, prefix: str | None) -> None:
         for child in node.named_children:
             name_node = child.child_by_field("name")
-            if child.type == "type_parameters" and prefix:
+            if child.type == "binary_expression":
+                operands = [unwrap_parens(c) for c in child.named_children]
+                if any(c.type == "class_literal" for c in operands) and any(
+                    is_get_class_call(c) for c in operands
+                ):
+                    literals.update(
+                        c.named_children[0].text
+                        for c in operands
+                        if c.type == "class_literal" and c.named_children
+                    )
+                walk(child, prefix)
+            elif child.type in {"super_interfaces", "extends_interfaces"} and prefix:
+                # Marker<Base> inherits Marker alone. The dependency graph also
+                # tracks Base, but its nested types are not visible through Marker.
+                interface_names[prefix] = tuple(
+                    base.text.partition("<")[0]
+                    for items in child.children_by_type("type_list")
+                    for base in items.children_by_type(
+                        "type_identifier", "scoped_type_identifier", "generic_type"
+                    )
+                )
+            elif child.type == "type_parameters" and prefix:
                 # The empty method name denotes the class's own type parameters.
                 method = node.child_by_field("name") if node.type == "method_declaration" else None
                 if method or node.type in _TYPE_DECLARATION_NODES:
@@ -462,7 +548,7 @@ def _file_declaration_index(
             result.pop(name, None)
         else:
             result[name] = only
-    return result, type_parameters
+    return result, type_parameters, interface_names, frozenset(literals)
 
 
 def _file_type_index(symbols: FileSymbols) -> tuple[dict[str, str], dict[str, ClassSymbol]]:
@@ -512,6 +598,24 @@ _TYPE_DECLARATION_NODES = frozenset(
     }
 )
 _NON_CLASS_DECLARATION_NODES = frozenset({"interface_declaration", "annotation_type_declaration"})
+
+
+def has_local_type_before(node: JavaNode, name: str) -> bool:
+    """Check enclosing blocks for a local type visible at this use site."""
+    if "." in name:
+        return False
+    current = node.node
+    while (parent := current.parent) is not None:
+        if parent.type in {"block", "constructor_body", "switch_block_statement_group"}:
+            sibling = current.prev_named_sibling
+            while sibling is not None:
+                if sibling.type in _TYPE_DECLARATION_NODES:
+                    declared = sibling.child_by_field_name("name")
+                    if declared is not None and declared.text == name.encode():
+                        return True
+                sibling = sibling.prev_named_sibling
+        current = parent
+    return False
 
 
 def _file_enum_constant_paths(root: JavaNode) -> dict[str, str]:
@@ -575,7 +679,6 @@ def imported_type_bindings(
     cfg: TranslationConfig,
     *,
     java_names: dict[str, str] | None = None,
-    wildcard_packages: set[str] | None = None,
 ) -> dict[str, TypeBinding]:
     bindings: dict[str, TypeBinding] = {}
     for java_import in parsed.root.find_all("import_declaration"):
@@ -586,10 +689,7 @@ def imported_type_bindings(
             continue
         raw_name = imported_name.rsplit(".", 1)[-1]
         # A mapping that suppresses a Python import still shadows an implicit JDK type.
-        if java_import.children_by_type("asterisk"):
-            if wildcard_packages is not None:
-                wildcard_packages.add(imported_name)
-        elif java_names is not None:
+        if java_names is not None and not java_import.children_by_type("asterisk"):
             java_names[raw_name] = imported_name
         policy = java_import_policy(imported_name, cfg)
         if policy is not None:
