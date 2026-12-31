@@ -283,6 +283,7 @@ See [docs/decisions/](decisions/) for full ADR context.
 | `synchronized(this)` translation | [ADR 0015](decisions/0015-synchronized-this-translation.md) |
 | Boolean results for `isEmpty()` | [ADR 0034](decisions/0034-boolean-emptiness.md) |
 | `Map.put` on Python dictionaries | [ADR 0036](decisions/0036-map-put.md) |
+| Static fields that need a later class | [ADR 0037](decisions/0037-static-initialization.md) |
 | Class-reference expression imports | [ADR 0016](decisions/0016-class-reference-expression-imports.md) |
 | LLM harvest for rule-layer backlog | [ADR 0023](decisions/0023-llm-harvest-for-rule-layer-backlog.md), [LLM_HARVEST.md](LLM_HARVEST.md) |
 | Cross-file class hierarchies | [ADR 0018](decisions/0018-cross-file-class-hierarchies.md), [CASE_STUDY_COMMONS_LANG_TUPLE.md](CASE_STUDY_COMMONS_LANG_TUPLE.md) |

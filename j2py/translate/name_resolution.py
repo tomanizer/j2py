@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 from j2py.config.default import EXCEPTION_MAP
+from j2py.parse.java_ast import JavaNode
 from j2py.translate.node_utils import is_get_class_call, type_parameter_names, unwrap_parens
 from j2py.translate.rules.imports import implicit_java_lang_type_policy, java_import_policy
 from j2py.translate.rules.imports import (
@@ -15,9 +16,11 @@ from j2py.translate.rules.imports import (
 from j2py.translate.rules.naming import translate_class_name, translate_field_name
 
 if TYPE_CHECKING:
+    from tree_sitter import Node
+
     from j2py.analyze.symbols import ClassSymbol, FieldSymbol, FileSymbols
     from j2py.config.loader import TranslationConfig
-    from j2py.parse.java_ast import JavaNode, ParsedFile
+    from j2py.parse.java_ast import ParsedFile
     from j2py.translate.diagnostics import TranslationContext
 
 
@@ -272,7 +275,11 @@ class NameResolver:
                 reason=f"{imported_type.source} type binding",
             )
 
-        if raw_name[:1].isupper() and not raw_name.isupper():
+        # An all-caps name is a constant unless this file declares a nested type by that name.
+        if raw_name[:1].isupper() and (
+            not raw_name.isupper()
+            or translate_class_name(raw_name) in self.bindings.file_type_paths
+        ):
             class_name = translate_class_name(raw_name)
             # Nested types are reachable as bare locals inside a class body (where the
             # enclosing class name is not yet bound), so only qualify references that
@@ -586,6 +593,22 @@ def _file_type_index(symbols: FileSymbols) -> tuple[dict[str, str], dict[str, Cl
     for name in collisions:
         paths.pop(name, None)
     return paths, classes
+
+
+def enclosing_type_path(node: JavaNode) -> str:
+    """Return the Python path of the innermost type declaration around ``node``.
+
+    The simple name alone cannot tell a nested ``Node`` from a top-level ``Node``.
+    """
+    names: list[str] = []
+    current: Node | None = node.node
+    while current is not None:
+        if current.type in _TYPE_DECLARATION_NODES:
+            name = JavaNode(current, node.source).child_by_field("name")
+            if name is not None:
+                names.insert(0, translate_class_name(name.text))
+        current = current.parent
+    return ".".join(names)
 
 
 _TYPE_DECLARATION_NODES = frozenset(

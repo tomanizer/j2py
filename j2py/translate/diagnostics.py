@@ -152,6 +152,15 @@ class ImportSet:
         return rendered
 
 
+@dataclass(frozen=True)
+class DeferredStaticField:
+    """A static field assigned once every class in the module exists."""
+
+    owner: str
+    name: str
+    initializer: str
+
+
 @dataclass
 class TranslationDiagnostics:
     """Tracks rule-layer coverage with source-level reasons."""
@@ -160,10 +169,9 @@ class TranslationDiagnostics:
     unhandled: list[TranslationDiagnostic] = field(default_factory=list)
     warnings: list[TranslationDiagnostic] = field(default_factory=list)
     imports: ImportSet = field(default_factory=ImportSet)
-    # Module-level statements emitted after all class blocks. Used for static fields
-    # whose initializer references the enclosing class (e.g. a `NULL` singleton): such an
-    # assignment cannot run inside the class body, where the class name is not yet bound.
-    deferred_module_lines: list[str] = field(default_factory=list)
+    # Module-level assignments emitted after all class blocks. Used for static fields
+    # whose initializer needs a class that is not bound yet (e.g. a `NULL` singleton).
+    deferred_static_fields: list[DeferredStaticField] = field(default_factory=list)
     framework_metadata: list[FrameworkMetadataRecord] = field(default_factory=list)
 
     # Incremental summaries retain counts without copying every handled source fragment.

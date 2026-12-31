@@ -17,9 +17,7 @@ from j2py.translate.classes.fields import (
     _initializer_references_deferred_static_field,
     _qualify_deferred_static_field_refs,
 )
-from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
 from tests.translate.skeleton.helpers import (
-    CFG,
     assert_module_executes,
     assert_valid_python,
     translate_source,
@@ -107,7 +105,7 @@ def test_self_referential_static_field_is_deferred_after_class() -> None:
     class_body, _, deferred = python_source.partition("Node.ROOT = Node()")
     # The forward self-reference must not run inside the class body.
     assert "ROOT: Node = Node()" not in class_body
-    assert "    ROOT" not in class_body
+    assert "    ROOT: ClassVar[Node]\n" in class_body
     # It is emitted once, at module level, after the class definition.
     assert "Node.ROOT = Node()" in python_source
     assert deferred.strip() == ""
@@ -214,12 +212,6 @@ def test_deferred_static_field_qualification_respects_lambda_shadowing() -> None
 
 
 def test_deferred_static_field_qualification_respects_comprehension_shadowing() -> None:
-    ctx = TranslationContext(
-        cfg=CFG,
-        diagnostics=TranslationDiagnostics(),
-        containing_class_name="Shadowed",
-    )
-
     assert not _initializer_references_deferred_static_field(
         "[x.copy() for x in values if x.ready]",
         {"x"},
@@ -227,7 +219,7 @@ def test_deferred_static_field_qualification_respects_comprehension_shadowing() 
     assert (
         _qualify_deferred_static_field_refs(
             "[x.copy() for x in values if x.ready]",
-            ctx,
+            "Shadowed",
             {"x"},
         )
         == "[x.copy() for x in values if x.ready]"
@@ -239,7 +231,7 @@ def test_deferred_static_field_qualification_respects_comprehension_shadowing() 
     assert (
         _qualify_deferred_static_field_refs(
             "[item.copy() for item in x]",
-            ctx,
+            "Shadowed",
             {"x"},
         )
         == "[item.copy() for item in Shadowed.x]"

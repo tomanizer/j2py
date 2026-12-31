@@ -5,6 +5,8 @@ from __future__ import annotations
 import ast
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from typing import TypeVar, cast
 
 from j2py.config.loader import TranslationConfig
@@ -15,7 +17,11 @@ from j2py.translate.annotation_types import bind_annotation_type_names
 from j2py.translate.classes.members import iter_type_declarations
 from j2py.translate.classes.model import TYPE_DECLARATION_NODES, FieldInfo, _modifiers
 from j2py.translate.comments import is_comment, is_javadoc_comment, translate_comment
-from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
+from j2py.translate.diagnostics import (
+    DeferredStaticField,
+    TranslationContext,
+    TranslationDiagnostics,
+)
 from j2py.translate.expr.facade import translate_expression
 from j2py.translate.expr.lambdas import is_class_literal_reference
 from j2py.translate.framework_dispatch import (
@@ -27,9 +33,9 @@ from j2py.translate.framework_dispatch import (
     spring_value_field,
     sqlalchemy_model_field_lines,
 )
-from j2py.translate.name_resolution import NameResolver
+from j2py.translate.name_resolution import NameResolver, enclosing_type_path
 from j2py.translate.node_utils import first_child_by_type, reindent_helper_lines
-from j2py.translate.rules.naming import translate_field_name
+from j2py.translate.rules.naming import translate_class_name, translate_field_name
 from j2py.translate.rules.types import java_default_value, translate_type
 from j2py.translate.stmt.facade import translate_body
 
@@ -220,7 +226,7 @@ def _translate_fields(
     transforms = _resolved_field_transforms(fields, cfg, diagnostics, field_transforms)
     transform_index = 0
     body_children = body.named_children
-    deferred_static_fields: set[str] = set()
+    initialization = _StaticInitialization.for_class(class_node, fields)
     for index, child in enumerate(body_children):
         if child.type == "field_declaration":
             transform_index = _append_field_declaration(
@@ -234,7 +240,7 @@ def _translate_fields(
                 instance_ctx,
                 diagnostics,
                 cfg,
-                deferred_static_fields,
+                initialization,
                 pydantic_model=pydantic_model,
                 sqlalchemy_model=sqlalchemy_model,
                 sqlalchemy_entity_table_names=sqlalchemy_entity_table_names or {},
@@ -327,7 +333,7 @@ def _append_field_declaration(
     instance_ctx: TranslationContext,
     diagnostics: TranslationDiagnostics,
     cfg: TranslationConfig,
-    deferred_static_fields: set[str],
+    initialization: _StaticInitialization,
     *,
     pydantic_model: bool,
     sqlalchemy_model: bool,
@@ -343,7 +349,7 @@ def _append_field_declaration(
                     static_ctx,
                     diagnostics,
                     transform,
-                    deferred_static_fields,
+                    initialization,
                 )
             )
         elif pydantic_model:
@@ -695,7 +701,7 @@ def _translate_static_field(
     ctx: TranslationContext,
     diagnostics: TranslationDiagnostics,
     transform: FrameworkTransformResult,
-    deferred_static_fields: set[str],
+    initialization: _StaticInitialization,
 ) -> list[str]:
     value = spring_value_field(field)
     if not transform.handled:
@@ -733,7 +739,7 @@ def _translate_static_field(
     annotation = _field_annotation(field, ctx)
     if ctx.cfg.emit_type_hints:
         diagnostics.imports.need_type_annotation(annotation)
-    initializer = translate_expression(field.initializer, ctx)
+    initializer = initialization.translate(field.initializer, ctx)
     initializer = _wrap_static_field_initializer(field, initializer)
     lines: list[str] = []
     if not transform.handled:
@@ -743,26 +749,100 @@ def _translate_static_field(
     if is_class_literal_reference(field.initializer):
         # The lambda looks its class up only when called, so it can stay in the class body.
         # A later initializer may call it, so that one has to wait until the class exists.
-        deferred_static_fields.add(field.py_name)
-    elif _initializer_must_defer(initializer, ctx, deferred_static_fields):
-        # A static field whose initializer references the class being defined cannot run
-        # in the class body (the class name is not yet bound). Defer it to a module-level
-        # assignment emitted after the class block. Later fields that depend on this
-        # static field must also defer so source-order initialization is preserved.
-        # Local helpers, if any, stay in body.
-        initializer = _qualify_deferred_static_field_refs(
-            initializer,
-            ctx,
-            deferred_static_fields,
+        initialization.deferred.add(field.py_name)
+    elif initialization.must_defer(initializer):
+        # The initializer needs a class that Python has not bound yet. Keep a declaration
+        # in source order and assign the value after the class blocks. Later fields that
+        # depend on this one must also wait. Local helpers, if any, stay in the body.
+        diagnostics.deferred_static_fields.append(
+            DeferredStaticField(
+                owner=initialization.path,
+                name=field.py_name,
+                initializer=initialization.qualify(initializer),
+            )
         )
-        diagnostics.deferred_module_lines.append(
-            f"{ctx.containing_class_name}.{field.py_name} = {initializer}",
-        )
-        deferred_static_fields.add(field.py_name)
+        initialization.deferred.add(field.py_name)
+        if ctx.cfg.emit_type_hints:
+            diagnostics.imports.need_typing("ClassVar")
+            lines.append(f"    {field.py_name}: ClassVar[{annotation}]")
         return lines
     lines.append(
         f"    {_field_assignment(field.py_name, annotation, ctx.cfg)} = {initializer}",
     )
+    return lines
+
+
+@dataclass
+class _StaticInitialization:
+    """Which names a static initializer can use while its class body is still running."""
+
+    path: str
+    field_names: dict[str, str]
+    unbound_types: frozenset[str]
+    deferred: set[str] = dataclass_field(default_factory=set)
+
+    @classmethod
+    def for_class(cls, class_node: JavaNode, fields: list[FieldInfo]) -> _StaticInitialization:
+        path = enclosing_type_path(class_node)
+        unbound = {path.partition(".")[0]}
+        outermost = class_node.node
+        while outermost.parent is not None and outermost.parent.parent is not None:
+            outermost = outermost.parent
+        sibling = outermost.next_named_sibling
+        while sibling is not None:
+            name = JavaNode(sibling, class_node.source).child_by_field("name")
+            if sibling.type in TYPE_DECLARATION_NODES and name is not None:
+                unbound.add(translate_class_name(name.text))
+            sibling = sibling.next_named_sibling
+        return cls(
+            path=path,
+            field_names={field.name: field.py_name for field in fields if field.is_static},
+            unbound_types=frozenset(unbound),
+        )
+
+    def translate(self, initializer: JavaNode, ctx: TranslationContext) -> str:
+        """Name nested classes by their full path, as in a method, but keep fields bare."""
+        in_method, local_names = ctx.in_method, ctx.local_names
+        ctx.in_method, ctx.local_names = True, local_names | set(self.field_names)
+        try:
+            return translate_expression(initializer, ctx)
+        finally:
+            ctx.in_method, ctx.local_names = in_method, local_names
+
+    def must_defer(self, initializer: str) -> bool:
+        return _initializer_references_deferred_static_field(
+            initializer, self.deferred | self.unbound_types
+        )
+
+    def qualify(self, initializer: str) -> str:
+        """A module-level assignment cannot see the fields in the class body."""
+        return _qualify_deferred_static_field_refs(
+            initializer, self.path, set(self.field_names.values())
+        )
+
+
+def static_initialization_lines(fields: list[DeferredStaticField]) -> list[str]:
+    """Order assignments like Java, which initializes a class when it is first used."""
+    by_owner: dict[str, list[DeferredStaticField]] = {}
+    for field in fields:
+        by_owner.setdefault(field.owner, []).append(field)
+    lines: list[str] = []
+    started: set[str] = set()
+
+    def initialize(owner: str) -> None:
+        if owner in started:
+            return
+        started.add(owner)
+        for field in by_owner[owner]:
+            for path in re.findall(r"(?<![\w.])[A-Za-z_]\w*(?:\.\w+)*", field.initializer):
+                while path and path not in by_owner:
+                    path = path.rpartition(".")[0]
+                if path:
+                    initialize(path)
+            lines.append(f"{field.owner}.{field.name} = {field.initializer}")
+
+    for owner in by_owner:
+        initialize(owner)
     return lines
 
 
@@ -782,16 +862,6 @@ def _raw_java_type(java_type: str) -> str:
     return java_type.split("<", 1)[0].rsplit(".", 1)[-1].strip()
 
 
-def _initializer_must_defer(
-    initializer: str,
-    ctx: TranslationContext,
-    deferred_static_fields: set[str],
-) -> bool:
-    if _initializer_references_enclosing_class(initializer, ctx):
-        return True
-    return _initializer_references_deferred_static_field(initializer, deferred_static_fields)
-
-
 def _initializer_references_deferred_static_field(
     initializer: str,
     deferred_static_fields: set[str],
@@ -800,7 +870,7 @@ def _initializer_references_deferred_static_field(
         return False
     try:
         expression = ast.parse(initializer, mode="eval")
-    except SyntaxError:
+    except (SyntaxError, UnicodeEncodeError):  # A lone surrogate cannot be parsed.
         return any(
             re.search(rf"\b{re.escape(field_name)}\b", initializer) is not None
             for field_name in deferred_static_fields
@@ -861,19 +931,17 @@ def _initializer_references_deferred_static_field(
 
 def _qualify_deferred_static_field_refs(
     initializer: str,
-    ctx: TranslationContext,
+    class_name: str,
     deferred_static_fields: set[str],
 ) -> str:
-    class_name = ctx.containing_class_name
-    if not class_name or not deferred_static_fields:
+    if not _initializer_references_deferred_static_field(initializer, deferred_static_fields):
         return initializer
-    resolved_class_name = class_name
     try:
         expression = ast.parse(initializer, mode="eval")
-    except SyntaxError:
+    except (SyntaxError, UnicodeEncodeError):
         return _qualify_deferred_static_field_refs_with_regex(
             initializer,
-            resolved_class_name,
+            class_name,
             deferred_static_fields,
         )
 
@@ -932,7 +1000,7 @@ def _qualify_deferred_static_field_refs(
                 return node
             return ast.copy_location(
                 ast.Attribute(
-                    value=ast.Name(id=resolved_class_name, ctx=ast.Load()),
+                    value=ast.Name(id=class_name, ctx=ast.Load()),
                     attr=node.id,
                     ctx=node.ctx,
                 ),
@@ -1011,19 +1079,6 @@ def _qualify_deferred_static_field_refs_with_regex(
             qualified,
         )
     return qualified
-
-
-def _initializer_references_enclosing_class(initializer: str, ctx: TranslationContext) -> bool:
-    """True when a static initializer references the class currently being defined.
-
-    Such a forward self-reference (e.g. ``NULL = ImmutablePair(None, None)``) raises
-    ``NameError`` if emitted inside the class body, so it must be deferred to a
-    post-class assignment.
-    """
-    name = ctx.containing_class_name
-    if not name:
-        return False
-    return re.search(rf"\b{re.escape(name)}\b", initializer) is not None
 
 
 def _extend_with_local_helpers(

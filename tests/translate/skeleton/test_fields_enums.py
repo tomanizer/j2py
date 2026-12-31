@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from j2py.analyze.symbols import extract_symbols
 from j2py.parse.java_ast import parse_file
 from j2py.translate.skeleton import translate_skeleton_with_diagnostics
@@ -1394,3 +1396,156 @@ def test_spring_managed_resource_alias_for_elements_translate() -> None:
     assert 'object_name: str = ""' in result.source
     assert "currency_time_limit: int = -1" in result.source
     assert_valid_python(result.source)
+
+
+_STATIC_INITIALISATION = {
+    "own nested type": (
+        "class A { static class Deep { static Deep ONE = new Deep(); } }",
+        "isinstance(A.Deep.ONE, A.Deep)",
+    ),
+    "nested type": (
+        "class A { static Deep ONE = new Deep(); static class Deep { } }",
+        "isinstance(A.ONE, A.Deep)",
+    ),
+    "two levels and a dependent field": (
+        """class A {
+            static B.C TOP = B.C.TWO;
+            static class B {
+                static C VIA = new C();
+                static class C { static C ONE = new C(); static C TWO = ONE; static int N = 3; }
+            }
+        }""",
+        "A.TOP is A.B.C.TWO is A.B.C.ONE and isinstance(A.B.VIA, A.B.C) and A.B.C.N == 3",
+    ),
+    "constant from a nested type": (
+        """class A {
+            static int N = B.M + 1;
+            static int K = N * 2;
+            static class B { static int M = 2; }
+        }""",
+        "(A.N, A.K) == (3, 6)",
+    ),
+    "nested field reads a deferred outer field": (
+        "class A { static final A ROOT = new A(); static class B { static A R = ROOT; } }",
+        "A.B.R is A.ROOT",
+    ),
+    "nested class initialises on first use": (
+        """class A {
+            static B ONE = new B(1);
+            static class B {
+                static B FIRST = new B(0);
+                int size;
+                B(int step) { size = step == 0 ? 5 : FIRST.size + step; }
+            }
+        }""",
+        "(A.ONE.size, A.B.FIRST.size) == (6, 5)",
+    ),
+    "nested enum": (
+        "class A { static Kind K = Kind.Y; enum Kind { X, Y } }",
+        "A.K is A.Kind.Y",
+    ),
+    "class literal": (
+        "class A { static Class<?> T = B.class; static class B { } }",
+        "A.T is A.B",
+    ),
+    "supplier": (
+        """import java.util.function.Supplier;
+        class A { static Supplier<B> F = () -> new B(); static class B { } }""",
+        "isinstance(A.F(), A.B)",
+    ),
+    "nested name shadows a top-level class": (
+        """class Deep { int k = 1; }
+        class A { static Deep D = new Deep(); static class Deep { int k = 2; } }""",
+        "A.D.k == 2",
+    ),
+    "class declared later in the file": (
+        "class A { static Z D = new Z(); } class Z { }",
+        "isinstance(A.D, Z)",
+    ),
+}
+
+
+@pytest.mark.parametrize("hints", [True, False])
+@pytest.mark.parametrize("shape", _STATIC_INITIALISATION)
+def test_static_fields_initialise_when_the_module_is_imported(shape: str, hints: bool) -> None:
+    java, check = _STATIC_INITIALISATION[shape]
+    result = translate_source_with_diagnostics(
+        java, CFG.model_copy(update={"emit_type_hints": hints})
+    )
+    assert not result.diagnostics.unhandled
+    assert eval(check, assert_module_executes(result.source)), result.source
+
+
+def test_deferred_static_field_is_declared_in_source_order() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Version {
+            static final int BEFORE = 1;
+            private static final Version UNKNOWN = new Version();
+            static final int AFTER = 2;
+            static Version unknown() { return UNKNOWN; }
+        }
+        """
+    )
+    body = result.source.partition("class Version:\n")[2].splitlines()
+    assert [line.strip() for line in body if line.strip()][:3] == [
+        "BEFORE: int = 1",
+        "UNKNOWN: ClassVar[Version]",
+        "AFTER: int = 2",
+    ]
+    assert result.source.endswith("\n\nVersion.UNKNOWN = Version()\n")
+    validation = validate_source(result.source, Path("Version.py"))
+    assert validation.ok, validation.ruff_errors + validation.mypy_errors
+
+
+def test_nested_classes_are_constructed_through_their_enclosing_classes() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Node { int k = 1; }
+        class Other { static int top() { return new Node().k; } }
+        class Tree {
+            static class Node { int k = 2; Leaf leaf() { return new Leaf(); } }
+            static class Leaf {
+                Node parent = new Node();
+                static class ID { int k = 3; }
+                Node up() { return new Node(); }
+                static int code() { return new ID().k; }
+                static Class<?> literal() { return ID.class; }
+            }
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    module = assert_module_executes(result.source)
+    tree = module["Tree"]
+    leaf = tree.Node().leaf()
+    assert isinstance(leaf, tree.Leaf)
+    assert (leaf.up().k, leaf.parent.k) == (2, 2)
+    assert tree.Leaf.code() == 3
+    assert tree.Leaf.literal() is tree.Leaf.ID
+    assert module["Other"].top() == 1
+
+
+def test_static_field_with_a_lone_surrogate_is_translated() -> None:
+    result = translate_source_with_diagnostics(
+        r"""
+        class Matcher {
+            static final Matcher NONE = new Matcher();
+            static final String STARTS = "\ud800";
+        }
+        """
+    )
+    assert not result.diagnostics.unhandled
+    assert "STARTS: str = " in result.source
+
+
+def test_deferred_initializer_keeps_its_source_text() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        class Version {
+            static final Version NONE = new Version("none");
+            Version(String name) { }
+        }
+        """
+    )
+    assert result.source.endswith('\nVersion.NONE = Version("none")\n')
