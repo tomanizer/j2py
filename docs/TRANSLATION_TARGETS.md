@@ -142,20 +142,18 @@ Current corpus-derived fast target promotions:
 | `tests/fixtures/java/targets/VersionQualifierProbe.java` and `tests/fixtures/java/StringCompare.java` | [#922](https://github.com/tomanizer/j2py/issues/922) | `String.compareTo` returns the exact difference in UTF-16 code units, including for equal prefixes and supplementary characters. |
 | `tests/fixtures/java/targets/VersionQualifierProbe.java` and `tests/fixtures/java/ValueSemantics.java` | [#923](https://github.com/tomanizer/j2py/issues/923), [#924](https://github.com/tomanizer/j2py/issues/924) | Compare the exact classes of supported references and compute Java String hashes, including the null case for `Objects.hashCode`. |
 | `tests/fixtures/java/JavadocEscapesProbe.java` | [#918](https://github.com/tomanizer/j2py/issues/918) | Docstrings keep the literal backslashes and quotes of the Javadoc. |
+| `tests/fixtures/java/BoxedFlagProbe.java` | [#914](https://github.com/tomanizer/j2py/issues/914) | `Boolean.TRUE`, `Boolean.FALSE` and unboxing calls such as `booleanValue()` use Python values and keep the null check. |
 
 Current future target backlog:
 
 | Fixture | Tracking | Missing rule-layer support |
 |---|---|---|
 | `NullableOverloadProbe.java` | [#912](https://github.com/tomanizer/j2py/issues/912) | Preserve the null check reached through each typed `Character` and `String` call. |
-| `BoxedFlagProbe.java` | [#914](https://github.com/tomanizer/j2py/issues/914) | Unbox booleans and resolve the boxed `FALSE` and `TRUE` constants. |
 
-These fixtures reduce findings from the Commons Lang verification
+This fixture reduces a finding from the Commons Lang verification
 runs (#926). Java throws `NullPointerException` in both overloads. The two
 typed callers catch it and return true. The verifier blocks null at the
 generated dispatcher, including when a caller would catch the Java exception.
-Negation matches on null and diverges on both boolean values. The boxed array
-is blocked.
 The [Jackson Core case study](CASE_STUDY_JACKSON_CORE_VERSION.md) reproduces
 all four original findings. Their regression tests now run in the ordinary suite.
 

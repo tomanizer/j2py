@@ -48,6 +48,11 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 - Python docstrings keep the literal text of the Javadoc. Before, `\t` in a
   regular expression became a tab, other backslashes raised a `SyntaxWarning`,
   and a one-line comment that ended in a quote gave invalid Python (#918).
+- `Boolean.TRUE` and `Boolean.FALSE` become Python booleans everywhere, and
+  unboxing calls such as `booleanValue()` and `intValue()` keep only their null
+  check. Before, both raised an error when the code ran. Comparing with a
+  `Boolean` constant no longer treats 1 as true, and `toString()` on a
+  `Boolean` gives Java's lower-case text (#914).
 - A cached mypy error can no longer turn into a pass when it names an old
   temporary directory. j2py rechecks those files without the cache and reports
   incomplete validation if it cannot account for a checker failure. Incremental

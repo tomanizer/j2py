@@ -141,37 +141,6 @@ def install_array_utils_stub_package() -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-class JavaBoolean:
-    """Small Java-style ``Boolean`` shim for equivalence fixtures."""
-
-    def __init__(self, value: Any) -> None:
-        self.value = bool(value)
-
-    @classmethod
-    def value_of(cls, value: Any) -> JavaBoolean:
-        return JavaBoolean(value)
-
-    def boolean_value(self) -> bool:
-        return self.value
-
-    def __bool__(self) -> bool:
-        return self.value
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, JavaBoolean):
-            return self.value == other.value
-        if isinstance(other, bool):
-            return self.value == other
-        return False
-
-    def __repr__(self) -> str:
-        return "TRUE" if self.value else "FALSE"
-
-
-JavaBoolean.TRUE = JavaBoolean(True)  # type: ignore[attr-defined]
-JavaBoolean.FALSE = JavaBoolean(False)  # type: ignore[attr-defined]
-
-
 class BigDecimal(decimal.Decimal):
     """Small Java-style ``BigDecimal`` shim for equivalence fixtures."""
 
@@ -392,24 +361,9 @@ def install_java_lang_stubs() -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def boolean_utils_stub() -> types.SimpleNamespace:
-    """Stub for Commons-Lang ``Boolean`` used by the BooleanUtils fixture."""
-
-    return types.SimpleNamespace(
-        TRUE=JavaBoolean.TRUE,
-        FALSE=JavaBoolean.FALSE,
-        value_of=JavaBoolean.value_of,
-    )
-
-
 def install_boolean_utils_stubs() -> list[str]:
     """Install minimal module chains needed to load the BooleanUtils fixture."""
     installed: list[str] = []
-    installed += install_stub_class(
-        "org.apache.commons.lang3.Boolean",
-        "Boolean",
-        boolean_utils_stub(),
-    )
     installed += install_stub_class(
         "org.apache.commons.lang3.math.NumberUtils",
         "NumberUtils",
