@@ -24,6 +24,9 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   provider or writing files. Exit 1 flags changes and gaps for review (#932).
 
 ### Fixed
+- Translated `System.out.print` and `System.out.println` use Java's `true`,
+  `false` and `null` spellings. `print` leaves the line open for the next
+  value (#976).
 - Synthesized methods for enum constants now follow Java declaration order
   consistently across Python hash seeds (#979).
 - `equals` and `hashCode` of a translated class now decide Python's `==`,

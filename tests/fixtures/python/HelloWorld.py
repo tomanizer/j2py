@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from j2py_runtime import _j2py_string_value
+from j2py_runtime import _j2py_print, _j2py_string_value
 
 
 class HelloWorld:
@@ -24,4 +24,4 @@ class HelloWorld:
     @staticmethod
     def main(args: list[str]) -> None:
         hw = HelloWorld("World", 1)
-        print(hw.get_name())
+        _j2py_print(hw.get_name())

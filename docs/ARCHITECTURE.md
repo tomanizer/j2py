@@ -293,6 +293,7 @@ See [docs/decisions/](decisions/) for full ADR context.
 | Annotation map framework lowering | [ADR 0019](decisions/0019-annotation-map-framework-lowering.md) |
 | Stream comparators and stable sorting | [ADR 0032](decisions/0032-stream-comparators.md) |
 | JDK lowering vs platform boundary stubs | [ADR 0020](decisions/0020-jdk-lowering-vs-platform-boundary-stubs.md) |
+| Java output for booleans and nulls | [ADR 0041](decisions/0041-system-out-values.md) |
 | Java arithmetic, arrays and UTF-16 reads | [ADR 0028](decisions/0028-java-boundary-operations.md), [ADR 0030](decisions/0030-null-receivers-on-reads.md) |
 | Stream mapper evaluation and duplicate keys | [ADR 0031](decisions/0031-two-argument-to-map.md) |
 | Java string hashes and exact class comparisons | [ADR 0035](decisions/0035-java-hashes-and-runtime-classes.md) |

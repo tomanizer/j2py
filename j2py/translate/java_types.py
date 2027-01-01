@@ -511,7 +511,7 @@ def reference_type_name(
         if imported.rpartition(".")[0] not in bindings.declared_classes:
             return None
     qualified = f"java.lang.{name}"
-    if name in {"String", "Comparable"} or qualified in BOXED_JAVA_TYPES:
+    if name in {"String", "Comparable", "System"} or qualified in BOXED_JAVA_TYPES:
         return qualified
     return name
 

@@ -10,6 +10,7 @@ from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.access import (
     _checked_read,
     _is_value_operand,
+    _runtime_helper_name,
     _unbox_argument,
     record_component_read,
 )
@@ -21,7 +22,13 @@ from j2py.translate.expr.static_calls import (
     translate_static_method_invocation,
 )
 from j2py.translate.framework_dispatch import translate_jdbc_template_method_invocation
-from j2py.translate.java_types import declares_method, is_objects_hash_call
+from j2py.translate.java_types import (
+    declares_method,
+    has_value_binding,
+    is_objects_hash_call,
+    is_type_parameter,
+    reference_type_name,
+)
 from j2py.translate.member_resolution import (
     java_type_shape_signature,
     resolve_unqualified_member,
@@ -29,6 +36,7 @@ from j2py.translate.member_resolution import (
     static_import_method_fallback,
     wildcard_static_import_binding,
 )
+from j2py.translate.name_resolution import has_local_type_before
 from j2py.translate.node_utils import first_child_by_type, unwrap_parens
 from j2py.translate.rules.naming import (
     translate_attribute_method_name,
@@ -232,6 +240,23 @@ def _argument_targets_spread_parameter(
     return False
 
 
+def _is_system_out(receiver: JavaNode, ctx: TranslationContext) -> bool:
+    """Only lower out on java.lang.System, respecting value and type shadowing."""
+    stream = unwrap_parens(receiver)
+    field = stream.child_by_field("field")
+    owner = stream.child_by_field("object")
+    return (
+        field is not None
+        and field.text == "out"
+        and owner is not None
+        and owner.text in {"System", "java.lang.System"}
+        and not has_value_binding(owner, ctx)
+        and not has_local_type_before(owner, owner.text)
+        and not is_type_parameter(owner, owner.text)
+        and reference_type_name(owner.text, ctx) == "java.lang.System"
+    )
+
+
 def _translate_static_or_platform_method_invocation(
     node: JavaNode,
     parts: _MethodInvocationParts,
@@ -370,8 +395,20 @@ def _translate_static_or_platform_method_invocation(
     if static_call is not None:
         return static_call
 
-    if parts.raw_receiver == "System.out" and parts.method_name == "println":
-        return f"print({parts.args})"
+    if (
+        parts.method_name in {"print", "println"}
+        and parts.receiver_nodes
+        and _is_system_out(parts.receiver_nodes[0], ctx)
+    ):
+        if not parts.arg_nodes and parts.method_name == "println":
+            return "print()"
+        if len(parts.arg_nodes) == 1:
+            arg = unwrap_parens(parts.arg_nodes[0])
+            printer = "print"
+            if arg.type not in {"string_literal", "character_literal"}:
+                printer = _runtime_helper_name("_j2py_print", ctx)
+            suffix = ', end=""' if parts.method_name == "print" else ""
+            return f"{printer}({parts.args}{suffix})"
 
     return None
 

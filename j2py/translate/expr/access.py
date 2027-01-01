@@ -251,6 +251,7 @@ def _runtime_helper_name(helper: str, ctx: TranslationContext) -> str:
         for name in ctx.param_names | ctx.local_names
     }
     bound.update(ctx.expression_aliases.values())
+    bound.update(ctx.name_resolver.bindings.runtime_helper_conflicts)
     alias = helper
     while alias in bound:
         alias += "_"

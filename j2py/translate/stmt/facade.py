@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_types import translate_type_annotation
@@ -87,10 +88,24 @@ def _node_uses_synchronized_this(node: JavaNode) -> bool:
     return any(_node_uses_synchronized_this(child) for child in node.named_children)
 
 
+@contextmanager
+def _local_scope(ctx: TranslationContext) -> Iterator[None]:
+    """Keep Java locals from shadowing types or fields after their scope ends."""
+    previous = ctx.local_names, ctx.variable_types, ctx.variable_java_types
+    ctx.local_names = ctx.local_names.copy()
+    ctx.variable_types = ctx.variable_types.copy()
+    ctx.variable_java_types = ctx.variable_java_types.copy()
+    try:
+        yield
+    finally:
+        ctx.local_names, ctx.variable_types, ctx.variable_java_types = previous
+
+
 def translate_body(body: JavaNode, ctx: TranslationContext, *, indent: str) -> list[str]:
     lines: list[str] = []
-    for statement in body.named_children:
-        lines.extend(translate_statement(statement, ctx, indent=indent))
+    with _local_scope(ctx):
+        for statement in body.named_children:
+            lines.extend(translate_statement(statement, ctx, indent=indent))
     if _body_needs_pass(lines):
         lines.append(f"{indent}pass")
     return lines
@@ -196,7 +211,8 @@ def _translate_if_statement(node: JavaNode, ctx: TranslationContext, indent: str
 def _translate_for_statement(node: JavaNode, ctx: TranslationContext, indent: str) -> list[str]:
     from j2py.translate.stmt.control import _translate_for
 
-    return _translate_for(node, ctx, indent=indent)
+    with _local_scope(ctx):
+        return _translate_for(node, ctx, indent=indent)
 
 
 def _translate_while_statement(node: JavaNode, ctx: TranslationContext, indent: str) -> list[str]:
@@ -240,7 +256,8 @@ def _translate_synchronized_statement(
 def _translate_switch_statement(node: JavaNode, ctx: TranslationContext, indent: str) -> list[str]:
     from j2py.translate.stmt.switch import _translate_switch
 
-    return _translate_switch(node, ctx, indent=indent)
+    with _local_scope(ctx):
+        return _translate_switch(node, ctx, indent=indent)
 
 
 def _translate_throw_statement(node: JavaNode, ctx: TranslationContext, indent: str) -> list[str]:
