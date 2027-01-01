@@ -71,7 +71,6 @@ class _EnumConstantEmission:
     module_prefix: list[str]
     assignment_lines: list[list[str]]
     constants_with_bodies: list[str]
-    overridden_method_py_names: set[str]
     overridden_method_nodes: dict[str, JavaNode]
 
 
@@ -197,12 +196,11 @@ def _translate_enum_constants(
     constant_body_helpers: list[list[str]] = []
     constant_assignments: list[list[str]] = []
     constants_with_bodies: list[str] = []
-    overridden_method_py_names: set[str] = set()
     overridden_method_nodes: dict[str, JavaNode] = {}
 
     for constant in shape.constants:
         constant_name = _enum_constant_name(constant)
-        assignment_lines, helper_lines, overridden, overridden_nodes = _translate_enum_constant(
+        assignment_lines, helper_lines, overridden_nodes = _translate_enum_constant(
             constant,
             cfg,
             diagnostics,
@@ -218,11 +216,9 @@ def _translate_enum_constants(
         if helper_lines is not None:
             constant_body_helpers.append(helper_lines)
             constants_with_bodies.append(constant_name)
-            for raw_name in overridden:
+            for raw_name, method in overridden_nodes.items():
                 py_name = translate_method_name(raw_name, snake_case=cfg.snake_case_methods)
-                overridden_method_py_names.add(py_name)
-                if raw_name in overridden_nodes:
-                    overridden_method_nodes.setdefault(py_name, overridden_nodes[raw_name])
+                overridden_method_nodes.setdefault(py_name, method)
 
     for helper_lines in constant_body_helpers:
         module_prefix.extend(helper_lines)
@@ -240,7 +236,6 @@ def _translate_enum_constants(
         module_prefix=module_prefix,
         assignment_lines=constant_assignments,
         constants_with_bodies=constants_with_bodies,
-        overridden_method_py_names=overridden_method_py_names,
         overridden_method_nodes=overridden_method_nodes,
     )
 
@@ -335,7 +330,7 @@ def _append_enum_single_member(
     py_name = translate_method_name(raw_name, snake_case=ctx.cfg.snake_case_methods)
     if (
         emission.constants_with_bodies
-        and py_name in emission.overridden_method_py_names
+        and py_name in emission.overridden_method_nodes
         and member.type == "method_declaration"
     ):
         ctx.diagnostics.record(
@@ -445,11 +440,10 @@ def _translate_enum_constant(
     enum_field_names: set[str],
     enum_field_types: dict[str, str],
     enum_field_java_types: dict[str, str],
-) -> tuple[list[str], list[str] | None, set[str], dict[str, JavaNode]]:
+) -> tuple[list[str], list[str] | None, dict[str, JavaNode]]:
     diagnostics.record(constant, supported=True, reason="translated enum constant")
     body = first_child_by_type(constant, "class_body")
     helper_lines: list[str] | None = None
-    overridden: set[str] = set()
     overridden_nodes: dict[str, JavaNode] = {}
     if body is not None:
         ctx = TranslationContext(
@@ -463,7 +457,7 @@ def _translate_enum_constant(
             name_resolver=name_resolver,
             allow_local_helpers=True,
         )
-        helper_lines, overridden, overridden_nodes = _translate_enum_constant_class_body(
+        helper_lines, overridden_nodes = _translate_enum_constant_class_body(
             body,
             constant_name,
             ctx,
@@ -484,14 +478,14 @@ def _translate_enum_constant(
         value = f"({', '.join(args)})" if len(args) > 1 else args[0]
         assignment = [f"    {constant_name} = {value}"]
 
-    return assignment, helper_lines, overridden, overridden_nodes
+    return assignment, helper_lines, overridden_nodes
 
 
 def _translate_enum_constant_class_body(
     body: JavaNode,
     constant_name: str,
     ctx: TranslationContext,
-) -> tuple[list[str], set[str], dict[str, JavaNode]]:
+) -> tuple[list[str], dict[str, JavaNode]]:
     from j2py.translate.expr.objects import (
         _anonymous_helper_init_lines,
         _anonymous_method_lines,
@@ -507,7 +501,6 @@ def _translate_enum_constant_class_body(
 
     instance_fields: list[FieldInfo] = []
     methods: list[JavaNode] = []
-    overridden: set[str] = set()
     overridden_nodes: dict[str, JavaNode] = {}
     for member in body.named_children:
         if is_comment(member):
@@ -538,7 +531,6 @@ def _translate_enum_constant_class_body(
             methods.append(member)
             name_node = member.child_by_field("name")
             if name_node is not None:
-                overridden.add(name_node.text)
                 overridden_nodes.setdefault(name_node.text, member)
             continue
         ctx.diagnostics.record(
@@ -590,7 +582,7 @@ def _translate_enum_constant_class_body(
     if not wrote_member:
         lines.append("    pass")
 
-    return lines, overridden, overridden_nodes
+    return lines, overridden_nodes
 
 
 def _enum_constant_bodies_map_name(class_name: str) -> str:

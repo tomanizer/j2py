@@ -24,6 +24,8 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   provider or writing files. Exit 1 flags changes and gaps for review (#932).
 
 ### Fixed
+- Synthesized methods for enum constants now follow Java declaration order
+  consistently across Python hash seeds (#979).
 - A subclass constructor calls the superclass constructor even where Java
   leaves the call out. Before, inherited fields did not exist and reading one
   raised `AttributeError`. Field initializers now run after the superclass

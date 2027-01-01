@@ -1,5 +1,9 @@
 """Skeleton translator tests — fields, enums, and type declarations."""
 
+import ast
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -605,6 +609,49 @@ def test_enum_constant_class_body_dispatches_method_arguments() -> None:
     assert "return body_cls.score(self, base)" in result.source
     namespace = assert_module_executes(result.source)
     assert namespace["Scored"].HIGH.score(5) == 15
+
+
+def test_enum_constant_dispatchers_follow_source_order_across_hash_seeds() -> None:
+    source = """
+        public enum Kind {
+            A {
+                public int zebra() { return 1; }
+                public int alpha() { return 2; }
+                public int middle() { return 3; }
+            },
+            B {
+                public int alpha() { return 4; }
+                public int beta() { return 5; }
+            };
+        }
+    """
+
+    def translate(seed: str) -> str:
+        return subprocess.check_output(
+            [
+                sys.executable,
+                "-c",
+                "import sys; from tests.translate.skeleton.helpers import translate_source; "
+                "print(translate_source(sys.stdin.read())[0])",
+            ],
+            input=source,
+            text=True,
+            env={**os.environ, "PYTHONHASHSEED": seed},
+        )
+
+    output = translate("1")
+    assert output == translate("2")
+    enum = next(
+        node
+        for node in ast.parse(output).body
+        if isinstance(node, ast.ClassDef) and node.name == "Kind"
+    )
+    assert [node.name for node in enum.body if isinstance(node, ast.FunctionDef)] == [
+        "zebra",
+        "alpha",
+        "middle",
+        "beta",
+    ]
 
 
 def test_enum_constant_class_body_synthesizes_interface_method_dispatcher() -> None:
