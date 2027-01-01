@@ -66,7 +66,39 @@ public class Main {
         return bit(left == right);
     }
 
+    static class Name {
+        final int id;
+
+        Name(int id) {
+            this.id = id;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return this == o;
+        }
+
+        public boolean equals(Name o) {
+            return true;
+        }
+
+        @Override
+        public int hashCode() {
+            return 1;
+        }
+    }
+
+    static boolean pick(String text, boolean flag) {
+        return text.equals(flag ? "x" : "y");
+    }
+
     public static void main(String[] args) {
+        Object hidden = new Name(2);
+        System.out.println(bit(new Name(1).equals(hidden)) + " " + bit(new Name(1).equals(new Name(2))));
+        List<Name> people = new ArrayList<>();
+        people.add(new Name(1));
+        System.out.println(bit(people.contains(new Name(1))));
+        System.out.println(bit(pick("z", false)) + " " + bit(pick("y", false)) + " " + bit(pick("x", true)));
         Key one = new Key(1);
         Key copy = new Key(1);
         Wide wide = new Wide(1, 2);

@@ -150,13 +150,79 @@ def test_instanceof_of_a_nested_class() -> None:
     assert c.deep(c.Right.Deep()) and not c.deep(c.Right())
 
 
-def test_equals_overload_is_not_used_for_an_object_argument() -> None:
+def test_object_argument_reaches_equals_of_object() -> None:
     """Typed.equals(Typed) does not override equals(Object), which compares identity."""
     result = translate_source_with_diagnostics(
         f"""class C {{ {_KEY}
             static boolean typed() {{ return new Typed().equals(new Typed()); }}
             static boolean other() {{ Object o = new Typed(); return new Typed().equals(o); }}
+            static boolean same() {{ Typed t = new Typed(); Object o = t; return t.equals(o); }}
+            static boolean unknown() {{ return new Typed().equals(Missing.get()); }}
         }}"""
     )
-    assert assert_module_executes(result.source)["C"].typed() is True
-    assert [item.text for item in result.diagnostics.unhandled] == ["new Typed().equals(o)"]
+    module = assert_module_executes(result.source)["C"]
+    assert module.typed() is True
+    assert module.other() is False
+    assert module.same() is True
+    assert [item.text for item in result.diagnostics.unhandled] == [
+        "new Typed().equals(Missing.get())"
+    ]
+
+
+def test_collections_use_equals_of_object_beside_an_overload() -> None:
+    result = translate_source_with_diagnostics(
+        """import java.util.*;
+        class BothEquals {
+            static class Name {
+                int id; Name(int id) { this.id = id; }
+                @Override public boolean equals(Object o) { return this == o; }
+                public boolean equals(Name o) { return true; }
+                @Override public int hashCode() { return 1; }
+            }
+            static class Sub extends Name { Sub() { super(1); } }
+            static boolean list() { return Arrays.asList(new Name(1)).contains(new Name(1)); }
+            static boolean sub() { return Arrays.asList(new Sub()).contains(new Sub()); }
+            static boolean typed() { return new Name(1).equals(new Name(2)); }
+            static boolean object() { Object o = new Name(2); return new Name(1).equals(o); }
+        }"""
+    )
+    both = assert_module_executes(result.source)["BothEquals"]
+    assert (both.list_(), both.sub(), both.typed(), both.object_()) == (False, False, True, False)
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ('a.equals(f ? "x" : "y")', False),
+        ('"y".equals(f ? "x" : a)', False),
+        ('Objects.equals(a, f ? "x" : "y")', False),
+        ('!a.equals(f ? "x" : "y")', True),
+        ('(f ? "x" : a).equals("z")', True),
+        ("b.equals(n == 1)", False),
+        ("b.equals(n == 1 && f)", True),
+        ("b.equals(!f)", False),
+    ],
+)
+def test_equals_keeps_its_operands_together(expression: str, expected: bool) -> None:
+    result = translate_source_with_diagnostics(
+        f"""import java.util.Objects;
+        class C {{
+            static boolean go(String a, Boolean b, int n) {{
+                boolean f = b;
+                return {expression};
+            }}
+        }}"""
+    )
+    go = assert_module_executes(result.source)["C"].go
+    assert go("z", False, 1) is expected, result.source
+
+
+def test_super_equals_compares_a_conditional_argument() -> None:
+    result = translate_source_with_diagnostics(
+        """class SuperArg {
+            boolean go(boolean flag, Object other) { return super.equals(flag ? this : other); }
+        }"""
+    )
+    instance = assert_module_executes(result.source)["SuperArg"]()
+    assert instance.go(True, "x") is True
+    assert instance.go(False, "x") is False

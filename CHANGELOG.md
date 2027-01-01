@@ -29,7 +29,8 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
 - `equals` and `hashCode` of a translated class now decide Python's `==`,
   `in`, sets and dictionary keys. Before, Python compared identity and gave
   the wrong result without an error. Java's `==` between objects becomes `is`.
-  `instanceof` with a nested class no longer raises `NameError` (#984).
+  `instanceof` with a nested class no longer raises `NameError`. A condition as
+  the argument, such as `a.equals(f ? x : y)`, keeps its parentheses (#984).
 - A subclass constructor calls the superclass constructor even where Java
   leaves the call out. Before, inherited fields did not exist and reading one
   raised `AttributeError`. Field initializers now run after the superclass

@@ -22,6 +22,7 @@ from j2py.translate.java_types import (
     FLOATING_MATH_METHODS,
     INTEGRAL_TEXT_FORMATS,
     declares_method,
+    has_equals_overload,
     is_integral_java_type,
     is_objects_hash_call,
     is_type_parameter,
@@ -30,7 +31,6 @@ from j2py.translate.java_types import (
     java_type_simple_name,
     java_type_width,
     math_round_return_type,
-    overrides_equals,
     reference_type_name,
     resolved_reference_type,
 )
@@ -828,7 +828,7 @@ def _translate_equals_call(
 ) -> str | None:
     if args:
         if len(arg_nodes) == 2 and raw_receiver.split(".")[-1][:1].isupper():
-            return f"{arg_expressions[0]} == {arg_expressions[1]}"
+            return " == ".join(map(_compared, arg_expressions))
         if len(arg_nodes) != 1:
             ctx.diagnostics.record(
                 node,
@@ -846,15 +846,17 @@ def _translate_equals_call(
             )
             declared = declares_method("equals", owner, 1, ctx, start_at_super=is_super)
             if is_super and declared is False and not _in_anonymous_class(node):
-                return f"self is {args}"
+                return f"self is {_compared(args)}"
             # Java asks the receiver. Python's == can ask a subclass on the right first.
-            if declared and not overrides_equals(owner, ctx):
+            if declared and not is_super and has_equals_overload(owner, ctx):
                 argument = resolved_reference_type(arg_nodes[0], ctx)
-                if argument is None or argument.rpartition(".")[2] == "Object":
+                if argument in {"Object", "java.lang.Object"}:
+                    return _checked_read(node, "_j2py_object_equals", [receiver, args], ctx)
+                if argument is None and arg_nodes[0].type != "null_literal":
                     ctx.diagnostics.record(
                         node,
                         supported=False,
-                        reason="Java can call Object.equals here instead of the equals overload",
+                        reason="the argument type decides which equals overload Java calls",
                     )
                     return f"__j2py_todo__({node.text!r})"
             if is_super or declared:
@@ -866,8 +868,21 @@ def _translate_equals_call(
             return f"{_operand(args)} is {receiver}"
         if is_boolean_constant(arg_nodes[0], ctx):
             return f"{_operand(receiver)} is {args}"
-        return f"{receiver} == {args}"
+        return f"{_compared(receiver)} == {_compared(args)}"
     return None
+
+
+def _compared(expression: str) -> str:
+    """Parenthesize an operand that Python would otherwise split or chain at a comparison."""
+    try:
+        parsed = ast.parse(expression, mode="eval").body
+    except SyntaxError:
+        return f"({expression})"
+    loose = (ast.IfExp, ast.BoolOp, ast.Compare, ast.Lambda, ast.NamedExpr)
+    negated = isinstance(parsed, ast.UnaryOp) and isinstance(parsed.op, ast.Not)
+    # Inside its own parentheses, the expression starts after the first column.
+    needs = (isinstance(parsed, loose) or negated) and parsed.col_offset == 0
+    return f"({expression})" if needs else expression
 
 
 def _operand(expression: str) -> str:
@@ -1186,7 +1201,7 @@ def _translate_arrays_call(method_name: str, args: list[str]) -> str | None:
     if method_name == "stream" and len(args) == 1:
         return f"iter({args[0]})"
     if method_name == "equals" and len(args) == 2:
-        return f"{args[0]} == {args[1]}"
+        return f"{_compared(args[0])} == {_compared(args[1])}"
     if method_name == "copyOfRange" and len(args) == 3:
         return _translate_arrays_copy_of_range(args)
     if method_name == "copyOf" and len(args) == 2:
@@ -1246,7 +1261,7 @@ def _translate_objects_call(
     if method_name == "requireNonNull" and arg_nodes:
         return args[0]
     if method_name == "equals" and len(args) == 2:
-        return f"{args[0]} == {args[1]}"
+        return f"{_compared(args[0])} == {_compared(args[1])}"
     if method_name == "isNull" and len(args) == 1:
         return f"{args[0]} is None"
     if method_name == "nonNull" and len(args) == 1:

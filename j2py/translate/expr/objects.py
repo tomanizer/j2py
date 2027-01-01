@@ -756,7 +756,7 @@ def _append_anonymous_methods(
             ),
         )
         wrote_member = True
-    for line in equality_dunder_wrappers(methods, methods, ctx.cfg):
+    for line in equality_dunder_wrappers(methods, methods, ctx.cfg, ctx.diagnostics):
         helper_lines.append(f"        {line}" if line else "")
     return wrote_member
 

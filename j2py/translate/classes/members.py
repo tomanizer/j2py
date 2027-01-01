@@ -511,16 +511,24 @@ def to_string_dunder_wrapper(cfg: TranslationConfig) -> list[str]:
 
 
 def equality_dunder_wrappers(
-    group: list[JavaNode], members: list[JavaNode], cfg: TranslationConfig
+    group: list[JavaNode],
+    members: list[JavaNode],
+    cfg: TranslationConfig,
+    diagnostics: TranslationDiagnostics,
 ) -> list[str]:
     """Let Python's ==, sets and dictionaries use equals and hashCode of a Java class."""
     lines: list[str] = []
     if any(_overrides_object_method(member, "equals", ("Object",)) for member in group):
         name = translate_method_name("equals", snake_case=cfg.snake_case_methods)
+        call = f"self.{name}(other)"
+        if cfg.emit_type_hints and sum(_has_one_parameter(member) for member in group) > 1:
+            # The overload dispatcher would choose equals(Key) for a Key at run time.
+            diagnostics.imports.need_line("from j2py_runtime import _j2py_object_equals")
+            call = "_j2py_object_equals(self, other)"
         lines += [
             "",
             _dunder_signature("__eq__", "other: object", "bool", cfg),
-            f"        return self.{name}(other)",
+            f"        return {call}",
         ]
         if not any(_overrides_object_method(member, "hashCode", ()) for member in members):
             # Python removes the inherited hash from a class that defines __eq__.
@@ -544,6 +552,11 @@ def _dunder_signature(name: str, parameter: str, result: str, cfg: TranslationCo
         parameter, result = parameter.partition(":")[0], ""
     arguments = f"self, {parameter}" if parameter else "self"
     return f"    def {name}({arguments}){f' -> {result}' if result else ''}:"
+
+
+def _has_one_parameter(member: JavaNode) -> bool:
+    node = member.child_by_field("parameters")
+    return node is not None and len(direct_children_by_type(node, "formal_parameter")) == 1
 
 
 def _overrides_object_method(member: JavaNode, name: str, parameters: tuple[str, ...]) -> bool:

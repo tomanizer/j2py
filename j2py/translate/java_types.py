@@ -261,11 +261,13 @@ def declares_method(
     return None
 
 
-def overrides_equals(owner: str | None, ctx: TranslationContext) -> bool:
-    """Does this type or a superclass in the file override Object.equals(Object)?"""
+def has_equals_overload(owner: str | None, ctx: TranslationContext) -> bool:
+    """Does this type or a superclass in the file declare equals(Key) or the like?"""
     bindings = ctx.name_resolver.bindings
     return owner is not None and any(
-        method.name == "equals" and method.param_types in (["Object"], ["java.lang.Object"])
+        method.name == "equals"
+        and len(method.param_types) == 1
+        and method.param_types[0] not in {"Object", "java.lang.Object"}
         for current in bindings.type_hierarchy(owner.partition("<")[0])
         for method in bindings.declared_classes[current].methods
     )

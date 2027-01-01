@@ -32,8 +32,9 @@ Name a nested class by its full path in `instanceof`, as ADR 0037 does for
 constructors. Most `equals` methods need this check.
 
 A method such as `equals(Key other)` overloads `Object.equals` and does not
-override it. If a class has only such a method and the argument has the type
-`Object` or an unknown type, j2py records the call as unhandled.
+override it. If the argument has the type `Object`, and in `__eq__` beside such
+an overload, `_j2py_object_equals` calls the method for `Object`. If the type
+of the argument is unknown, j2py records the call as unhandled.
 
 ## Consequences
 

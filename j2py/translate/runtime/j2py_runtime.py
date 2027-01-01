@@ -1197,3 +1197,23 @@ class overloaded:  # noqa: N801 - decorator is intentionally lowercase
                 f"({received}); runtime types cannot distinguish the Java signatures",
             )
         return best[0].func(*args, **kwargs)
+
+
+def _j2py_object_equals(
+    this: object, other: object, *, null_error: type[Exception] = AttributeError
+) -> bool:
+    """Call equals(Object), as Java does if the argument is an Object, and not an overload."""
+    if this is None:
+        raise null_error("null receiver")
+    for cls in type(this).__mro__:
+        declared = cls.__dict__.get("equals")
+        if isinstance(declared, overloaded):
+            for candidate in declared._overloads:
+                parameters = list(inspect.signature(candidate.func).parameters.values())
+                if len(parameters) == 2 and parameters[1].annotation in ("object", object):
+                    return bool(candidate.func(this, other))
+        elif inspect.isfunction(declared):
+            parameters = list(inspect.signature(declared).parameters.values())
+            if len(parameters) >= 2 and parameters[1].annotation in ("object", object):
+                return bool(declared(this, other))
+    return this is other
