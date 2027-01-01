@@ -24,9 +24,12 @@ Call `equals` directly when the receiver's class declares or inherits it in
 the project. Write `super.equals(o)` as `super().equals(o)`, or as `self is o`
 when the method of `Object` applies.
 
-Write a Java `==` between project objects as `is`. If both operands are
-`Object` or a type parameter, call `_j2py_same_reference`. It compares strings,
-numbers and booleans by value and type, and everything else by identity.
+Write a Java `==` between project objects as `is`. This includes a type that
+the file imports by name. If both operands are `Object`, a type parameter or of
+an unknown type, call `_j2py_same_reference`. It compares strings, numbers and
+booleans by value, and everything else by identity. Unknown operands can also
+be primitives, so `primitive=True` lets an int equal a double. Operands known
+to be primitives, strings or JDK objects keep `==`.
 
 Name a nested class by its full path in `instanceof`, as ADR 0037 does for
 constructors. Most `equals` methods need this check.

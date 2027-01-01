@@ -1,5 +1,7 @@
 """Java equals, hashCode and reference comparison on project classes (ADR 0040)."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from tests.translate.skeleton.helpers import (
@@ -226,3 +228,55 @@ def test_super_equals_compares_a_conditional_argument() -> None:
     instance = assert_module_executes(result.source)["SuperArg"]()
     assert instance.go(True, "x") is True
     assert instance.go(False, "x") is False
+
+
+def test_collections_use_a_merged_equals_method() -> None:
+    """Two equals overloads with the same body become one Python method."""
+    result = translate_source_with_diagnostics(
+        """import java.util.*;
+        class MergedEquals {
+            static class Name {
+                @Override public boolean equals(Object o) { return o instanceof Name; }
+                public boolean equals(Name o) { return o instanceof Name; }
+                @Override public int hashCode() { return 1; }
+            }
+            static boolean list() { return Arrays.asList(new Name()).contains(new Name()); }
+            static boolean other() { return Arrays.asList(new Name()).contains("x"); }
+        }"""
+    )
+    merged = assert_module_executes(result.source)["MergedEquals"]
+    assert (merged.list_(), merged.other()) == (True, False)
+
+
+def test_operands_of_unknown_type_keep_their_identity() -> None:
+    """An inherited, imported or generic operand can be an object that defines equals."""
+    result = translate_source_with_diagnostics(
+        f"""import com.acme.Money; import java.util.*;
+        class UnknownRefs {{ {_KEY}
+            static class Base {{
+                Key held = new Key(1);
+                Key getHeld() {{ return held; }}
+                int getSize() {{ return 2; }}
+            }}
+            static class Sub extends Base {{ }}
+            static boolean call(Sub a, Sub b) {{ return a.getHeld() == b.getHeld(); }}
+            static boolean field(Sub a, Sub b) {{ return a.held != b.held; }}
+            static boolean item(List<Key> a) {{ return a.get(0) == a.get(1); }}
+            static boolean size(Sub a, Sub b) {{ return a.getSize() == b.getSize(); }}
+            static boolean imported(Money a, Money b) {{ return a == b; }}
+            static boolean getter(Money a, Money b) {{ return a.amount() == b.amount(); }}
+            static boolean length(String a, String b) {{ return a.length() == b.length(); }}
+        }}"""
+    )
+    refs = assert_module_executes(result.source)["UnknownRefs"]
+    one, two = refs.Sub(), refs.Sub()
+    assert (refs.call(one, two), refs.call(one, one)) == (False, True)
+    assert (refs.field(one, two), refs.field(one, one)) == (True, False)
+    assert refs.item([refs.Key(1), refs.Key(1)]) is False
+    assert refs.size(one, two) is True
+    assert refs.imported(refs.Key(1), refs.Key(1)) is False
+    assert "return a is b" in result.source
+    amounts = [SimpleNamespace(amount=lambda value=value: value) for value in (1, 1.0, "x")]
+    assert refs.getter(amounts[0], amounts[1]) is True
+    assert refs.getter(amounts[0], amounts[2]) is False
+    assert "_j2py_utf16_length(a) == _j2py_utf16_length(b)" in result.source

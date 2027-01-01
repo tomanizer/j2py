@@ -80,10 +80,10 @@ def _translate_binary_expression(
             for side in (left_node, right_node)
         ):
             binary_operator = "is" if binary_operator == "==" else "is not"
-        compares_objects = False
+        compares_objects, identity = False, None
         if binary_operator in {"==", "!="}:
             identity = _reference_comparison(left_node, right_node, ctx)
-            compares_objects = identity == "erased"
+            compares_objects = identity in {"erased", "unknown"}
             if identity == "project":
                 binary_operator = "is" if binary_operator == "==" else "is not"
         left = _translate_binary_operand(left_node, operator_text, ctx, is_right=False)
@@ -102,7 +102,8 @@ def _translate_binary_expression(
         if compares_objects:
             helper = _runtime_helper_name("_j2py_same_reference", ctx)
             negation = "not " if binary_operator == "!=" else ""
-            return f"{negation}{helper}({left}, {right})"
+            widen = ", primitive=True" if identity == "unknown" else ""
+            return f"{negation}{helper}({left}, {right}{widen})"
         expression = f"{left} {binary_operator} {right}"
         if (
             return_indent is not None
@@ -385,6 +386,14 @@ _CHAR_JAVA_TYPES = {"char", "Character"}
 # Operators that are numeric in Java when applied to char operands.
 _CHAR_NUMERIC_OPERATORS = {"+", "-", "*", "%", "&", "|", "^", "<<", ">>"}
 _COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
+_INT_METHODS = {"charAt", "compareTo", "hashCode", "length", "ordinal", "size"}
+# The simple names of types whose values Python compares by content. See #1012 for collections.
+_VALUE_TYPES = {
+    *("boolean", "byte", "char", "double", "float", "int", "long", "short"),
+    *("Boolean", "Byte", "Character", "Double", "Float", "Integer", "Long", "Short"),
+    *("CharSequence", "Class", "Number", "String"),
+    *("Collection", "List", "Map", "Set"),
+}
 
 
 def _promote_comparison_operand(
@@ -477,12 +486,43 @@ def _reference_comparison(left: JavaNode, right: JavaNode, ctx: TranslationConte
             # Enum constants are single objects, so their == needs no change.
             kinds.add("enum" if declared[name].is_enum else "project")
         else:
-            kinds.add("other")
-    if "enum" in kinds:
+            kinds.add(_undeclared_operand_kind(side, name, ctx))
+    if "enum" in kinds or "value" in kinds:
         return None
     if "project" in kinds:
         return "project"
-    return "erased" if kinds == {"erased"} else None
+    return "erased" if "erased" in kinds else "unknown"
+
+
+def _undeclared_operand_kind(side: JavaNode, resolved: str, ctx: TranslationContext) -> str:
+    """Classify an operand whose type is not declared in this file."""
+    if side.type.endswith("_literal") or side.type in {
+        "true",
+        "false",
+        "binary_expression",
+        "unary_expression",
+        "update_expression",
+        "instanceof_expression",
+        "class_literal",
+    }:
+        return "value"
+    name = side.child_by_field("name") if side.type == "method_invocation" else None
+    if name is not None and name.text in _INT_METHODS:
+        return "value"
+    declared = resolved or java_expression_type(side, ctx) or ""
+    simple = java_type_simple_name(declared)
+    if (
+        declared.startswith(("java.", "javax."))
+        or declared.endswith("[]")
+        or simple in _VALUE_TYPES
+        or _expression_py_type(side, ctx) in {"int", "float", "bool", "str"}
+    ):
+        return "value"
+    bindings = ctx.name_resolver.bindings
+    # A wildcard import can supply a JDK type such as Duration, which has a Python value.
+    from_project = simple in bindings.java_type_imports or not bindings.wildcard_packages
+    mapped = simple in ctx.cfg.type_map or declared in ctx.cfg.type_map
+    return "project" if simple and from_project and not mapped else "unknown"
 
 
 def _translate_class_comparison(

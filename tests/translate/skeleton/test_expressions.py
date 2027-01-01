@@ -881,7 +881,7 @@ def test_unknown_static_field_import_emits_qualified_identifier() -> None:
         ),
     ]
     assert "BoundType.CLOSED" in result.source
-    assert "x == BoundType.CLOSED" in result.source or "== BoundType.CLOSED" in result.source
+    assert "_j2py_same_reference(x, BoundType.CLOSED)" in result.source
     assert_valid_python(result.source)
 
 

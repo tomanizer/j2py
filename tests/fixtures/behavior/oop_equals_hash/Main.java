@@ -92,7 +92,22 @@ public class Main {
         return text.equals(flag ? "x" : "y");
     }
 
+    static class Holder {
+        final Key held = new Key(5);
+
+        Key getHeld() {
+            return held;
+        }
+    }
+
+    static class SubHolder extends Holder {
+    }
+
     public static void main(String[] args) {
+        SubHolder first = new SubHolder();
+        SubHolder second = new SubHolder();
+        System.out.println(bit(first.getHeld() == second.getHeld()) + " " + bit(first.held != second.held)
+                + " " + bit(first.getHeld() == first.getHeld()));
         Object hidden = new Name(2);
         System.out.println(bit(new Name(1).equals(hidden)) + " " + bit(new Name(1).equals(new Name(2))));
         List<Name> people = new ArrayList<>();

@@ -538,14 +538,15 @@ def _j2py_unbox(value: _T | None, *, null_error: type[Exception] = AttributeErro
     return value
 
 
-def _j2py_same_reference(left: object, right: object) -> bool:
+def _j2py_same_reference(left: object, right: object, *, primitive: bool = False) -> bool:
     """Compare two Java references that can hold an object or a boxed value.
 
     An object is only the same as itself, even if its class defines equals. Python does
     not keep the identity of equal strings and numbers, so those compare by value.
+    With ``primitive``, the operands can also be an int and a double, which Java widens.
     """
     if isinstance(left, (str, int, float)):
-        return type(left) is type(right) and left == right
+        return (primitive or type(left) is type(right)) and left == right
     return left is right
 
 
@@ -1199,6 +1200,12 @@ class overloaded:  # noqa: N801 - decorator is intentionally lowercase
         return best[0].func(*args, **kwargs)
 
 
+def _accepts_object(parameter: inspect.Parameter) -> bool:
+    """Two methods with the same body are merged into one method for ``object | Key``."""
+    annotation = parameter.annotation
+    return annotation is object or "object" in str(annotation).split(" | ")
+
+
 def _j2py_object_equals(
     this: object, other: object, *, null_error: type[Exception] = AttributeError
 ) -> bool:
@@ -1210,10 +1217,10 @@ def _j2py_object_equals(
         if isinstance(declared, overloaded):
             for candidate in declared._overloads:
                 parameters = list(inspect.signature(candidate.func).parameters.values())
-                if len(parameters) == 2 and parameters[1].annotation in ("object", object):
+                if len(parameters) == 2 and _accepts_object(parameters[1]):
                     return bool(candidate.func(this, other))
         elif inspect.isfunction(declared):
             parameters = list(inspect.signature(declared).parameters.values())
-            if len(parameters) >= 2 and parameters[1].annotation in ("object", object):
+            if len(parameters) >= 2 and _accepts_object(parameters[1]):
                 return bool(declared(this, other))
     return this is other
