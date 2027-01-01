@@ -126,10 +126,16 @@ def nested_type_names_using_qualified_this(body: JavaNode | None) -> set[str]:
 
 def superclass_name(node: JavaNode) -> str | None:
     """Return the simple name of the superclass in a class declaration."""
+    path = superclass_path(node)
+    return path.rpartition(".")[2] if path else None
+
+
+def superclass_path(node: JavaNode) -> str | None:
+    """Return the superclass as the source names it, without type arguments."""
     superclass = node.child_by_field("superclass")
     if node.type != "class_declaration" or superclass is None or not superclass.named_children:
         return None
-    return superclass.named_children[0].text.partition("<")[0].rpartition(".")[2]
+    return superclass.named_children[0].text.partition("<")[0].strip()
 
 
 SUPER_CALL = "        super().__init__("
@@ -157,7 +163,7 @@ def own_class_path(node: JavaNode) -> str | None:
     current: Node | None = node.node
     names: list[str] = []
     while current is not None:
-        if names and current.type == "block":
+        if names and current.type in {"block", "constructor_body"}:
             break
         if not names and current.type == "enum_declaration":
             return None

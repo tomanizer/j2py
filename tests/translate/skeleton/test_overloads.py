@@ -2713,3 +2713,79 @@ def test_delegation_uses_the_path_of_the_class_around_it() -> None:
     module = assert_module_executes(result.source)
     assert module["SameName"].go() == 12, result.source
     assert module["SameName"].local() == 3, result.source
+
+
+def test_local_class_in_a_constructor_delegates_to_itself() -> None:
+    result = translate_source_with_diagnostics(
+        """class LocalInConstructor {
+            int seen;
+            LocalInConstructor() {
+                class Local {
+                    int v; String s = "";
+                    Local() { this(3); this.v = this.v + 1; }
+                    Local(int v) { this.v = v; }
+                    Local(String s, int... more) { this.v = more.length; }
+                }
+                this.seen = new Local().v;
+            }
+        }"""
+    )
+    module = assert_module_executes(result.source)
+    assert module["LocalInConstructor"]().seen == 4, result.source
+
+
+@pytest.mark.parametrize(
+    ("creation", "expected"),
+    [
+        ("new Base() { int b = 1; @Override int sum() { return this.b + 1; } }", 2),
+        ("new Base(5) { int b = 1; @Override int sum() { return this.b + 1; } }", 2),
+        ("new Base() { }", 40),
+        ("new Base(5) { }", 45),
+    ],
+)
+def test_anonymous_subclass_passes_on_the_outer_object(creation: str, expected: int) -> None:
+    outer = f"C{next(_CASES)}"
+    constructor = f"Base() {{ this.a = {outer}.this.n; }}"
+    if "(5)" in creation:
+        constructor = f"Base(int more) {{ this.a = {outer}.this.n + more; }}"
+    result = translate_source_with_diagnostics(
+        f"""class {outer} {{
+            int n = 40;
+            class Base {{
+                int a;
+                {constructor}
+                int sum() {{ return a; }}
+            }}
+            int go() {{ return {creation}.sum(); }}
+        }}"""
+    )
+    assert assert_module_executes(result.source)[outer]().go() == expected, result.source
+
+
+@pytest.mark.parametrize(
+    ("header", "base", "early"),
+    [
+        ("", "external.Base", True),
+        ("import external.Base;", "Base", True),
+        ("", "Quiet", False),
+        ("", "Holder.Quiet", False),
+    ],
+)
+@pytest.mark.parametrize("anonymous", [False, True])
+def test_superclass_lookup_follows_java_scopes(
+    header: str, base: str, early: bool, anonymous: bool
+) -> None:
+    """Only a superclass that the file really declares can prove that no hook runs."""
+    body = "int count = 1; void hook() { System.out.println(count); }"
+    user = (
+        f"class User {{ Object make() {{ return new {base}() {{ {body} }}; }} }}"
+        if anonymous
+        else f"class User extends {base} {{ {body} }}"
+    )
+    source = translate_source_with_diagnostics(
+        f"""{header}
+        class Holder {{ static class Base {{ }} static class Quiet {{ }} }}
+        class Quiet {{ }}
+        {user}"""
+    ).source
+    assert ("self.count: int = 0" in source) is early, source

@@ -17,7 +17,7 @@ from j2py.translate.annotation_types import bind_annotation_type_names
 from j2py.translate.classes.members import (
     implicit_super_line,
     iter_type_declarations,
-    superclass_name,
+    superclass_path,
 )
 from j2py.translate.classes.model import TYPE_DECLARATION_NODES, FieldInfo, _modifiers
 from j2py.translate.comments import is_comment, is_javadoc_comment, translate_comment
@@ -268,8 +268,6 @@ def _visible_to_superclass(field: FieldInfo, base: str) -> bool:
 
 def report_hidden_field(field: FieldInfo, base: str, ctx: TranslationContext) -> None:
     """Java keeps a hidden superclass field apart; the Python object has one attribute."""
-    if _is_own_name(field.node, base):
-        return
     bindings = ctx.name_resolver.bindings
     declarations = sum(
         member.name == field.name
@@ -280,7 +278,8 @@ def report_hidden_field(field: FieldInfo, base: str, ctx: TranslationContext) ->
     if len(mentions) <= max(declarations, 2):
         # Padding fields are declared again but never used, so nobody can see the difference.
         return
-    for owner in bindings.type_hierarchy(base):
+    superclass = _file_class(field.node, base)
+    for owner in bindings.type_hierarchy(enclosing_type_path(superclass) if superclass else base):
         declaration = bindings.declared_classes[owner]
         if not declaration.is_interface and any(
             member.name == field.name and not member.is_static for member in declaration.fields
@@ -293,30 +292,36 @@ def report_hidden_field(field: FieldInfo, base: str, ctx: TranslationContext) ->
             return
 
 
-def _is_own_name(node: JavaNode, base: str) -> bool:
-    """Does ``class Set extends Other.Set`` give the class and its superclass one simple name?"""
-    current = node.node
-    while current.parent is not None and current.type not in {"class_declaration", "class_body"}:
-        current = current.parent
-    if current.type == "class_body" and current.parent is not None:
-        current = current.parent
-    name = JavaNode(current, node.source).child_by_field("name")
-    return current.type == "class_declaration" and name is not None and name.text == base
-
-
 def _file_class(node: JavaNode, name: str) -> JavaNode | None:
-    """Find the only class of this name in the file, other than the class around the node."""
-    if _is_own_name(node, name):
-        return None
+    """Find the class that this name means at the node, if the file declares it.
+
+    Java looks in the innermost type first. The header of a class belongs to the
+    scope around it, so ``class Set extends Other.Set`` does not name itself.
+    """
+    scope = enclosing_type_path(node)
+    if node.type in {"class_declaration", "field_declaration"} and not _in_anonymous_body(node):
+        scope = scope.rpartition(".")[0]
     root = node.node
     while root.parent is not None:
         root = root.parent
-    found = [
-        declaration
-        for declaration in JavaNode(root, node.source).find_all("class_declaration")
-        if (name_node := declaration.child_by_field("name")) is not None and name_node.text == name
-    ]
-    return found[0] if len(found) == 1 else None
+    declared: dict[str, list[JavaNode]] = {}
+    for declaration in JavaNode(root, node.source).find_all("class_declaration"):
+        declared.setdefault(enclosing_type_path(declaration), []).append(declaration)
+    while True:
+        found = declared.get(f"{scope}.{name}" if scope else name, [])
+        if found or not scope:
+            return found[0] if len(found) == 1 else None
+        scope = scope.rpartition(".")[0]
+
+
+def _in_anonymous_body(node: JavaNode) -> bool:
+    body = node.node.parent
+    return (
+        node.type == "field_declaration"
+        and body is not None
+        and body.parent is not None
+        and body.parent.type == "object_creation_expression"
+    )
 
 
 def _constructor_uses_object(declaration: JavaNode, seen: set[str]) -> bool:
@@ -328,8 +333,8 @@ def _constructor_uses_object(declaration: JavaNode, seen: set[str]) -> bool:
         if "static" not in _modifiers(member)
     ):
         return True
-    base = superclass_name(declaration)
-    if base is None or base == "Object":
+    base = superclass_path(declaration)
+    if base is None or base in {"Object", "java.lang.Object"}:
         return False
     parent = _file_class(declaration, base)
     return parent is None or base in seen or _constructor_uses_object(parent, seen | {base})
@@ -359,7 +364,7 @@ def _uses_object(node: JavaNode) -> bool:
         # An inner class receives the object, and an anonymous class can capture it.
         if first_child_by_type(creation, "class_body") is not None or (
             created is not None
-            and _file_class(creation, created.text.partition("<")[0].rpartition(".")[2]) is not None
+            and _file_class(creation, created.text.partition("<")[0]) is not None
         ):
             return True
     return any(
@@ -541,7 +546,7 @@ def _translate_fields(
                 initialization,
                 final_fields,
                 default_lines if has_superclass else instance_init_lines,
-                superclass_name(class_node) if has_superclass else None,
+                superclass_path(class_node) if has_superclass else None,
                 pydantic_model=pydantic_model,
                 sqlalchemy_model=sqlalchemy_model,
                 sqlalchemy_entity_table_names=sqlalchemy_entity_table_names or {},

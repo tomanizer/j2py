@@ -486,6 +486,12 @@ def _translate_anonymous_class(
     bound_base_name = bind_annotation_type_names(base_name, ctx)
     base_clause = "" if bound_base_name in {"Comparator", "Object"} else f"({bound_base_name})"
     declared_base = ctx.name_resolver.bindings.declared_classes.get(bound_base_name)
+    if (
+        ctx.in_instance_method
+        and base_name in ctx.nested_class_names
+        and base_name in ctx.inner_class_names_requiring_outer
+    ):
+        args = f"self, {args}" if args else "self"
     # An interface has no constructor to call. An unknown base type can be a class.
     super_args: str | None = "*_super_args" if args else ""
     if not base_clause or (declared_base is not None and declared_base.is_interface):
@@ -519,7 +525,7 @@ def _translate_anonymous_class(
             ctx,
             outer_self.alias,
             super_args=super_args,
-            base_type=base_type.rpartition(".")[2],
+            base_type=base_type.partition("<")[0],
         )
         wrote_member = _append_anonymous_iterator_protocol(
             helper_lines,
