@@ -135,13 +135,28 @@ SUPER_CALL = "        super().__init__("
 
 def superclass_outer_argument(node: JavaNode) -> str:
     """Return the outer-object argument that the superclass constructor needs, if any."""
+    declaration = _class_around(node)
+    return _outer_argument(superclass_name(declaration), declaration) if declaration else ""
+
+
+def own_outer_argument(node: JavaNode) -> str:
+    """Return the outer-object argument that the other constructors of this class need."""
+    declaration = _class_around(node)
+    name = declaration.child_by_field("name") if declaration else None
+    return _outer_argument(name.text, declaration) if declaration and name else ""
+
+
+def _class_around(node: JavaNode) -> JavaNode | None:
     current = node.node
     while current.type != "class_declaration":
         if current.parent is None:
-            return ""
+            return None
         current = current.parent
-    declaration = JavaNode(current, node.source)
-    return "_outer_self" if superclass_name(declaration) in captured_siblings(declaration) else ""
+    return JavaNode(current, node.source)
+
+
+def _outer_argument(name: str | None, declaration: JavaNode) -> str:
+    return "_outer_self" if name in captured_siblings(declaration) else ""
 
 
 def captured_siblings(node: JavaNode) -> set[str]:

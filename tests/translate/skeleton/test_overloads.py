@@ -2640,3 +2640,53 @@ def test_private_field_read_by_an_inner_class_gets_an_early_default() -> None:
         }"""
     ).source
     assert "self.count: int = 0" in source
+
+
+@pytest.mark.parametrize("modifier", ["static ", ""])
+@pytest.mark.parametrize(
+    ("subclass", "expected"),
+    [
+        ("class Sub extends Base { int own = this.v + 1; }", 4),
+        ("class Sub extends Base { int own; Sub() { own = this.v + 1; } }", 4),
+        ("class Sub extends Base { int own; Sub() { super(); own = this.v + 1; } }", 4),
+        (
+            "class Sub extends Base { int own; Sub() { this(2); } Sub(int k) { own = k * 3; } }",
+            6,
+        ),
+    ],
+)
+def test_delegating_superclass_constructor_stays_in_its_class(
+    subclass: str, expected: int, modifier: str
+) -> None:
+    """this(3) in Base means Base(int), also while Python creates a Sub."""
+    outer = f"C{next(_CASES)}"
+    use_outer = "" if modifier else f"int peek() {{ return {outer}.this.go(); }}"
+    result = translate_source_with_diagnostics(
+        f"""class {outer} {{
+            {modifier}class Base {{
+                int v; String log; {use_outer}
+                Base() {{ this(3); log = "none"; }}
+                Base(int v) {{ this.v = v; log = "int"; }}
+                Base(String s, int... more) {{ this.v = more.length; log = s; }}
+            }}
+            {modifier}{subclass}
+            int go() {{ return new Sub().own; }}
+        }}"""
+    )
+    assert assert_module_executes(result.source)[outer]().go() == expected, result.source
+
+
+def test_anonymous_class_captures_a_local_named_args() -> None:
+    result = translate_source_with_diagnostics(
+        """class CapturedArgs {
+            static class Base { int v; Base(int v) { this.v = v; } int get() { return v; } }
+            static int go() {
+                int args = 7;
+                return new Base(1) {
+                    int value = args;
+                    @Override int get() { return value; }
+                }.get();
+            }
+        }"""
+    )
+    assert assert_module_executes(result.source)["CapturedArgs"].go() == 7, result.source

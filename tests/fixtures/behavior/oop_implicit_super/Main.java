@@ -33,6 +33,29 @@ public class Main {
         }
     }
 
+    static class Delegating {
+        final int value;
+        final String log;
+
+        Delegating() {
+            this(3);
+        }
+
+        Delegating(int value) {
+            this.value = value;
+            this.log = "int";
+        }
+
+        Delegating(String log, int... more) {
+            this.value = more.length;
+            this.log = log;
+        }
+    }
+
+    static class Delegate extends Delegating {
+        int own = value + 1;
+    }
+
     static class Assigned extends Base {
         int first = -1;
         int count;
@@ -84,6 +107,16 @@ public class Main {
         Implicit first = new Implicit();
         System.out.println(log.toString().trim());
         System.out.println(first.size + " " + first.count + " " + first.next);
+        Delegate delegate = new Delegate();
+        System.out.println(delegate.own + " " + delegate.log);
+        int args2 = args.length + 7;
+        System.out.println(new Delegating("x", 1, 2) {
+            int captured = args2;
+
+            int sum() {
+                return captured + 1;
+            }
+        }.sum());
         System.out.println(new Assigned().count);
         Early early = new Early();
         System.out.println(early.first + " " + early.late + " " + early.label);

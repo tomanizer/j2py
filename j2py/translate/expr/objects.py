@@ -487,7 +487,7 @@ def _translate_anonymous_class(
     base_clause = "" if bound_base_name in {"Comparator", "Object"} else f"({bound_base_name})"
     declared_base = ctx.name_resolver.bindings.declared_classes.get(bound_base_name)
     # An interface has no constructor to call. An unknown base type can be a class.
-    super_args: str | None = "*args" if args else ""
+    super_args: str | None = "*_super_args" if args else ""
     if not base_clause or (declared_base is not None and declared_base.is_interface):
         super_args = None
     outer_self = _anonymous_outer_self_plan(body_node, ctx)

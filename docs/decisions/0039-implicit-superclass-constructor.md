@@ -32,7 +32,8 @@ A field that hides a field of a superclass in the same file is recorded as
 unhandled, because the Python object has one attribute for both (#1004).
 
 A constructor that starts with `this(...)` leaves these steps to the
-constructor it calls. A subclass without fields or constructors gets no
+constructor it calls. The call names the class, as in `Base.__init__(self, 3)`.
+`self.__init__` would start the constructor of a subclass. A subclass without fields or constructors gets no
 `__init__`, because Python then calls the inherited one. If it needs one for a
 lock or an outer object, that one makes the call.
 

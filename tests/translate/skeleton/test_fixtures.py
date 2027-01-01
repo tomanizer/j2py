@@ -401,7 +401,7 @@ def test_graduated_issue_44_overload_dispatch_target_fixture_translates() -> Non
     # Constructor groups with arity collisions dispatch as well, with this(...)
     # delegation translated to self.__init__(...).
     assert result.source.count("def __init__(") == 3
-    assert "self.__init__(name, generated_files, RuntimeHints())" in result.source
+    assert ".__init__(self, name, generated_files, RuntimeHints())" in result.source
     # Redefinitions carry the systematic suppressions for mypy and ruff.
     assert result.source.count("# type: ignore[no-redef]  # noqa: F811") == 3
     assert_valid_python(result.source)
