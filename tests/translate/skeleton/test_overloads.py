@@ -2401,3 +2401,74 @@ def test_anonymous_interface_implementation_calls_no_superclass_constructor() ->
         " Task make() { return new Task() { int n = 1; public int run() { return n; } }; } }"
     ).source
     assert "super()" not in source
+
+
+_HOOK = """
+    static class Base {
+        String seen = "";
+        Base() { hook(); }
+        void hook() { }
+        void note(int count, String name) { seen = seen + count + name; }
+    }
+"""
+
+
+@pytest.mark.parametrize(
+    ("members", "expected"),
+    [
+        (
+            'int count = size(); String name = "n" + size(); static int size() { return 2; }',
+            "0null",
+        ),
+        ('final int count = 1; final String name = "n";', "1n"),
+        ("int count = 1; String name = null;", "0null"),
+    ],
+)
+@pytest.mark.parametrize("anonymous", [False, True])
+def test_superclass_constructor_sees_defaults_of_initialized_fields(
+    members: str, expected: str, anonymous: bool
+) -> None:
+    if anonymous and "static" in members:
+        pytest.skip("Java 11 has no static methods in anonymous classes")
+    body = f"{members} @Override void hook() {{ this.note(count, name); }}"
+    create = f"new Base() {{ {body} }}" if anonymous else "new Sub()"
+    nested = "" if anonymous else f"static class Sub extends Base {{ {body} }}"
+    outer = f"C{next(_CASES)}"
+    result = translate_source_with_diagnostics(
+        f"class {outer} {{ {_HOOK} {nested}"
+        f" static String go() {{ Base b = {create}; return b.seen; }} }}"
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)[outer].go() == expected, result.source
+
+
+def test_initialized_field_has_no_default_if_the_superclass_cannot_read_it() -> None:
+    source = translate_source_with_diagnostics(
+        "class C { static class Base { int a = 1; } static class Sub extends Base { int b = 2; } }"
+    ).source
+    assert "self.b: int = 2" in source
+    assert "self.b: int = 0" not in source
+
+
+@pytest.mark.parametrize("body", ["", "synchronized int one() { return 1; }"])
+def test_generated_constructor_keeps_the_superclass_call(body: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""class C {{
+            int base = 40;
+            class Base {{ int a; Base() {{ a = C.this.base + 1; }} }}
+            class Sub extends Base {{ {body} }}
+            int go() {{ return new Sub().a; }}
+        }}"""
+    )
+    assert assert_module_executes(result.source)["C"]().go() == 41, result.source
+
+
+def test_generated_lock_constructor_keeps_the_superclass_call() -> None:
+    result = translate_source_with_diagnostics(
+        """class C {
+            static class Base { int a = 3; }
+            static class Sub extends Base { synchronized int read() { return a; } }
+            static int go() { return new Sub().read(); }
+        }"""
+    )
+    assert assert_module_executes(result.source)["C"].go() == 3, result.source

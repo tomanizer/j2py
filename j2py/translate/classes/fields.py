@@ -14,7 +14,11 @@ from j2py.framework import FrameworkTransformResult
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_emit import annotation_comment_lines, record_annotation_diagnostics
 from j2py.translate.annotation_types import bind_annotation_type_names
-from j2py.translate.classes.members import implicit_super_line, iter_type_declarations
+from j2py.translate.classes.members import (
+    implicit_super_line,
+    iter_type_declarations,
+    superclass_name,
+)
 from j2py.translate.classes.model import TYPE_DECLARATION_NODES, FieldInfo, _modifiers
 from j2py.translate.comments import is_comment, is_javadoc_comment, translate_comment
 from j2py.translate.diagnostics import (
@@ -179,6 +183,69 @@ def _final_constructor_fields(class_node: JavaNode, fields: list[FieldInfo]) -> 
                     else:
                         result[target] = result.get(target, False) or _can_be_null(right, nullable)
     return result
+
+
+def _is_constant(field: FieldInfo) -> bool:
+    """Java inlines a final field with a literal value, so no code sees its default."""
+    value = field.initializer
+    if value is None or "final" not in _modifiers(field.node) or value.type == "null_literal":
+        return False
+    return value.type in {"true", "false"} or value.type.endswith("_literal")
+
+
+def _visible_to_superclass(field: FieldInfo, base: str) -> bool:
+    """Can the superclass constructor run code that reads this field before its initializer?"""
+    declaration = _file_class(field.node, base)
+    if declaration is not None and not _constructor_uses_object(declaration, set()):
+        return False
+    if declaration is not None and "private" not in _modifiers(field.node):
+        return True
+    # Another file holds the superclass, or only this class can read the field.
+    body = JavaNode(parent, field.node.source) if (parent := field.node.node.parent) else None
+    return body is not None and any(
+        name.text == field.name
+        for member in body.children_by_type("method_declaration")
+        for name in member.find_all("identifier")
+    )
+
+
+def _file_class(node: JavaNode, name: str) -> JavaNode | None:
+    """Find the only class of this name in the file."""
+    root = node.node
+    while root.parent is not None:
+        root = root.parent
+    found = [
+        declaration
+        for declaration in JavaNode(root, node.source).find_all("class_declaration")
+        if (name_node := declaration.child_by_field("name")) is not None and name_node.text == name
+    ]
+    return found[0] if len(found) == 1 else None
+
+
+def _constructor_uses_object(declaration: JavaNode, seen: set[str]) -> bool:
+    """Can creating an object of this class run a method that a subclass overrides?"""
+    body = declaration.child_by_field("body")
+    if body is None or any(
+        _uses_object(member)
+        for member in body.children_by_type("field_declaration", "block", "constructor_declaration")
+        if "static" not in _modifiers(member)
+    ):
+        return True
+    base = superclass_name(declaration)
+    if base is None or base == "Object":
+        return False
+    parent = _file_class(declaration, base)
+    return parent is None or base in seen or _constructor_uses_object(parent, seen | {base})
+
+
+def early_default(field: FieldInfo, ctx: TranslationContext) -> str:
+    """Return the Java default, typed as the field although it can be null for a moment."""
+    default = java_default_value(field.java_type)
+    annotation = _field_annotation(field, ctx)
+    if default != "None" or not ctx.cfg.emit_type_hints or "None" in annotation:
+        return default
+    ctx.diagnostics.imports.need_line("from typing import cast")
+    return f'cast("{annotation}", None)'
 
 
 def _uses_object(node: JavaNode) -> bool:
@@ -356,6 +423,7 @@ def _translate_fields(
                 initialization,
                 final_fields,
                 default_lines if has_superclass else instance_init_lines,
+                superclass_name(class_node) if has_superclass else None,
                 pydantic_model=pydantic_model,
                 sqlalchemy_model=sqlalchemy_model,
                 sqlalchemy_entity_table_names=sqlalchemy_entity_table_names or {},
@@ -456,6 +524,7 @@ def _append_field_declaration(
     initialization: _StaticInitialization,
     final_fields: dict[str, bool],
     default_lines: list[str],
+    early_base: str | None,
     *,
     pydantic_model: bool,
     sqlalchemy_model: bool,
@@ -487,17 +556,23 @@ def _append_field_declaration(
                 )
             )
         else:
-            target = default_lines if field.initializer is None else instance_init_lines
-            target.extend(
-                _translate_instance_field(
-                    field,
-                    assigned_fields,
-                    instance_ctx,
-                    diagnostics,
-                    transform,
-                    final_fields,
-                ),
+            field_lines = _translate_instance_field(
+                field,
+                assigned_fields,
+                instance_ctx,
+                diagnostics,
+                transform,
+                final_fields,
             )
+            if field.initializer is None or (early_base is not None and _is_constant(field)):
+                default_lines.extend(field_lines)
+                continue
+            if early_base is not None and _visible_to_superclass(field, early_base):
+                target = f"self.{field.py_name}"
+                annotated = _field_assignment(target, _field_annotation(field, instance_ctx), cfg)
+                default_lines.append(f"        {annotated} = {early_default(field, instance_ctx)}")
+                field_lines[-1] = field_lines[-1].replace(f"{annotated} =", f"{target} =", 1)
+            instance_init_lines.extend(field_lines)
     return transform_index
 
 

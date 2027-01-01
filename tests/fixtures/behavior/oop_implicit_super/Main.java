@@ -33,6 +33,17 @@ public class Main {
         }
     }
 
+    static class Early extends Base {
+        int first;
+        int late = note("late", 6);
+        final int fixed = 8;
+        String label = "set";
+
+        void hook() {
+            first = late * 100 + fixed * 10 + (label == null ? 1 : 2);
+        }
+    }
+
     static class Written extends Base {
         int doubled = size * 2;
         int total;
@@ -56,6 +67,8 @@ public class Main {
         Implicit first = new Implicit();
         System.out.println(log.toString().trim());
         System.out.println(first.size + " " + first.count + " " + first.next);
+        Early early = new Early();
+        System.out.println(early.first + " " + early.late + " " + early.label);
         System.out.println(new Written().total);
         System.out.println(new Written(7).total);
         System.out.println(new Written("four").total);

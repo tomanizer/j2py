@@ -519,6 +519,7 @@ def _translate_anonymous_class(
             ctx,
             outer_self.alias,
             super_args=super_args,
+            base_type=base_type.rpartition(".")[2],
         )
         wrote_member = _append_anonymous_iterator_protocol(
             helper_lines,
@@ -671,6 +672,7 @@ def _append_anonymous_class_members(
     outer_self_alias: str | None,
     *,
     super_args: str | None,
+    base_type: str,
 ) -> bool:
     wrote_member = _append_anonymous_static_fields(
         helper_lines,
@@ -686,6 +688,7 @@ def _append_anonymous_class_members(
                 members.instance_fields,
                 ctx,
                 super_args=super_args,
+                base_type=base_type if super_args is not None else None,
                 init_members=members.init_members,
                 extra_self_dispatch_methods=_receiverless_method_invocation_names(
                     members.init_members, ctx
@@ -801,6 +804,7 @@ def _anonymous_helper_init_lines(
     ctx: TranslationContext,
     *,
     super_args: str | None = None,
+    base_type: str | None = None,
     init_members: list[FieldInfo | JavaNode] | None = None,
     extra_self_dispatch_methods: set[str] | None = None,
     enclosing_field_names: set[str] | None = None,
@@ -814,6 +818,9 @@ def _anonymous_helper_init_lines(
         _class_field_types,
         _field_assignment,
         _instance_field_names,
+        _is_constant,
+        _visible_to_superclass,
+        early_default,
     )
     from j2py.translate.stmt.facade import translate_body
 
@@ -850,10 +857,15 @@ def _anonymous_helper_init_lines(
 
         field = member
         if field.initializer is not None:
-            assignment = (
-                f"{_field_assignment(f'self.{field.py_name}', field.py_type, ctx.cfg)} = "
-                f"{translate_expression(field.initializer, field_ctx)}"
-            )
+            target = _field_assignment(f"self.{field.py_name}", field.py_type, ctx.cfg)
+            if base_type is not None and _is_constant(field):
+                value = translate_expression(field.initializer, field_ctx)
+                default_lines.append(f"{body_indent}{target} = {value}")
+                continue
+            if base_type is not None and _visible_to_superclass(field, base_type):
+                default_lines.append(f"{body_indent}{target} = {early_default(field, field_ctx)}")
+                target = f"self.{field.py_name}"
+            assignment = f"{target} = {translate_expression(field.initializer, field_ctx)}"
         else:
             default_value = java_default_value(field.java_type)
             annotation = field.py_type if default_value != "None" else f"{field.py_type} | None"

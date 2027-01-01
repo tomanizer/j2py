@@ -20,9 +20,16 @@ Write the order that Java uses in the `__init__` of a class with a superclass:
 3. Field initializers and initializer blocks.
 4. The rest of the constructor body.
 
+A field with an initializer also gets its Java default in step 1 if the
+superclass constructor can run code that reads it. j2py checks the superclass
+in the same file. For one from another file, it writes the default when a
+method of the subclass uses the field. A final field with a literal value is
+set in step 1, because Java inlines such values.
+
 A constructor that starts with `this(...)` leaves these steps to the
 constructor it calls. A subclass without fields or constructors gets no
-`__init__`, because Python then calls the inherited one.
+`__init__`, because Python then calls the inherited one. If it needs one for a
+lock or an outer object, that one makes the call.
 
 An anonymous class with fields follows the same order and passes its arguments
 on. If its base type comes from another file, j2py cannot tell a class from an
