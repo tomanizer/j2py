@@ -30,6 +30,7 @@ from j2py.translate.classes.members import (
     docstring_for_group,
     enclosing_static_dispatch_for_nested_types,
     group_has_to_string_override,
+    implicit_super_line,
     inherited_static_dispatch,
     inherited_static_instance_static_aliases,
     inherited_static_instance_zero_arg_names,
@@ -859,11 +860,15 @@ def _class_sections(
         outer_capture_names=nested_outer_capture_names,
     )
     has_constructor = any(member.type == "constructor_declaration" for member in shape.members)
-    needs_synthetic_init = (
-        bool(instance_init_lines)
-        or intro.class_state.needs_instance_lock
-        or env.requires_outer_self
-    ) and not has_constructor
+    generates_init = intro.class_state.needs_instance_lock or env.requires_outer_self
+    if (
+        not has_constructor
+        and not generates_init
+        and instance_init_lines == [implicit_super_line(node)]
+    ):
+        # Python already calls an inherited constructor.
+        instance_init_lines = []
+    needs_synthetic_init = (bool(instance_init_lines) or generates_init) and not has_constructor
     return _ClassSections(
         static_field_lines=static_field_lines,
         instance_init_lines=instance_init_lines,

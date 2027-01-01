@@ -14,7 +14,11 @@ from j2py.framework import FrameworkTransformResult
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_emit import annotation_comment_lines, record_annotation_diagnostics
 from j2py.translate.annotation_types import bind_annotation_type_names
-from j2py.translate.classes.members import iter_type_declarations
+from j2py.translate.classes.members import (
+    implicit_super_line,
+    iter_type_declarations,
+    superclass_path,
+)
 from j2py.translate.classes.model import TYPE_DECLARATION_NODES, FieldInfo, _modifiers
 from j2py.translate.comments import is_comment, is_javadoc_comment, translate_comment
 from j2py.translate.diagnostics import (
@@ -181,18 +185,204 @@ def _final_constructor_fields(class_node: JavaNode, fields: list[FieldInfo]) -> 
     return result
 
 
-def _uses_object(node: JavaNode) -> bool:
-    """Can this code reach the object other than by naming one of its fields?"""
-    for call in node.find_all("method_invocation"):
-        receiver = call.child_by_field("object")
-        if receiver is None or receiver.type == "this":
-            return True
-    if any(node.find_all("class_body")):
+_CONSTANT_TYPES = frozenset(
+    {"boolean", "byte", "char", "double", "float", "int", "long", "short", "String"}
+)
+_CONSTANT_OPERATIONS = frozenset(
+    {"binary_expression", "parenthesized_expression", "ternary_expression", "unary_expression"}
+)
+
+
+def _is_constant(field: FieldInfo) -> bool:
+    """Java inlines a constant variable, so no code sees its default (JLS 4.12.4)."""
+    return (
+        field.initializer is not None
+        and "final" in _modifiers(field.node)
+        and field.java_type.removeprefix("java.lang.") in _CONSTANT_TYPES
+        and _is_constant_expression(field.initializer, frozenset({field.name}))
+    )
+
+
+def _is_constant_expression(node: JavaNode, seen: frozenset[str]) -> bool:
+    if node.type in {"true", "false"}:
         return True
+    if node.type.endswith("_literal"):
+        return node.type not in {"null_literal", "class_literal"}
+    if node.type in _CONSTANT_OPERATIONS:
+        return all(_is_constant_expression(child, seen) for child in node.named_children)
+    if node.type == "cast_expression":
+        target = node.child_by_field("type")
+        value = node.child_by_field("value")
+        return (
+            target is not None
+            and target.text in _CONSTANT_TYPES
+            and value is not None
+            and _is_constant_expression(value, seen)
+        )
+    return (
+        node.type == "identifier"
+        and node.text not in seen
+        and _names_constant(node, seen | {node.text})
+    )
+
+
+def _names_constant(name: JavaNode, seen: frozenset[str]) -> bool:
+    """Find the field of a surrounding class that a name in an initializer refers to."""
+    scope = name.node.parent
+    while scope is not None:
+        if scope.type in {"class_body", "enum_body_declarations", "interface_body"}:
+            for declaration in JavaNode(scope, name.source).children_by_type("field_declaration"):
+                for declarator in declaration.children_by_type("variable_declarator"):
+                    declared = declarator.child_by_field("name")
+                    if declared is None or declared.text != name.text:
+                        continue
+                    value = declarator.child_by_field("value")
+                    java_type = declaration.child_by_field("type")
+                    return (
+                        value is not None
+                        and java_type is not None
+                        and java_type.text in _CONSTANT_TYPES
+                        and "final" in _modifiers(declaration)
+                        and _is_constant_expression(value, seen)
+                    )
+        scope = scope.parent
+    return False
+
+
+def _visible_to_superclass(field: FieldInfo, base: str) -> bool:
+    """Can the superclass constructor run code that reads this field before its initializer?"""
+    declaration = _file_class(field.node, base)
+    if declaration is not None and not _constructor_uses_object(declaration, set()):
+        return False
+    if declaration is not None:
+        return True
+    # Another file holds the superclass. Only code of this class that names the field matters.
+    body = JavaNode(parent, field.node.source) if (parent := field.node.node.parent) else None
+    return body is not None and any(
+        name.text == field.name
+        for member in body.named_children
+        if member.type not in {"block", "constructor_declaration", "field_declaration"}
+        for name in member.find_all("identifier")
+    )
+
+
+def report_hidden_field(field: FieldInfo, base: str, ctx: TranslationContext) -> None:
+    """Java keeps a hidden superclass field apart; the Python object has one attribute."""
+    bindings = ctx.name_resolver.bindings
+    declarations = sum(
+        member.name == field.name
+        for symbol in bindings.declared_classes.values()
+        for member in symbol.fields
+    )
+    mentions = re.findall(rf"\b{re.escape(field.name)}\b".encode(), field.node.source)
+    if len(mentions) <= max(declarations, 2):
+        # Padding fields are declared again but never used, so nobody can see the difference.
+        return
+    superclass = _file_class(field.node, base)
+    for owner in bindings.type_hierarchy(enclosing_type_path(superclass) if superclass else base):
+        declaration = bindings.declared_classes[owner]
+        if not declaration.is_interface and any(
+            member.name == field.name and not member.is_static for member in declaration.fields
+        ):
+            ctx.diagnostics.record(
+                field.node,
+                supported=False,
+                reason=f"field {field.name} hides a field of superclass {owner}",
+            )
+            return
+
+
+def _file_class(node: JavaNode, name: str) -> JavaNode | None:
+    """Find the class that this name means at the node, if the file declares it.
+
+    Java looks in the innermost type first. The header of a class belongs to the
+    scope around it, so ``class Set extends Other.Set`` does not name itself.
+    """
+    scope = enclosing_type_path(node)
+    if node.type in {"class_declaration", "field_declaration"} and not _in_anonymous_body(node):
+        scope = scope.rpartition(".")[0]
+    root = node.node
+    while root.parent is not None:
+        root = root.parent
+    declared: dict[str, list[JavaNode]] = {}
+    for declaration in JavaNode(root, node.source).find_all("class_declaration"):
+        declared.setdefault(enclosing_type_path(declaration), []).append(declaration)
+    while True:
+        found = declared.get(f"{scope}.{name}" if scope else name, [])
+        if found or not scope:
+            return found[0] if len(found) == 1 else None
+        scope = scope.rpartition(".")[0]
+
+
+def _in_anonymous_body(node: JavaNode) -> bool:
+    body = node.node.parent
+    return (
+        node.type == "field_declaration"
+        and body is not None
+        and body.parent is not None
+        and body.parent.type == "object_creation_expression"
+    )
+
+
+def _constructor_uses_object(declaration: JavaNode, seen: set[str]) -> bool:
+    """Can creating an object of this class run a method that a subclass overrides?"""
+    body = declaration.child_by_field("body")
+    if body is None or any(
+        _uses_object(member)
+        for member in body.children_by_type("field_declaration", "block", "constructor_declaration")
+        if "static" not in _modifiers(member)
+    ):
+        return True
+    base = superclass_path(declaration)
+    if base is None or base in {"Object", "java.lang.Object"}:
+        return False
+    parent = _file_class(declaration, base)
+    return parent is None or base in seen or _constructor_uses_object(parent, seen | {base})
+
+
+def early_default(field: FieldInfo, ctx: TranslationContext) -> str:
+    """Return the Java default, typed as the field although it can be null for a moment."""
+    default = java_default_value(field.java_type)
+    annotation = _field_annotation(field, ctx)
+    if default != "None" or not ctx.cfg.emit_type_hints or "None" in annotation:
+        return default
+    ctx.diagnostics.imports.need_typing("Any")
+    ctx.diagnostics.imports.need_line("from typing import cast")
+    return "cast(Any, None)"
+
+
+def _uses_object(node: JavaNode) -> bool:
+    """Can this code do more with the object than read and write its fields?
+
+    A name that is not clearly harmless counts as a use. The only cost is an extra default.
+    """
+    for call in node.find_all("method_invocation"):
+        if call.child_by_field("object") is None:
+            return True
+    for creation in node.find_all("object_creation_expression"):
+        created = creation.child_by_field("type")
+        # An inner class receives the object, and an anonymous class can capture it.
+        if first_child_by_type(creation, "class_body") is not None or (
+            created is not None
+            and _file_class(creation, created.text.partition("<")[0]) is not None
+        ):
+            return True
     return any(
-        this.node.parent is None or this.node.parent.type != "field_access"
-        for this in node.find_all("this")
-        if this.node.parent is None or this.node.parent.type != "explicit_constructor_invocation"
+        not _only_names_a_field(JavaNode(reference.node, node.source))
+        for kind in ("this", "super")
+        for reference in node.find_all(kind)
+    )
+
+
+def _only_names_a_field(reference: JavaNode) -> bool:
+    parent = reference.node.parent
+    if parent is None or parent.type == "explicit_constructor_invocation":
+        return parent is not None
+    owner = JavaNode(parent, reference.source).child_by_field("object")
+    return (
+        parent.type == "field_access"
+        and owner is not None
+        and owner.node.start_byte == reference.node.start_byte
     )
 
 
@@ -334,6 +524,12 @@ def _translate_fields(
     body_children = body.named_children
     initialization = _StaticInitialization.for_class(class_node, fields)
     final_fields = _final_constructor_fields(class_node, fields)
+    default_lines: list[str] = []
+    has_superclass = (
+        class_node.child_by_field("superclass") is not None
+        and not pydantic_model
+        and not sqlalchemy_model
+    )
     for index, child in enumerate(body_children):
         if child.type == "field_declaration":
             transform_index = _append_field_declaration(
@@ -349,6 +545,8 @@ def _translate_fields(
                 cfg,
                 initialization,
                 final_fields,
+                default_lines if has_superclass else instance_init_lines,
+                superclass_path(class_node) if has_superclass else None,
                 pydantic_model=pydantic_model,
                 sqlalchemy_model=sqlalchemy_model,
                 sqlalchemy_entity_table_names=sqlalchemy_entity_table_names or {},
@@ -366,6 +564,10 @@ def _translate_fields(
             diagnostics,
         )
 
+    if has_superclass:
+        # Java sets the defaults, runs the superclass constructor, then the initializers.
+        super_line = implicit_super_line(class_node)
+        instance_init_lines = [*default_lines, super_line, *instance_init_lines]
     return static_lines, instance_init_lines
 
 
@@ -411,6 +613,7 @@ def _field_translation_contexts(
         enclosing_static_dispatch=enclosing_static_dispatch,
         name_resolver=name_resolver,
         in_instance_method=True,
+        in_method=True,
         allow_local_helpers=True,
     )
     return static_ctx, instance_ctx
@@ -443,6 +646,8 @@ def _append_field_declaration(
     cfg: TranslationConfig,
     initialization: _StaticInitialization,
     final_fields: dict[str, bool],
+    default_lines: list[str],
+    early_base: str | None,
     *,
     pydantic_model: bool,
     sqlalchemy_model: bool,
@@ -474,16 +679,36 @@ def _append_field_declaration(
                 )
             )
         else:
-            instance_init_lines.extend(
-                _translate_instance_field(
-                    field,
-                    assigned_fields,
-                    instance_ctx,
-                    diagnostics,
-                    transform,
-                    final_fields,
-                ),
+            field_lines = _translate_instance_field(
+                field,
+                assigned_fields,
+                instance_ctx,
+                diagnostics,
+                transform,
+                final_fields,
             )
+            if early_base is not None:
+                report_hidden_field(field, early_base, instance_ctx)
+            if (
+                not field_lines
+                and early_base is not None
+                and _visible_to_superclass(field, early_base)
+            ):
+                # Only the constructor assigns it, which is too late for the superclass.
+                target = _field_assignment(
+                    f"self.{field.py_name}", _field_annotation(field, instance_ctx), cfg
+                )
+                default_lines.append(f"        {target} = {early_default(field, instance_ctx)}")
+                continue
+            if field.initializer is None or (early_base is not None and _is_constant(field)):
+                default_lines.extend(field_lines)
+                continue
+            if early_base is not None and _visible_to_superclass(field, early_base):
+                target = f"self.{field.py_name}"
+                annotated = _field_assignment(target, _field_annotation(field, instance_ctx), cfg)
+                default_lines.append(f"        {annotated} = {early_default(field, instance_ctx)}")
+                field_lines[-1] = field_lines[-1].replace(f"{annotated} =", f"{target} =", 1)
+            instance_init_lines.extend(field_lines)
     return transform_index
 
 
