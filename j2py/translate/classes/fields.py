@@ -209,8 +209,48 @@ def _visible_to_superclass(field: FieldInfo, base: str) -> bool:
     )
 
 
+def report_hidden_field(field: FieldInfo, base: str, ctx: TranslationContext) -> None:
+    """Java keeps a hidden superclass field apart; the Python object has one attribute."""
+    if _is_own_name(field.node, base):
+        return
+    bindings = ctx.name_resolver.bindings
+    declarations = sum(
+        member.name == field.name
+        for symbol in bindings.declared_classes.values()
+        for member in symbol.fields
+    )
+    mentions = re.findall(rf"\b{re.escape(field.name)}\b".encode(), field.node.source)
+    if len(mentions) <= max(declarations, 2):
+        # Padding fields are declared again but never used, so nobody can see the difference.
+        return
+    for owner in bindings.type_hierarchy(base):
+        declaration = bindings.declared_classes[owner]
+        if not declaration.is_interface and any(
+            member.name == field.name and not member.is_static for member in declaration.fields
+        ):
+            ctx.diagnostics.record(
+                field.node,
+                supported=False,
+                reason=f"field {field.name} hides a field of superclass {owner}",
+            )
+            return
+
+
+def _is_own_name(node: JavaNode, base: str) -> bool:
+    """Does ``class Set extends Other.Set`` give the class and its superclass one simple name?"""
+    current = node.node
+    while current.parent is not None and current.type not in {"class_declaration", "class_body"}:
+        current = current.parent
+    if current.type == "class_body" and current.parent is not None:
+        current = current.parent
+    name = JavaNode(current, node.source).child_by_field("name")
+    return current.type == "class_declaration" and name is not None and name.text == base
+
+
 def _file_class(node: JavaNode, name: str) -> JavaNode | None:
-    """Find the only class of this name in the file."""
+    """Find the only class of this name in the file, other than the class around the node."""
+    if _is_own_name(node, name):
+        return None
     root = node.node
     while root.parent is not None:
         root = root.parent
@@ -244,8 +284,9 @@ def early_default(field: FieldInfo, ctx: TranslationContext) -> str:
     annotation = _field_annotation(field, ctx)
     if default != "None" or not ctx.cfg.emit_type_hints or "None" in annotation:
         return default
+    ctx.diagnostics.imports.need_typing("Any")
     ctx.diagnostics.imports.need_line("from typing import cast")
-    return f'cast("{annotation}", None)'
+    return "cast(Any, None)"
 
 
 def _uses_object(node: JavaNode) -> bool:
@@ -564,6 +605,19 @@ def _append_field_declaration(
                 transform,
                 final_fields,
             )
+            if early_base is not None:
+                report_hidden_field(field, early_base, instance_ctx)
+            if (
+                not field_lines
+                and early_base is not None
+                and _visible_to_superclass(field, early_base)
+            ):
+                # Only the constructor assigns it, which is too late for the superclass.
+                target = _field_assignment(
+                    f"self.{field.py_name}", _field_annotation(field, instance_ctx), cfg
+                )
+                default_lines.append(f"        {target} = {early_default(field, instance_ctx)}")
+                continue
             if field.initializer is None or (early_base is not None and _is_constant(field)):
                 default_lines.extend(field_lines)
                 continue

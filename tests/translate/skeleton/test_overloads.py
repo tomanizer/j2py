@@ -2472,3 +2472,67 @@ def test_generated_lock_constructor_keeps_the_superclass_call() -> None:
         }"""
     )
     assert assert_module_executes(result.source)["C"].go() == 3, result.source
+
+
+@pytest.mark.parametrize(
+    ("constructor", "expected"),
+    [
+        ("Sub() { this.count = 1; }", "0null"),
+        ("Sub() { super(); this.count = 1; this.name = null; }", "0null"),
+        ("Sub(int count) { this.count = count; } Sub() { this(3); }", "0null"),
+    ],
+)
+def test_superclass_constructor_sees_defaults_of_assigned_fields(
+    constructor: str, expected: str
+) -> None:
+    outer = f"C{next(_CASES)}"
+    result = translate_source_with_diagnostics(
+        f"""class {outer} {{ {_HOOK}
+            static class Sub extends Base {{
+                int count; String name; {constructor}
+                @Override void hook() {{ this.note(count, name); }}
+            }}
+            static String go() {{ return new Sub().seen; }}
+        }}"""
+    )
+    assert assert_module_executes(result.source)[outer].go() == expected, result.source
+
+
+@pytest.mark.parametrize(
+    ("base", "sub", "hidden"),
+    [
+        ("int x = 5;", "int x; int read() { return x; }", True),
+        ("private int x = 5;", "private int x = 1; int read() { return x; }", True),
+        ("static int x = 5;", "int x = 1; int read() { return x; }", False),
+        ("int y = 5;", "int x; int read() { return x; }", False),
+        ("int x;", "int x;", False),
+    ],
+)
+@pytest.mark.parametrize("anonymous", [False, True])
+def test_field_that_hides_a_superclass_field_is_reported(
+    base: str, sub: str, hidden: bool, anonymous: bool
+) -> None:
+    create = (
+        f"Object o = new Base() {{ {sub} }};"
+        if anonymous
+        else f"}} static class Sub extends Base {{ {sub}"
+    )
+    result = translate_source_with_diagnostics(
+        f"class C {{ static class Root {{ {base} }} static class Base extends Root {{ }}"
+        f" void make() {{ {create} }} }}"
+    )
+    reasons = [item.reason for item in result.diagnostics.unhandled]
+    assert any("hides" in reason for reason in reasons) is hidden, reasons
+
+
+def test_superclass_with_the_same_simple_name_is_another_class() -> None:
+    result = translate_source_with_diagnostics(
+        """import com.example.Other;
+        class C {
+            static class Items extends Other.Items {
+                int size = 1;
+                int read() { return size; }
+            }
+        }"""
+    )
+    assert not result.diagnostics.unhandled

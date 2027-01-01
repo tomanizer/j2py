@@ -821,6 +821,7 @@ def _anonymous_helper_init_lines(
         _is_constant,
         _visible_to_superclass,
         early_default,
+        report_hidden_field,
     )
     from j2py.translate.stmt.facade import translate_body
 
@@ -856,6 +857,8 @@ def _anonymous_helper_init_lines(
             continue
 
         field = member
+        if base_type is not None:
+            report_hidden_field(field, base_type, ctx)
         if field.initializer is not None:
             target = _field_assignment(f"self.{field.py_name}", field.py_type, ctx.cfg)
             if base_type is not None and _is_constant(field):

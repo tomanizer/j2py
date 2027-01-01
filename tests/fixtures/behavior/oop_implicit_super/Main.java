@@ -33,6 +33,19 @@ public class Main {
         }
     }
 
+    static class Assigned extends Base {
+        int first = -1;
+        int count;
+
+        Assigned() {
+            this.count = 4;
+        }
+
+        void hook() {
+            System.out.println("count during super " + count);
+        }
+    }
+
     static class Early extends Base {
         int first;
         int late = note("late", 6);
@@ -67,6 +80,7 @@ public class Main {
         Implicit first = new Implicit();
         System.out.println(log.toString().trim());
         System.out.println(first.size + " " + first.count + " " + first.next);
+        System.out.println(new Assigned().count);
         Early early = new Early();
         System.out.println(early.first + " " + early.late + " " + early.label);
         System.out.println(new Written().total);
