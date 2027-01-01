@@ -2789,3 +2789,20 @@ def test_superclass_lookup_follows_java_scopes(
         {user}"""
     ).source
     assert ("self.count: int = 0" in source) is early, source
+
+
+@pytest.mark.parametrize(
+    ("superclass", "needs_outer"),
+    [("Other.Base", False), ("Base", True), ("SiblingBase.Base", True)],
+)
+def test_outer_object_follows_the_real_superclass(superclass: str, needs_outer: bool) -> None:
+    source = translate_source_with_diagnostics(
+        f"""class Other {{ static class Base {{ }} }}
+        class SiblingBase {{
+            int n = 40;
+            class Base {{ int a; Base() {{ this.a = SiblingBase.this.n; }} }}
+            class Sub extends {superclass} {{ int b = 1; }}
+        }}"""
+    ).source
+    sub = source[source.index("class Sub") :]
+    assert ("_outer_self" in sub) is needs_outer, source

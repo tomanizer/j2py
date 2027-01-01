@@ -16,7 +16,12 @@ from j2py.translate.comments import (
     translate_javadoc_docstring,
 )
 from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
-from j2py.translate.name_resolution import _TYPE_DECLARATION_NODES, NameResolver, NameScope
+from j2py.translate.name_resolution import (
+    _TYPE_DECLARATION_NODES,
+    NameResolver,
+    NameScope,
+    enclosing_type_path,
+)
 from j2py.translate.node_utils import direct_children_by_type, first_child_by_type
 from j2py.translate.rules.naming import translate_class_name, translate_method_name
 
@@ -118,16 +123,19 @@ def nested_type_names_using_qualified_this(body: JavaNode | None) -> set[str]:
         grown = False
         for child in body.named_children:
             type_name = type_name_of(node=child)
-            if type_name and type_name not in names and superclass_name(child) in names:
+            if type_name and type_name not in names and _extends_sibling(child, names):
                 names.add(type_name)
                 grown = True
     return names
 
 
-def superclass_name(node: JavaNode) -> str | None:
-    """Return the simple name of the superclass in a class declaration."""
+def _extends_sibling(node: JavaNode, siblings: set[str]) -> bool:
+    """Is the superclass one of these classes from the same scope, and not ``Other.Base``?"""
     path = superclass_path(node)
-    return path.rpartition(".")[2] if path else None
+    if path is None or path.rpartition(".")[2] not in siblings:
+        return False
+    scope = enclosing_type_path(node).rpartition(".")[0]
+    return "." not in path or f".{scope}.{path.rpartition('.')[2]}".endswith(f".{path}")
 
 
 def superclass_path(node: JavaNode) -> str | None:
@@ -144,7 +152,9 @@ SUPER_CALL = "        super().__init__("
 def superclass_outer_argument(node: JavaNode) -> str:
     """Return the outer-object argument that the superclass constructor needs, if any."""
     declaration = _class_around(node)
-    return _outer_argument(superclass_name(declaration), declaration) if declaration else ""
+    if declaration is None or not _extends_sibling(declaration, captured_siblings(declaration)):
+        return ""
+    return "_outer_self"
 
 
 def own_outer_argument(node: JavaNode) -> str:
