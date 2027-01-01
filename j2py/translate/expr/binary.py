@@ -9,6 +9,7 @@ from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.access import (
     _checked_read,
+    _runtime_helper_name,
     _unbox_argument,
     _widen_integral,
     is_boolean_constant,
@@ -79,6 +80,12 @@ def _translate_binary_expression(
             for side in (left_node, right_node)
         ):
             binary_operator = "is" if binary_operator == "==" else "is not"
+        compares_objects = False
+        if binary_operator in {"==", "!="}:
+            identity = _reference_comparison(left_node, right_node, ctx)
+            compares_objects = identity == "erased"
+            if identity == "project":
+                binary_operator = "is" if binary_operator == "==" else "is not"
         left = _translate_binary_operand(left_node, operator_text, ctx, is_right=False)
         before_right = len(ctx.hoisted_pre_stmts)
         right = _translate_binary_operand(right_node, operator_text, ctx, is_right=True)
@@ -92,6 +99,10 @@ def _translate_binary_expression(
             if operator_text == "||":
                 return _conditional_value(ctx, left, "True", right, before_right, before_right)
             left = _save_before(left, ctx, before_right)
+        if compares_objects:
+            helper = _runtime_helper_name("_j2py_same_reference", ctx)
+            negation = "not " if binary_operator == "!=" else ""
+            return f"{negation}{helper}({left}, {right})"
         expression = f"{left} {binary_operator} {right}"
         if (
             return_indent is not None
@@ -451,6 +462,27 @@ def _translate_char_arithmetic(
             ),
         )
     return f"{left} {operator} {right}"
+
+
+def _reference_comparison(left: JavaNode, right: JavaNode, ctx: TranslationContext) -> str | None:
+    """Tell a comparison of project objects from one whose operands may be boxed values."""
+    declared = ctx.name_resolver.bindings.declared_classes
+    kinds: set[str] = set()
+    for side in (left, right):
+        side = unwrap_parens(side)
+        name = (resolved_reference_type(side, ctx) or "").partition("<")[0]
+        if name in {"Object", "java.lang.Object"} or (name and is_type_parameter(side, name)):
+            kinds.add("erased")
+        elif name in declared:
+            # Enum constants are single objects, so their == needs no change.
+            kinds.add("enum" if declared[name].is_enum else "project")
+        else:
+            kinds.add("other")
+    if "enum" in kinds:
+        return None
+    if "project" in kinds:
+        return "project"
+    return "erased" if kinds == {"erased"} else None
 
 
 def _translate_class_comparison(

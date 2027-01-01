@@ -29,6 +29,7 @@ from j2py.translate.classes.members import (
     direct_nested_type_names,
     docstring_for_group,
     enclosing_static_dispatch_for_nested_types,
+    equality_dunder_wrappers,
     group_has_to_string_override,
     implicit_super_line,
     inherited_static_dispatch,
@@ -322,6 +323,7 @@ def _append_member_groups(
             _append_single_member(lines, group[0], context)
         if group_has_to_string_override(group):
             lines.extend(to_string_dunder_wrapper(context.cfg))
+        lines.extend(equality_dunder_wrappers(group, members, context.cfg))
 
 
 def _finalized_class_lines(

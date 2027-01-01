@@ -1,0 +1,93 @@
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+public class Main {
+    static class Key {
+        final int id;
+
+        Key(int id) {
+            this.id = id;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof Key)) {
+                return false;
+            }
+            Key other = (Key) o;
+            return other.id == id;
+        }
+
+        @Override
+        public int hashCode() {
+            return id;
+        }
+    }
+
+    static class Wide extends Key {
+        final int width;
+
+        Wide(int id, int width) {
+            super(id);
+            this.width = width;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return super.equals(o) && o instanceof Wide && ((Wide) o).width == width;
+        }
+
+        @Override
+        public int hashCode() {
+            return super.hashCode() * 31 + width;
+        }
+    }
+
+    static class Plain {
+        @Override
+        public boolean equals(Object o) {
+            return super.equals(o);
+        }
+    }
+
+    static int bit(boolean value) {
+        return value ? 1 : 0;
+    }
+
+    static <T> int same(T left, T right) {
+        return bit(left == right);
+    }
+
+    public static void main(String[] args) {
+        Key one = new Key(1);
+        Key copy = new Key(1);
+        Wide wide = new Wide(1, 2);
+        System.out.println(bit(one.equals(copy)) + " " + bit(one == copy) + " " + bit(one != copy));
+        System.out.println(bit(one.equals(wide)) + " " + bit(wide.equals(one)));
+        System.out.println(bit(wide.equals(new Wide(1, 2))) + " " + bit(wide.equals(new Wide(1, 3))));
+        System.out.println(bit(Objects.equals(one, copy)) + " " + bit(Objects.equals(null, copy)));
+        System.out.println(same(one, copy) + " " + same(one, one) + " " + same("a", "a"));
+        System.out.println(bit(new Plain().equals(new Plain())));
+
+        List<Key> list = new ArrayList<>();
+        list.add(one);
+        System.out.println(bit(list.contains(copy)) + " " + bit(list.contains(new Key(2))));
+        Set<Key> set = new HashSet<>();
+        set.add(one);
+        set.add(copy);
+        set.add(wide);
+        System.out.println(set.size() + " " + bit(set.contains(new Wide(1, 2))));
+        Map<Key, String> names = new HashMap<>();
+        names.put(one, "first");
+        names.put(copy, "second");
+        System.out.println(names.size() + " " + names.get(new Key(1)));
+    }
+}

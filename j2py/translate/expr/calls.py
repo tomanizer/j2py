@@ -21,7 +21,7 @@ from j2py.translate.expr.static_calls import (
     translate_static_method_invocation,
 )
 from j2py.translate.framework_dispatch import translate_jdbc_template_method_invocation
-from j2py.translate.java_types import declares_hash_code, is_objects_hash_call
+from j2py.translate.java_types import declares_method, is_objects_hash_call
 from j2py.translate.member_resolution import (
     java_type_shape_signature,
     resolve_unqualified_member,
@@ -269,7 +269,7 @@ def _translate_static_or_platform_method_invocation(
 
     if not parts.receiver_nodes and parts.method_name == "hashCode":
         arity = len(parts.arg_nodes)
-        declared = declares_hash_code(ctx.containing_class_name, arity, ctx)
+        declared = declares_method("hashCode", ctx.containing_class_name, arity, ctx)
         if declared and arity == 0 and ctx.in_instance_method:
             # Object.hashCode() is virtual even beside an inherited static overload.
             method = translate_method_name("hashCode", snake_case=ctx.cfg.snake_case_methods)

@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import TypeAlias
 
 from j2py.parse.java_ast import JavaNode
+from j2py.translate.classes.model import TYPE_DECLARATION_NODES
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.access import (
     _checked_read,
@@ -20,7 +21,7 @@ from j2py.translate.expr.types import infer_expression_py_type
 from j2py.translate.java_types import (
     FLOATING_MATH_METHODS,
     INTEGRAL_TEXT_FORMATS,
-    declares_hash_code,
+    declares_method,
     is_integral_java_type,
     is_objects_hash_call,
     is_type_parameter,
@@ -32,6 +33,7 @@ from j2py.translate.java_types import (
     reference_type_name,
     resolved_reference_type,
 )
+from j2py.translate.name_resolution import enclosing_type_path
 from j2py.translate.node_utils import ternary_expression_operands, unwrap_parens
 from j2py.translate.rules.literals import normalize_java_format_literal_expr
 from j2py.translate.rules.naming import _receiver_simple_name
@@ -191,7 +193,7 @@ def _translate_value_hash(
 
     if value.type in {"this", "super"}:
         java_type = ctx.containing_class_name
-    declared = declares_hash_code(java_type, 0, ctx, start_at_super=value.type == "super")
+    declared = declares_method("hashCode", java_type, 0, ctx, start_at_super=value.type == "super")
     if declared and not nullable:
         return None
     if (
@@ -804,6 +806,15 @@ def _is_list_like_passthrough_call(node: JavaNode, ctx: TranslationContext) -> b
     return inferred_type is not None and is_list_like_type(inferred_type)
 
 
+def _in_anonymous_class(node: JavaNode) -> bool:
+    current = node.node.parent
+    while current is not None and current.type not in TYPE_DECLARATION_NODES:
+        if current.type == "object_creation_expression":
+            return True
+        current = current.parent
+    return False
+
+
 def _translate_equals_call(
     node: JavaNode,
     receiver: str,
@@ -824,6 +835,20 @@ def _translate_equals_call(
                 reason="equals invocation with unexpected argument count",
             )
             return f"__j2py_todo__({node.text!r})"
+        target = unwrap_parens(receiver_nodes[0]) if receiver_nodes else None
+        if target is not None:
+            is_super = target.type == "super"
+            owner = (
+                enclosing_type_path(node)
+                if target.type in {"this", "super"}
+                else resolved_reference_type(target, ctx)
+            )
+            declared = declares_method("equals", owner, 1, ctx, start_at_super=is_super)
+            if is_super and declared is False and not _in_anonymous_class(node):
+                return f"self is {args}"
+            # Java asks the receiver. Python's == can ask a subclass on the right first.
+            if is_super or declared:
+                return f"{receiver}.equals({args})"
         if arg_nodes[0].type == "null_literal":
             return f"{receiver} is None"
         # Python has True == 1. A Boolean constant equals only the same boolean.

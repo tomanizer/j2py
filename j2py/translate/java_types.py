@@ -234,10 +234,15 @@ def _static_field_owner(node: JavaNode, ctx: TranslationContext) -> str | None:
     return None
 
 
-def declares_hash_code(
-    owner: str | None, arity: int, ctx: TranslationContext, *, start_at_super: bool = False
+def declares_method(
+    name: str,
+    owner: str | None,
+    arity: int,
+    ctx: TranslationContext,
+    *,
+    start_at_super: bool = False,
 ) -> bool | None:
-    """Find a project method, distinguishing an unknown base from Object's identity hash."""
+    """Find a project method, distinguishing an unknown base from the method of Object."""
     bindings = ctx.name_resolver.bindings
     seen: set[str] = set()
     while owner and owner not in seen:
@@ -246,7 +251,7 @@ def declares_hash_code(
         if symbol is None:
             return False if owner in {"Object", "java.lang.Object"} else None
         if not start_at_super and any(
-            m.name == "hashCode" and len(m.param_types) == arity for m in symbol.methods
+            m.name == name and len(m.param_types) == arity for m in symbol.methods
         ):
             return True
         start_at_super = False
@@ -279,7 +284,7 @@ def is_objects_hash_call(node: JavaNode, ctx: TranslationContext) -> bool:
         # A local or inherited varargs method may accept a single value.
         if resolve_unqualified_member("hashCode", ctx) is not None:
             return False
-        if declares_hash_code(ctx.containing_class_name, 1, ctx) is not False:
+        if declares_method("hashCode", ctx.containing_class_name, 1, ctx) is not False:
             return False
         imported = ctx.static_method_imports.get("hashCode")
         if imported:

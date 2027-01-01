@@ -7,7 +7,11 @@ from dataclasses import dataclass
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_types import bind_annotation_type_names
-from j2py.translate.classes.members import references_enclosing_instance_fields, uses_qualified_this
+from j2py.translate.classes.members import (
+    equality_dunder_wrappers,
+    references_enclosing_instance_fields,
+    uses_qualified_this,
+)
 from j2py.translate.classes.model import FieldInfo, ParameterInfo
 from j2py.translate.comments import is_comment, translate_comment
 from j2py.translate.diagnostics import TranslationContext
@@ -752,6 +756,8 @@ def _append_anonymous_methods(
             ),
         )
         wrote_member = True
+    for line in equality_dunder_wrappers(methods, methods, ctx.cfg):
+        helper_lines.append(f"        {line}" if line else "")
     return wrote_member
 
 

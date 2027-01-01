@@ -26,7 +26,7 @@ from j2py.translate.member_resolution import (
     static_import_field_fallback,
     wildcard_static_import_binding,
 )
-from j2py.translate.name_resolution import NameScope, scope_from_context
+from j2py.translate.name_resolution import NameScope, enclosing_type_path, scope_from_context
 from j2py.translate.node_utils import first_child_by_type, unwrap_parens
 from j2py.translate.rules.naming import (
     _receiver_simple_name,
@@ -120,6 +120,13 @@ def runtime_class_name(
     """
     py_name = translate_class_name(class_name)
     bindings = ctx.name_resolver.bindings
+    if not constructor and (ctx.in_method or ctx.in_instance_method):
+        # A method body reaches a nested class only through its enclosing classes.
+        head, _, rest = class_name.partition(".")
+        path = reference_type_name(head, ctx, scope=enclosing_type_path(node))
+        path = f"{path}.{rest}" if path and rest else path
+        if path and "." in path and path in bindings.declared_classes:
+            return path
     if "." in class_name or py_name in bindings.compilation_unit_types:
         return py_name
     needs_binding = class_name in bindings.compared_class_literals or (

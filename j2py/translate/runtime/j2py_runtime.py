@@ -538,6 +538,17 @@ def _j2py_unbox(value: _T | None, *, null_error: type[Exception] = AttributeErro
     return value
 
 
+def _j2py_same_reference(left: object, right: object) -> bool:
+    """Compare two Java references that can hold an object or a boxed value.
+
+    An object is only the same as itself, even if its class defines equals. Python does
+    not keep the identity of equal strings and numbers, so those compare by value.
+    """
+    if isinstance(left, (str, int, float)):
+        return type(left) is type(right) and left == right
+    return left is right
+
+
 def _j2py_int_to_float(value: int) -> float:
     """Widen an integral Java argument to binary32, rounding once to nearest even."""
     shift = value.bit_length() - 24

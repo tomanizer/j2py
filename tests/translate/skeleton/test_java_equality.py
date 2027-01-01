@@ -1,0 +1,150 @@
+"""Java equals, hashCode and reference comparison on project classes (ADR 0040)."""
+
+import pytest
+
+from tests.translate.skeleton.helpers import (
+    assert_module_executes,
+    translate_source_with_diagnostics,
+)
+
+_KEY = """
+    static class Key {
+        int id;
+        Key(int id) { this.id = id; }
+        @Override public boolean equals(Object o) { return o instanceof Key && ((Key) o).id == id; }
+        @Override public int hashCode() { return id; }
+    }
+    static class Wide extends Key {
+        int width;
+        Wide(int id, int width) { super(id); this.width = width; }
+        @Override public boolean equals(Object o) {
+            return super.equals(o) && o instanceof Wide && ((Wide) o).width == width;
+        }
+        @Override public int hashCode() { return super.hashCode() * 31 + width; }
+    }
+    static class Child extends Key { Child(int id) { super(id); } }
+    static class Plain { int id = 1; }
+    static class OnlyEquals {
+        @Override public boolean equals(Object o) { return o instanceof OnlyEquals; }
+    }
+    static class OnlyHash { @Override public int hashCode() { return 7; } }
+    static class Typed { boolean equals(Typed other) { return true; } }
+    static class Root { @Override public boolean equals(Object o) { return super.equals(o); } }
+"""
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("new Key(1).equals(new Key(1))", True),
+        ("new Key(1).equals(new Key(2))", False),
+        ("new Key(1).equals(null)", False),
+        ("Objects.equals(new Key(1), new Key(1))", True),
+        ("Objects.equals(null, new Key(1))", False),
+        ("Arrays.asList(new Key(1)).contains(new Key(1))", True),
+        ("new HashSet<>(Arrays.asList(new Key(1))).contains(new Key(1))", True),
+        ("new Child(1).equals(new Key(1))", True),
+        ("new Wide(1, 2).equals(new Wide(1, 2))", True),
+        ("new Wide(1, 2).equals(new Wide(1, 3))", False),
+        # Java asks the receiver. Python would ask the subclass first.
+        ("new Key(1).equals(new Wide(1, 2))", True),
+        ("new Wide(1, 2).equals(new Key(1))", False),
+        ("new Plain().equals(new Plain())", False),
+        ("new OnlyEquals().equals(new OnlyEquals())", True),
+        ("new OnlyHash().equals(new OnlyHash())", False),
+        ("new Root().equals(new Root())", False),
+        ("new Key(1) == new Key(1)", False),
+        ("new Key(1) != new Key(1)", True),
+    ],
+)
+def test_equality_of_project_objects(expression: str, expected: bool) -> None:
+    result = translate_source_with_diagnostics(
+        f"import java.util.*; class C {{ {_KEY} static boolean go() {{ return {expression}; }} }}"
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["C"].go() is expected, result.source
+
+
+@pytest.mark.parametrize("kind", ["Key", "Object", "T"])
+def test_reference_comparison_does_not_call_equals(kind: str) -> None:
+    generic = "<T> " if kind == "T" else ""
+    result = translate_source_with_diagnostics(
+        f"""import java.util.*; class C {{ {_KEY}
+            static {generic}boolean same({kind} a, {kind} b) {{ return a == b; }}
+            static {generic}boolean differ({kind} a, {kind} b) {{ return a != b; }}
+        }}"""
+    )
+    assert not result.diagnostics.unhandled
+    c = assert_module_executes(result.source)["C"]
+    key = c.Key(1)
+    assert (c.same(key, key), c.same(key, c.Key(1))) == (True, False)
+    assert (c.differ(key, key), c.differ(key, c.Key(1))) == (False, True)
+    assert (c.same(None, None), c.same(key, None)) == (True, False)
+
+
+def test_reference_comparison_of_erased_values() -> None:
+    result = translate_source_with_diagnostics(
+        "class C { static boolean same(Object a, Object b) { return a == b; } }"
+    )
+    same = assert_module_executes(result.source)["C"].same
+    assert same("two words", " ".join(["two", "words"]))
+    assert same(3, 3)
+    assert not same(1, True)
+    assert not same([], [])
+
+
+def test_objects_as_dictionary_keys() -> None:
+    result = translate_source_with_diagnostics(
+        f"""import java.util.*; class C {{ {_KEY}
+            static int go() {{
+                Map<Key, Integer> sizes = new HashMap<>();
+                sizes.put(new Key(1), 1);
+                sizes.put(new Key(1), 2);
+                sizes.put(new Wide(1, 2), 40);
+                return sizes.get(new Key(1)) + sizes.get(new Wide(1, 2)) + sizes.size();
+            }}
+        }}"""
+    )
+    assert not result.diagnostics.unhandled
+    assert assert_module_executes(result.source)["C"].go() == 44
+
+
+def test_hash_of_classes_that_override_one_method() -> None:
+    result = translate_source_with_diagnostics(f"import java.util.*; class C {{ {_KEY} }}")
+    c = assert_module_executes(result.source)["C"]
+    assert hash(c.OnlyHash()) == 7
+    one, two = c.OnlyEquals(), c.OnlyEquals()
+    assert hash(one) == hash(one)
+    assert len({one, two}) == 2
+    assert "__eq__" not in c.Typed.__dict__
+    assert c.Typed() != c.Typed()
+
+
+def test_equality_of_an_anonymous_class() -> None:
+    result = translate_source_with_diagnostics(
+        """class C {
+            static Object any() {
+                return new Object() {
+                    @Override public boolean equals(Object o) { return true; }
+                    @Override public int hashCode() { return 3; }
+                };
+            }
+        }"""
+    )
+    assert not result.diagnostics.unhandled
+    any_ = assert_module_executes(result.source)["C"].any_
+    assert any_() == object()
+    assert hash(any_()) == 3
+
+
+def test_instanceof_of_a_nested_class() -> None:
+    result = translate_source_with_diagnostics(
+        """class C {
+            static class Left { boolean right(Object o) { return o instanceof Right; } }
+            static class Right { static class Deep { } }
+            static boolean deep(Object o) { return o instanceof Right.Deep; }
+        }"""
+    )
+    c = assert_module_executes(result.source)["C"]
+    assert c.Left().right(c.Right()) and not c.Left().right(1)
+    assert c.deep(c.Right.Deep()) and not c.deep(c.Right())

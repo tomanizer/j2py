@@ -510,6 +510,55 @@ def to_string_dunder_wrapper(cfg: TranslationConfig) -> list[str]:
     ]
 
 
+def equality_dunder_wrappers(
+    group: list[JavaNode], members: list[JavaNode], cfg: TranslationConfig
+) -> list[str]:
+    """Let Python's ==, sets and dictionaries use equals and hashCode of a Java class."""
+    lines: list[str] = []
+    if any(_overrides_object_method(member, "equals", ("Object",)) for member in group):
+        name = translate_method_name("equals", snake_case=cfg.snake_case_methods)
+        lines += [
+            "",
+            _dunder_signature("__eq__", "other: object", "bool", cfg),
+            f"        return self.{name}(other)",
+        ]
+        if not any(_overrides_object_method(member, "hashCode", ()) for member in members):
+            # Python removes the inherited hash from a class that defines __eq__.
+            lines += [
+                "",
+                _dunder_signature("__hash__", "", "int", cfg),
+                "        return super().__hash__()",
+            ]
+    if any(_overrides_object_method(member, "hashCode", ()) for member in group):
+        name = translate_method_name("hashCode", snake_case=cfg.snake_case_methods)
+        lines += [
+            "",
+            _dunder_signature("__hash__", "", "int", cfg),
+            f"        return self.{name}()",
+        ]
+    return lines
+
+
+def _dunder_signature(name: str, parameter: str, result: str, cfg: TranslationConfig) -> str:
+    if not cfg.emit_type_hints:
+        parameter, result = parameter.partition(":")[0], ""
+    arguments = f"self, {parameter}" if parameter else "self"
+    return f"    def {name}({arguments}){f' -> {result}' if result else ''}:"
+
+
+def _overrides_object_method(member: JavaNode, name: str, parameters: tuple[str, ...]) -> bool:
+    if (
+        member.type != "method_declaration"
+        or raw_member_name(member) != name
+        or "static" in _modifiers(member)
+    ):
+        return False
+    node = member.child_by_field("parameters")
+    declared = direct_children_by_type(node, "formal_parameter") if node is not None else []
+    types = [parameter.child_by_field("type") for parameter in declared]
+    return tuple(t.text.removeprefix("java.lang.") for t in types if t is not None) == parameters
+
+
 def static_instance_collision_python_names(
     members: Iterable[JavaNode],
     cfg: TranslationConfig,
