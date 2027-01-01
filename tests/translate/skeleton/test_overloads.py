@@ -2536,3 +2536,40 @@ def test_superclass_with_the_same_simple_name_is_another_class() -> None:
         }"""
     )
     assert not result.diagnostics.unhandled
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        ("final int n = -1;", "-1"),
+        ("final int n = 1 + 2 * (3 - 1);", "5"),
+        ("final int n = LIMIT + 1;", "10"),
+        ("final int k = 4; final int n = k + 1;", "5"),
+        ("final int n = true ? 6 : 7;", "6"),
+        ("final long n = (long) 8;", "8"),
+        ('final String n = "a" + "b";', "ab"),
+        # Java reads these fields, so the method sees the default.
+        ("final Integer n = 1;", "null"),
+        ("final int n = three();", "0"),
+        ("final int n = OPEN + 1;", "0"),
+        ("int k = 4; final int n = k + 1;", "0"),
+        ("int n = 1;", "0"),
+    ],
+)
+@pytest.mark.parametrize("anonymous", [False, True])
+def test_superclass_constructor_sees_constant_fields(
+    field: str, expected: str, anonymous: bool
+) -> None:
+    if anonymous and any(name in field for name in ("LIMIT", "OPEN", "three")):
+        pytest.skip("anonymous classes cannot read static members of the outer class yet (#986)")
+    body = f"{field} @Override void hook() {{ this.seen = String.valueOf(n); }}"
+    create = f"new Base() {{ {body} }}" if anonymous else "new Sub()"
+    nested = "" if anonymous else f"static class Sub extends Base {{ Sub() {{ super(); }} {body} }}"
+    outer = f"C{next(_CASES)}"
+    result = translate_source_with_diagnostics(
+        f"""class {outer} {{ {_HOOK} {nested}
+            static final int LIMIT = 9; static int OPEN = 9;
+            static int three() {{ return 3; }}
+            static String go() {{ Base b = {create}; return b.seen; }} }}"""
+    )
+    assert assert_module_executes(result.source)[outer].go() == expected, result.source

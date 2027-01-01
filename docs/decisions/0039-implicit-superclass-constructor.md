@@ -24,8 +24,9 @@ A field with an initializer also gets its Java default in step 1 if the
 superclass constructor can run code that reads it. j2py checks the superclass
 in the same file. For one from another file, it writes the default when a
 method of the subclass uses the field. The same applies to a field that only
-a constructor assigns. A final field with a literal value is
-set in step 1, because Java inlines such values.
+a constructor assigns. A constant
+variable in the sense of JLS §4.12.4, such as `final int n = -1`, is set in
+step 1, because Java inlines its value.
 
 A field that hides a field of a superclass in the same file is recorded as
 unhandled, because the Python object has one attribute for both (#1004).

@@ -185,12 +185,68 @@ def _final_constructor_fields(class_node: JavaNode, fields: list[FieldInfo]) -> 
     return result
 
 
+_CONSTANT_TYPES = frozenset(
+    {"boolean", "byte", "char", "double", "float", "int", "long", "short", "String"}
+)
+_CONSTANT_OPERATIONS = frozenset(
+    {"binary_expression", "parenthesized_expression", "ternary_expression", "unary_expression"}
+)
+
+
 def _is_constant(field: FieldInfo) -> bool:
-    """Java inlines a final field with a literal value, so no code sees its default."""
-    value = field.initializer
-    if value is None or "final" not in _modifiers(field.node) or value.type == "null_literal":
-        return False
-    return value.type in {"true", "false"} or value.type.endswith("_literal")
+    """Java inlines a constant variable, so no code sees its default (JLS 4.12.4)."""
+    return (
+        field.initializer is not None
+        and "final" in _modifiers(field.node)
+        and field.java_type.removeprefix("java.lang.") in _CONSTANT_TYPES
+        and _is_constant_expression(field.initializer, frozenset({field.name}))
+    )
+
+
+def _is_constant_expression(node: JavaNode, seen: frozenset[str]) -> bool:
+    if node.type in {"true", "false"}:
+        return True
+    if node.type.endswith("_literal"):
+        return node.type not in {"null_literal", "class_literal"}
+    if node.type in _CONSTANT_OPERATIONS:
+        return all(_is_constant_expression(child, seen) for child in node.named_children)
+    if node.type == "cast_expression":
+        target = node.child_by_field("type")
+        value = node.child_by_field("value")
+        return (
+            target is not None
+            and target.text in _CONSTANT_TYPES
+            and value is not None
+            and _is_constant_expression(value, seen)
+        )
+    return (
+        node.type == "identifier"
+        and node.text not in seen
+        and _names_constant(node, seen | {node.text})
+    )
+
+
+def _names_constant(name: JavaNode, seen: frozenset[str]) -> bool:
+    """Find the field of a surrounding class that a name in an initializer refers to."""
+    scope = name.node.parent
+    while scope is not None:
+        if scope.type in {"class_body", "enum_body_declarations", "interface_body"}:
+            for declaration in JavaNode(scope, name.source).children_by_type("field_declaration"):
+                for declarator in declaration.children_by_type("variable_declarator"):
+                    declared = declarator.child_by_field("name")
+                    if declared is None or declared.text != name.text:
+                        continue
+                    value = declarator.child_by_field("value")
+                    java_type = declaration.child_by_field("type")
+                    return (
+                        value is not None
+                        and java_type is not None
+                        and java_type.text in _CONSTANT_TYPES
+                        and "final" in _modifiers(declaration)
+                        and _is_constant_expression(value, seen)
+                    )
+        scope = scope.parent
+    return False
 
 
 def _visible_to_superclass(field: FieldInfo, base: str) -> bool:

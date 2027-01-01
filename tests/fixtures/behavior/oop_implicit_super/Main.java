@@ -50,9 +50,13 @@ public class Main {
         int first;
         int late = note("late", 6);
         final int fixed = 8;
+        final int negative = -(1 + 2);
+        final int derived = fixed * 2;
+        final Integer boxed = 5;
         String label = "set";
 
         void hook() {
+            System.out.println(negative + " " + derived + " " + (boxed == null));
             first = late * 100 + fixed * 10 + (label == null ? 1 : 2);
         }
     }
