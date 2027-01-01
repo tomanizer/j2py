@@ -2690,3 +2690,26 @@ def test_anonymous_class_captures_a_local_named_args() -> None:
         }"""
     )
     assert assert_module_executes(result.source)["CapturedArgs"].go() == 7, result.source
+
+
+def test_delegation_uses_the_path_of_the_class_around_it() -> None:
+    node = """static class Node {{
+        int v; String s = "";
+        Node() {{ this({0}); s = "set"; }}
+        Node(int v) {{ this.v = v; }}
+        Node(String s, int... more) {{ this.v = more.length; }}
+    }}"""
+    result = translate_source_with_diagnostics(
+        f"""class SameName {{
+            static class Left {{ {node.format(1)} }}
+            static class Right {{ {node.format(2)} }}
+            static int go() {{
+                return new SameName.Left.Node().v * 10 + new SameName.Right.Node().v;
+            }}
+            static int local() {{ {node.format(3).removeprefix("static ")} return new Node().v; }}
+        }}
+        class Node {{ Node(int v) {{ throw new IllegalStateException(); }} }}"""
+    )
+    module = assert_module_executes(result.source)
+    assert module["SameName"].go() == 12, result.source
+    assert module["SameName"].local() == 3, result.source

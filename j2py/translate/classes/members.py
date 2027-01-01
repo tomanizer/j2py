@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from tree_sitter import Node
+
 from j2py.config.loader import TranslationConfig
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.classes.model import TYPE_DECLARATION_NODES, _modifiers
@@ -14,7 +16,7 @@ from j2py.translate.comments import (
     translate_javadoc_docstring,
 )
 from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
-from j2py.translate.name_resolution import NameResolver, NameScope
+from j2py.translate.name_resolution import _TYPE_DECLARATION_NODES, NameResolver, NameScope
 from j2py.translate.node_utils import direct_children_by_type, first_child_by_type
 from j2py.translate.rules.naming import translate_class_name, translate_method_name
 
@@ -144,6 +146,26 @@ def own_outer_argument(node: JavaNode) -> str:
     declaration = _class_around(node)
     name = declaration.child_by_field("name") if declaration else None
     return _outer_argument(name.text, declaration) if declaration and name else ""
+
+
+def own_class_path(node: JavaNode) -> str | None:
+    """Return the name by which code can reach the class around it, or None for an enum.
+
+    Python creates enum constants before the name of the enum exists. A local class
+    has no enclosing path, because its name is a local variable.
+    """
+    current: Node | None = node.node
+    names: list[str] = []
+    while current is not None:
+        if names and current.type == "block":
+            break
+        if not names and current.type == "enum_declaration":
+            return None
+        name = type_name_of(node=JavaNode(current, node.source))
+        if name and current.type in _TYPE_DECLARATION_NODES:
+            names.insert(0, name)
+        current = current.parent
+    return ".".join(names) or None
 
 
 def _class_around(node: JavaNode) -> JavaNode | None:

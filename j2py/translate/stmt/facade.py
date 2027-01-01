@@ -477,7 +477,11 @@ def _translate_explicit_constructor_invocation(
     *,
     indent: str,
 ) -> list[str]:
-    from j2py.translate.classes.members import own_outer_argument, superclass_outer_argument
+    from j2py.translate.classes.members import (
+        own_class_path,
+        own_outer_argument,
+        superclass_outer_argument,
+    )
 
     args_node = first_child_by_type(node, "argument_list")
     args = translate_expression(args_node, ctx) if args_node is not None else ""
@@ -492,12 +496,8 @@ def _translate_explicit_constructor_invocation(
     # this(...) bodies are only emitted for @overloaded dispatch groups (ADR 0009);
     # mergeable delegations were already rewritten into default parameters.
     ctx.diagnostics.record(node, supported=True, reason="translated constructor delegation call")
-    owner = ctx.containing_class_name
-    bindings = ctx.name_resolver.bindings
-    path = bindings.file_type_paths.get(owner, owner) if owner else None
-    declared = bindings.declared_classes.get(path) if path else None
-    if path is None or (declared is not None and declared.is_enum):
-        # Python creates enum constants before the name of the enum exists. No class extends it.
+    path = own_class_path(node)
+    if path is None:
         return [f"{indent}self.__init__({args})"]
     # self.__init__ would start the constructor of a subclass again.
     operands = ", ".join(filter(None, ["self", own_outer_argument(node), args]))
