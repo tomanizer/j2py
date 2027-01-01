@@ -148,3 +148,15 @@ def test_instanceof_of_a_nested_class() -> None:
     c = assert_module_executes(result.source)["C"]
     assert c.Left().right(c.Right()) and not c.Left().right(1)
     assert c.deep(c.Right.Deep()) and not c.deep(c.Right())
+
+
+def test_equals_overload_is_not_used_for_an_object_argument() -> None:
+    """Typed.equals(Typed) does not override equals(Object), which compares identity."""
+    result = translate_source_with_diagnostics(
+        f"""class C {{ {_KEY}
+            static boolean typed() {{ return new Typed().equals(new Typed()); }}
+            static boolean other() {{ Object o = new Typed(); return new Typed().equals(o); }}
+        }}"""
+    )
+    assert assert_module_executes(result.source)["C"].typed() is True
+    assert [item.text for item in result.diagnostics.unhandled] == ["new Typed().equals(o)"]

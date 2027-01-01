@@ -30,6 +30,7 @@ from j2py.translate.java_types import (
     java_type_simple_name,
     java_type_width,
     math_round_return_type,
+    overrides_equals,
     reference_type_name,
     resolved_reference_type,
 )
@@ -847,6 +848,15 @@ def _translate_equals_call(
             if is_super and declared is False and not _in_anonymous_class(node):
                 return f"self is {args}"
             # Java asks the receiver. Python's == can ask a subclass on the right first.
+            if declared and not overrides_equals(owner, ctx):
+                argument = resolved_reference_type(arg_nodes[0], ctx)
+                if argument is None or argument.rpartition(".")[2] == "Object":
+                    ctx.diagnostics.record(
+                        node,
+                        supported=False,
+                        reason="Java can call Object.equals here instead of the equals overload",
+                    )
+                    return f"__j2py_todo__({node.text!r})"
             if is_super or declared:
                 return f"{receiver}.equals({args})"
         if arg_nodes[0].type == "null_literal":

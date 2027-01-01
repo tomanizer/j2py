@@ -261,6 +261,16 @@ def declares_method(
     return None
 
 
+def overrides_equals(owner: str | None, ctx: TranslationContext) -> bool:
+    """Does this type or a superclass in the file override Object.equals(Object)?"""
+    bindings = ctx.name_resolver.bindings
+    return owner is not None and any(
+        method.name == "equals" and method.param_types in (["Object"], ["java.lang.Object"])
+        for current in bindings.type_hierarchy(owner.partition("<")[0])
+        for method in bindings.declared_classes[current].methods
+    )
+
+
 def has_value_binding(receiver: JavaNode, ctx: TranslationContext) -> bool:
     """Check whether a value shadows the type or package at the start of a receiver."""
     root = receiver.text.partition(".")[0]
