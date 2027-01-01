@@ -2573,3 +2573,70 @@ def test_superclass_constructor_sees_constant_fields(
             static String go() {{ Base b = {create}; return b.seen; }} }}"""
     )
     assert assert_module_executes(result.source)[outer].go() == expected, result.source
+
+
+@pytest.mark.parametrize(
+    "constructor",
+    [
+        "super.dispatch();",
+        "(this).dispatch();",
+        "Base.this.dispatch();",
+        "call(this);",
+        "call(Base.this);",
+        "Runnable r = this::dispatch; r.run();",
+        "Runnable r = super::dispatch; r.run();",
+        "Runnable r = () -> dispatch(); r.run();",
+        "new Caller();",
+        "this.new Caller();",
+        "self = this; self.dispatch();",
+    ],
+)
+@pytest.mark.parametrize("modifier", ["", "private "])
+def test_every_way_to_the_overridden_method_gets_early_defaults(
+    constructor: str, modifier: str
+) -> None:
+    source = translate_source_with_diagnostics(
+        f"""class C {{
+            static class Root {{ void dispatch() {{ hook(); }} void hook() {{ }} }}
+            static class Base extends Root {{
+                Root self;
+                Base() {{ {constructor} }}
+                class Caller {{ Caller() {{ dispatch(); }} }}
+                static void call(Root r) {{ r.hook(); }}
+            }}
+            static class Sub extends Base {{
+                {modifier}int count = 1;
+                class Reader {{ int read() {{ return count; }} }}
+                @Override void hook() {{ new Reader().read(); }}
+            }}
+        }}"""
+    ).source
+    sub = source[source.index("class Sub") :]
+    assert sub.index("self.count: int = 0") < sub.index("super().__init__("), source
+
+
+def test_superclass_constructor_reaches_a_hook_through_super() -> None:
+    result = translate_source_with_diagnostics(
+        """class SuperHook {
+            static class Root { int seen = -1; void dispatch() { hook(); } void hook() { } }
+            static class Base extends Root { Base() { super.dispatch(); } }
+            static class Sub extends Base {
+                int count = 1;
+                @Override void hook() { this.seen = count; }
+            }
+            static int go() { return new Sub().seen; }
+        }"""
+    )
+    assert assert_module_executes(result.source)["SuperHook"].go() == 0, result.source
+
+
+def test_private_field_read_by_an_inner_class_gets_an_early_default() -> None:
+    source = translate_source_with_diagnostics(
+        """import com.example.Base;
+        class Sub extends Base {
+            private int count = 1;
+            class Reader { int read() { return count; } }
+            @Override void hook() { new Reader().read(); }
+        }"""
+    ).source
+    assert "self.count: int = 0" in source

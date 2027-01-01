@@ -254,13 +254,14 @@ def _visible_to_superclass(field: FieldInfo, base: str) -> bool:
     declaration = _file_class(field.node, base)
     if declaration is not None and not _constructor_uses_object(declaration, set()):
         return False
-    if declaration is not None and "private" not in _modifiers(field.node):
+    if declaration is not None:
         return True
-    # Another file holds the superclass, or only this class can read the field.
+    # Another file holds the superclass. Only code of this class that names the field matters.
     body = JavaNode(parent, field.node.source) if (parent := field.node.node.parent) else None
     return body is not None and any(
         name.text == field.name
-        for member in body.children_by_type("method_declaration")
+        for member in body.named_children
+        if member.type not in {"block", "constructor_declaration", "field_declaration"}
         for name in member.find_all("identifier")
     )
 
@@ -346,17 +347,37 @@ def early_default(field: FieldInfo, ctx: TranslationContext) -> str:
 
 
 def _uses_object(node: JavaNode) -> bool:
-    """Can this code reach the object other than by naming one of its fields?"""
+    """Can this code do more with the object than read and write its fields?
+
+    A name that is not clearly harmless counts as a use. The only cost is an extra default.
+    """
     for call in node.find_all("method_invocation"):
-        receiver = call.child_by_field("object")
-        if receiver is None or receiver.type == "this":
+        if call.child_by_field("object") is None:
             return True
-    if any(node.find_all("class_body")):
-        return True
+    for creation in node.find_all("object_creation_expression"):
+        created = creation.child_by_field("type")
+        # An inner class receives the object, and an anonymous class can capture it.
+        if first_child_by_type(creation, "class_body") is not None or (
+            created is not None
+            and _file_class(creation, created.text.partition("<")[0].rpartition(".")[2]) is not None
+        ):
+            return True
     return any(
-        this.node.parent is None or this.node.parent.type != "field_access"
-        for this in node.find_all("this")
-        if this.node.parent is None or this.node.parent.type != "explicit_constructor_invocation"
+        not _only_names_a_field(JavaNode(reference.node, node.source))
+        for kind in ("this", "super")
+        for reference in node.find_all(kind)
+    )
+
+
+def _only_names_a_field(reference: JavaNode) -> bool:
+    parent = reference.node.parent
+    if parent is None or parent.type == "explicit_constructor_invocation":
+        return parent is not None
+    owner = JavaNode(parent, reference.source).child_by_field("object")
+    return (
+        parent.type == "field_access"
+        and owner is not None
+        and owner.node.start_byte == reference.node.start_byte
     )
 
 
