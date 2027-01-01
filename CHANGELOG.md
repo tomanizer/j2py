@@ -24,6 +24,8 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   provider or writing files. Exit 1 flags changes and gaps for review (#932).
 
 ### Fixed
+- Synthesized methods for enum constants now follow Java declaration order
+  consistently across Python hash seeds (#979).
 - `j2py translate --dry-run` prints the exact source that a normal run writes.
   Before, the console removed type arguments such as `[str, str]`, replaced
   emoji codes inside strings and wrapped long lines. Checker messages, paths
