@@ -36,8 +36,11 @@ constructors. Most `equals` methods need this check.
 
 A method such as `equals(Key other)` overloads `Object.equals` and does not
 override it. If the argument has the type `Object`, and in `__eq__` beside such
-an overload, `_j2py_object_equals` calls the method for `Object`. If the type
-of the argument is unknown, j2py records the call as unhandled.
+an overload, `_j2py_object_equals` calls the method for `Object`. A subclass
+that only adds an overload gets its own `__eq__` for this reason. j2py does not
+combine these methods into one value dispatcher. If the type of the argument is
+unknown, j2py records the call as unhandled. Without type hints, it adds a
+review warning.
 
 ## Consequences
 

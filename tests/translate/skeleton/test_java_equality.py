@@ -1,14 +1,18 @@
 """Java equals, hashCode and reference comparison on project classes (ADR 0040)."""
 
+import itertools
 from types import SimpleNamespace
 
 import pytest
 
+from j2py.config.loader import TranslationConfig
+from j2py.translate.runtime import j2py_runtime
 from tests.translate.skeleton.helpers import (
     assert_module_executes,
     translate_source_with_diagnostics,
 )
 
+_CASES = itertools.count()
 _KEY = """
     static class Key {
         int id;
@@ -280,3 +284,72 @@ def test_operands_of_unknown_type_keep_their_identity() -> None:
     assert refs.getter(amounts[0], amounts[1]) is True
     assert refs.getter(amounts[0], amounts[2]) is False
     assert "_j2py_utf16_length(a) == _j2py_utf16_length(b)" in result.source
+
+
+@pytest.mark.parametrize("parameter", ["String", "Integer", "int", "char", "Chosen", "Object[]"])
+@pytest.mark.parametrize("body", ["return this == o;", "return o instanceof Chosen;"])
+def test_every_form_of_an_equals_overload_keeps_equals_of_object(parameter: str, body: str) -> None:
+    """j2py merges, registers or dispatches overloads, depending on their parameter types."""
+    result = translate_source_with_diagnostics(
+        f"""import java.util.*;
+        class Overloads{next(_CASES)} {{
+            static class Chosen {{
+                @Override public boolean equals(Object o) {{ {body} }}
+                public boolean equals({parameter} o) {{ return true; }}
+                @Override public int hashCode() {{ return 1; }}
+            }}
+            static boolean item(Object o) {{ return new Chosen().equals(o); }}
+            static boolean list() {{ return Arrays.asList(new Chosen()).contains(new Chosen()); }}
+        }}"""
+    )
+    module = assert_module_executes(result.source)
+    chosen = next(value for name, value in module.items() if name.startswith("Overloads"))
+    assert [chosen.item(value) for value in ("x", 5, [1])] == [False, False, False]
+    assert chosen.list_() is ("instanceof" in body)
+    assert result.diagnostics.unhandled == []
+
+
+def test_subclass_overload_does_not_replace_inherited_equals() -> None:
+    result = translate_source_with_diagnostics(
+        """import java.util.*;
+        class InheritedEquals {
+            static class Base {
+                @Override public boolean equals(Object o) { return this == o; }
+                @Override public int hashCode() { return 1; }
+            }
+            static class Sub extends Base { public boolean equals(Sub o) { return true; } }
+            static class Deep extends Sub { }
+            static boolean list() { return Arrays.asList(new Sub()).contains(new Sub()); }
+            static boolean deep() { return Arrays.asList(new Deep()).contains(new Deep()); }
+            static boolean typed() { return new Sub().equals(new Sub()); }
+            static boolean base(Base b) { return new Sub().equals(b); }
+            static boolean receiver(Base a, Base b) { return a.equals(b); }
+            static int size() {
+                Set<Sub> s = new HashSet<>(); s.add(new Sub()); s.add(new Sub()); return s.size();
+            }
+        }"""
+    )
+    equal = assert_module_executes(result.source)["InheritedEquals"]
+    assert (equal.list_(), equal.deep(), equal.typed(), equal.size()) == (False, False, True, 2)
+    assert equal.base(equal.Sub()) is False
+    assert equal.receiver(equal.Sub(), equal.Sub()) is False
+
+
+def test_equals_overload_without_type_hints_is_marked_for_review() -> None:
+    result = translate_source_with_diagnostics(
+        """class Plain {
+            @Override public boolean equals(Object o) { return this == o; }
+            public boolean equals(Plain o) { return true; }
+        }""",
+        cfg=TranslationConfig(emit_type_hints=False),
+    )
+    assert any("verify equality" in item.reason for item in result.diagnostics.warnings)
+
+
+def test_object_equals_compares_a_collection_superclass_by_content() -> None:
+    class Items(list):  # type: ignore[type-arg]
+        def equals(self, other: "Items") -> bool:
+            return False
+
+    assert j2py_runtime._j2py_object_equals(Items([1]), [1]) is True
+    assert j2py_runtime._j2py_object_equals(Items([1]), [2]) is False

@@ -521,10 +521,9 @@ def equality_dunder_wrappers(
     if any(_overrides_object_method(member, "equals", ("Object",)) for member in group):
         name = translate_method_name("equals", snake_case=cfg.snake_case_methods)
         call = f"self.{name}(other)"
-        if cfg.emit_type_hints and sum(_has_one_parameter(member) for member in group) > 1:
+        if overloads_equals_of_object(group):
             # The overload dispatcher would choose equals(Key) for a Key at run time.
-            diagnostics.imports.need_line("from j2py_runtime import _j2py_object_equals")
-            call = "_j2py_object_equals(self, other)"
+            call = _object_equals_call(group[0], cfg, diagnostics) or call
         lines += [
             "",
             _dunder_signature("__eq__", "other: object", "bool", cfg),
@@ -532,6 +531,20 @@ def equality_dunder_wrappers(
         ]
         if not any(_overrides_object_method(member, "hashCode", ()) for member in members):
             # Python removes the inherited hash from a class that defines __eq__.
+            lines += [
+                "",
+                _dunder_signature("__hash__", "", "int", cfg),
+                "        return super().__hash__()",
+            ]
+    elif _hides_inherited_equals(group) and (
+        object_equals := _object_equals_call(group[0], cfg, diagnostics)
+    ):
+        lines += [
+            "",
+            _dunder_signature("__eq__", "other: object", "bool", cfg),
+            f"        return {object_equals}",
+        ]
+        if not any(_overrides_object_method(member, "hashCode", ()) for member in members):
             lines += [
                 "",
                 _dunder_signature("__hash__", "", "int", cfg),
@@ -545,6 +558,48 @@ def equality_dunder_wrappers(
             f"        return self.{name}()",
         ]
     return lines
+
+
+def overloads_equals_of_object(group: list[JavaNode]) -> bool:
+    """Does this group hold equals(Object) and another equals with one parameter?"""
+    return (
+        any(_overrides_object_method(member, "equals", ("Object",)) for member in group)
+        and sum(_has_one_parameter(member) for member in group) > 1
+    )
+
+
+def _hides_inherited_equals(group: list[JavaNode]) -> bool:
+    """In Python, equals(Sub) in a subclass replaces the inherited equals(Object)."""
+    member = next(
+        (
+            member
+            for member in group
+            if member.type == "method_declaration"
+            and raw_member_name(member) == "equals"
+            and "static" not in _modifiers(member)
+            and _has_one_parameter(member)
+        ),
+        None,
+    )
+    body = member.node.parent if member is not None else None
+    owner = body.parent if body is not None else None
+    if member is None or owner is None:
+        return False
+    return owner.type == "object_creation_expression" or (
+        owner.child_by_field_name("superclass") is not None
+    )
+
+
+def _object_equals_call(
+    member: JavaNode, cfg: TranslationConfig, diagnostics: TranslationDiagnostics
+) -> str | None:
+    if not cfg.emit_type_hints:
+        diagnostics.warn(
+            member, reason="without type hints, == can call an equals overload; verify equality"
+        )
+        return None
+    diagnostics.imports.need_line("from j2py_runtime import _j2py_object_equals")
+    return "_j2py_object_equals(self, other)"
 
 
 def _dunder_signature(name: str, parameter: str, result: str, cfg: TranslationConfig) -> str:

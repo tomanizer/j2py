@@ -22,7 +22,7 @@ from j2py.translate.java_types import (
     FLOATING_MATH_METHODS,
     INTEGRAL_TEXT_FORMATS,
     declares_method,
-    has_equals_overload,
+    equals_overloads,
     is_integral_java_type,
     is_objects_hash_call,
     is_type_parameter,
@@ -31,8 +31,10 @@ from j2py.translate.java_types import (
     java_type_simple_name,
     java_type_width,
     math_round_return_type,
+    reaches_equals_of_object,
     reference_type_name,
     resolved_reference_type,
+    subclass_overloads_equals,
 )
 from j2py.translate.name_resolution import enclosing_type_path
 from j2py.translate.node_utils import ternary_expression_operands, unwrap_parens
@@ -848,17 +850,21 @@ def _translate_equals_call(
             if is_super and declared is False and not _in_anonymous_class(node):
                 return f"self is {_compared(args)}"
             # Java asks the receiver. Python's == can ask a subclass on the right first.
-            if declared and not is_super and has_equals_overload(owner, ctx):
-                argument = resolved_reference_type(arg_nodes[0], ctx)
-                if argument in {"Object", "java.lang.Object"}:
+            overloads = equals_overloads(owner, ctx, start_at_super=is_super)
+            if declared and overloads and arg_nodes[0].type != "null_literal":
+                reaches_object = reaches_equals_of_object(arg_nodes[0], overloads, ctx)
+                if reaches_object and not is_super:
                     return _checked_read(node, "_j2py_object_equals", [receiver, args], ctx)
-                if argument is None and arg_nodes[0].type != "null_literal":
+                if reaches_object is not False:
                     ctx.diagnostics.record(
                         node,
                         supported=False,
                         reason="the argument type decides which equals overload Java calls",
                     )
                     return f"__j2py_todo__({node.text!r})"
+            subclass_answers = not (overloads or is_super) and subclass_overloads_equals(owner, ctx)
+            if declared and subclass_answers:
+                return _checked_read(node, "_j2py_object_equals", [receiver, args], ctx)
             if is_super or declared:
                 return f"{receiver}.equals({args})"
         if arg_nodes[0].type == "null_literal":

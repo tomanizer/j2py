@@ -103,7 +103,38 @@ public class Main {
     static class SubHolder extends Holder {
     }
 
+    static class SubName extends Name {
+        SubName() {
+            super(9);
+        }
+
+        public boolean equals(SubName o) {
+            return true;
+        }
+    }
+
+    static class Code {
+        @Override
+        public boolean equals(Object o) {
+            return this == o;
+        }
+
+        public boolean equals(String o) {
+            return true;
+        }
+
+        @Override
+        public int hashCode() {
+            return 3;
+        }
+    }
+
     public static void main(String[] args) {
+        List<SubName> subs = new ArrayList<>();
+        subs.add(new SubName());
+        Object text = "x";
+        System.out.println(bit(subs.contains(new SubName())) + " " + bit(new Code().equals(text))
+                + " " + bit(new Code().equals("x")));
         SubHolder first = new SubHolder();
         SubHolder second = new SubHolder();
         System.out.println(bit(first.getHeld() == second.getHeld()) + " " + bit(first.held != second.held)

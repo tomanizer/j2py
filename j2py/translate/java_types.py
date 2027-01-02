@@ -261,16 +261,54 @@ def declares_method(
     return None
 
 
-def has_equals_overload(owner: str | None, ctx: TranslationContext) -> bool:
-    """Does this type or a superclass in the file declare equals(Key) or the like?"""
+def equals_overloads(
+    owner: str | None, ctx: TranslationContext, *, start_at_super: bool = False
+) -> set[str]:
+    """Return the parameter types of equals(Key) and the like in this type and its supertypes."""
+    if owner is None:
+        return set()
     bindings = ctx.name_resolver.bindings
-    return owner is not None and any(
-        method.name == "equals"
+    path = owner.partition("<")[0]
+    return {
+        reference_type_name(method.param_types[0], ctx, scope=current) or method.param_types[0]
+        for current in bindings.type_hierarchy(path)
+        if not (start_at_super and current == path)
+        for method in bindings.declared_classes[current].methods
+        if method.name == "equals"
         and len(method.param_types) == 1
         and method.param_types[0] not in {"Object", "java.lang.Object"}
-        for current in bindings.type_hierarchy(owner.partition("<")[0])
-        for method in bindings.declared_classes[current].methods
+    }
+
+
+def subclass_overloads_equals(owner: str | None, ctx: TranslationContext) -> bool:
+    """Does a subclass in this file add equals(Sub), which hides equals(Object) in Python?"""
+    declared = ctx.name_resolver.bindings.declared_classes
+    path = (owner or "").partition("<")[0]
+    return path in declared and any(
+        path in ctx.name_resolver.bindings.type_hierarchy(name) and equals_overloads(name, ctx)
+        for name in declared
+        if name != path
     )
+
+
+def reaches_equals_of_object(
+    argument: JavaNode, overloads: set[str], ctx: TranslationContext
+) -> bool | None:
+    """Does Java pass this argument to equals(Object) and not to an overload? None if unknown."""
+    name = resolved_reference_type(argument, ctx) or java_expression_type(argument, ctx)
+    if name is None:
+        return None
+    if name in {"Object", "java.lang.Object"}:
+        return True
+    declared = ctx.name_resolver.bindings.declared_classes
+    name = name.partition("<")[0]
+    accepted = {overload.partition("<")[0] for overload in overloads}
+    if name in accepted or accepted & set(ctx.name_resolver.bindings.type_hierarchy(name)):
+        return False
+    # Only a type from this file has known supertypes, and no JDK type extends a project type.
+    if accepted <= declared.keys() and (name in declared or name.startswith("java.")):
+        return True
+    return None
 
 
 def has_value_binding(receiver: JavaNode, ctx: TranslationContext) -> bool:

@@ -1223,4 +1223,7 @@ def _j2py_object_equals(
             parameters = list(inspect.signature(declared).parameters.values())
             if len(parameters) >= 2 and _accepts_object(parameters[1]):
                 return bool(declared(this, other))
+        elif "__module__" not in cls.__dict__ and cls is not object:
+            # A Java collection superclass is a Python list or dict, which compares contents.
+            return cls.__eq__(this, other) is True  # type: ignore[call-arg]  # unbound method
     return this is other
