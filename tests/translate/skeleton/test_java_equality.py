@@ -514,3 +514,22 @@ def test_project_class_called_object_is_not_java_object(before: str, inside: str
         " static class Item { public boolean equals(Object o) { return true; } } }"
     )
     assert "__eq__" not in result.source
+
+
+def test_record_with_its_own_equals_compares_fields_and_adds_a_warning() -> None:
+    result = translate_source_with_diagnostics(
+        """class Records {
+            record Entry(int n) {
+                public boolean equals(Object o) { return o instanceof Entry; }
+            }
+            record Plain(int n) { }
+            static boolean own(int a, int b) { return new Entry(a).equals(new Entry(b)); }
+            static boolean plain(int a, int b) { return new Plain(a).equals(new Plain(b)); }
+            static boolean same(Plain a, Plain b) { return a == b; }
+        }"""
+    )
+    records = assert_module_executes(result.source)["Records"]
+    assert (records.own(1, 1), records.plain(1, 1), records.plain(1, 2)) == (True, True, False)
+    assert records.same(records.Plain(1), records.Plain(1)) is False
+    reasons = [item.reason for item in result.diagnostics.warnings]
+    assert sum("equals of a record" in reason for reason in reasons) == 1

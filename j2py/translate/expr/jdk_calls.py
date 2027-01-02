@@ -849,6 +849,15 @@ def _translate_equals_call(
             declared = declares_method(
                 "equals", owner, 1, ctx, start_at_super=is_super, varargs=False
             )
+            record = ctx.name_resolver.bindings.declared_classes.get(
+                (owner or "").partition("<")[0]
+            )
+            if declared and record is not None and record.is_record:
+                # A dataclass compares its fields. j2py does not write the methods of a record.
+                ctx.diagnostics.warn(
+                    node, reason="equals of a record is not translated; verify the comparison"
+                )
+                return f"{_compared(receiver)} == {_compared(args)}"
             if is_super and declared is False and not _in_anonymous_class(node):
                 return f"self is {_compared(args)}"
             # Java asks the receiver. Python's == can ask a subclass on the right first.
