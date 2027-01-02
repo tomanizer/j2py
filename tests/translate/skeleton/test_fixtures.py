@@ -35,6 +35,7 @@ from tests.translate.skeleton.helpers import (
         ("LazyReads", 1.0),
         ("StreamSorted", 1.0),
         ("BooleanEmptiness", 1.0),
+        ("BooleanConversions", 1.0),
         ("MapUpdate", 1.0),
         ("StaticInitialization", 1.0),
         ("FinalFields", 1.0),

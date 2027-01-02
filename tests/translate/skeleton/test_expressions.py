@@ -8352,3 +8352,33 @@ def test_project_type_keeps_its_own_boolean_members() -> None:
     c = assert_module_executes(result.source)["C"]
     assert c.constant() == "yes"
     assert c.value(c.Boolean()) == "own"
+
+
+def test_boolean_value_of_and_parse_boolean() -> None:
+    result = translate_source_with_diagnostics(
+        """
+        public class BooleanCalls {
+            public boolean primitive(boolean value) { return Boolean.valueOf(value); }
+            public boolean boxed(Boolean value) { return Boolean.valueOf(value); }
+            public boolean text(String value) { return Boolean.valueOf(value); }
+            public boolean parse(String value) { return Boolean.parseBoolean(value); }
+            public boolean missing() { return Boolean.valueOf((String) null); }
+        }
+        """
+    )
+    subject = assert_module_executes(result.source)["BooleanCalls"]()
+    assert subject.primitive(True) is True
+    assert subject.primitive(False) is False
+    assert subject.boxed(True) is True
+    with pytest.raises((TypeError, AttributeError)):
+        subject.boxed(None)
+    for value, expected in [
+        ("TrUe", True),
+        ("false", False),
+        ("yes", False),
+        (" true ", False),
+        (None, False),
+    ]:
+        assert subject.text(value) is expected
+        assert subject.parse(value) is expected
+    assert subject.missing() is False

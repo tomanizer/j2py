@@ -73,7 +73,7 @@ def translate_known_static_method_invocation(
 ) -> str | None:
     receiver = _receiver_simple_name(raw_receiver)
     conversion = INTEGRAL_TEXT_FORMATS.get((f"java.lang.{receiver}", method_name))
-    if receiver in {"String", "Character"} or conversion is not None:
+    if receiver in {"String", "Character", "Boolean"} or conversion is not None:
         target = node.child_by_field("object")
         owner = resolved_reference_type(target, ctx) if target is not None else None
         if (owner or reference_type_name(raw_receiver, ctx)) != f"java.lang.{receiver}":
@@ -86,6 +86,17 @@ def translate_known_static_method_invocation(
         if spec == "c" and primitive == "char":
             return f"str({args[0]})"
         return _checked_read(node, "_j2py_int_text", [args[0], str(bits), repr(spec)], ctx)
+    if receiver == "Boolean" and method_name in {"valueOf", "parseBoolean"} and len(args) == 1:
+        argument_type = java_expression_type(arg_nodes[0], ctx) if arg_nodes else reference_arg_type
+        if method_name == "valueOf" and argument_type == "boolean":
+            return f"({args[0]})"
+        if (
+            method_name == "valueOf"
+            and (argument_type or "").removeprefix("java.lang.") == "Boolean"
+        ):
+            return _checked_read(node, "_j2py_unbox", args, ctx)
+        # Java accepts only the case-insensitive string "true"; null is false.
+        return f"(lambda v: v is not None and v.lower() == 'true')({args[0]})"
     if receiver == "String" and method_name == "valueOf" and len(args) == 1:
         argument_type = (
             resolved_reference_type(arg_nodes[0], ctx) if arg_nodes else reference_arg_type

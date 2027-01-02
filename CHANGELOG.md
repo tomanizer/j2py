@@ -24,6 +24,7 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   provider or writing files. Exit 1 flags changes and gaps for review (#932).
 
 ### Fixed
+- Translate Java Boolean.valueOf and Boolean.parseBoolean calls without undefined names (#1014).
 - Synthesized methods for enum constants now follow Java declaration order
   consistently across Python hash seeds (#979).
 - `equals` and `hashCode` of a translated class now decide Python's `==`,
