@@ -5,6 +5,7 @@ from __future__ import annotations
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.name_resolution import has_local_type_before
 from j2py.translate.node_utils import (
     ternary_expression_operands,
     type_parameter_names,
@@ -551,6 +552,8 @@ def _reference_in_declaration_scope(
             return reference_type_name(java_type, ctx, scope=scope.partition("<")[0])
     if is_type_parameter(node, java_type):
         return java_type
+    if has_local_type_before(node, java_type.partition("<")[0]):
+        return None  # A class declared in this method hides a member class.
     return reference_type_name(java_type, ctx)
 
 

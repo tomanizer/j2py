@@ -533,3 +533,44 @@ def test_record_with_its_own_equals_compares_fields_and_adds_a_warning() -> None
     assert records.same(records.Plain(1), records.Plain(1)) is False
     reasons = [item.reason for item in result.diagnostics.warnings]
     assert sum("equals of a record" in reason for reason in reasons) == 1
+
+
+def test_class_inside_a_method_hides_a_member_class() -> None:
+    result = translate_source_with_diagnostics(
+        """class Hiding {
+            static class Local {
+                @Override public boolean equals(Object o) { return true; }
+                @Override public int hashCode() { return 1; }
+            }
+            static boolean member(Object o) { class Local { } return o instanceof Local; }
+            static boolean own() {
+                class Local { } Object o = new Local(); return o instanceof Local;
+            }
+            static boolean equal() {
+                class Local { } Local a = new Local(); return a.equals(new Local());
+            }
+            static boolean overrides() {
+                class Local {
+                    @Override public boolean equals(Object o) { return true; }
+                    @Override public int hashCode() { return 1; }
+                }
+                Local a = new Local();
+                return a.equals(new Local()) && a != new Local();
+            }
+            static boolean itself(Object o) {
+                class Local {
+                    @Override public boolean equals(Object x) { return x instanceof Local; }
+                    @Override public int hashCode() { return 1; }
+                }
+                return new Local().equals(o) || !new Local().equals(new Local());
+            }
+            static boolean outside(Object o) { return o instanceof Local; }
+        }"""
+    )
+    hiding = assert_module_executes(result.source)["Hiding"]
+    assert hiding.member(hiding.Local()) is False
+    assert hiding.own() is True
+    assert hiding.equal() is False
+    assert hiding.overrides() is True
+    assert hiding.itself(hiding.Local()) is False
+    assert hiding.outside(hiding.Local()) is True

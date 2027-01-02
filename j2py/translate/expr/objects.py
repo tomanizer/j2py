@@ -29,7 +29,7 @@ from j2py.translate.java_types import (
     reference_type_name,
     resolved_reference_type,
 )
-from j2py.translate.name_resolution import enclosing_type_path
+from j2py.translate.name_resolution import enclosing_type_path, has_local_type_before
 from j2py.translate.node_utils import first_child_by_type, reindent_helper_lines, unwrap_parens
 from j2py.translate.rules.naming import translate_class_name, translate_method_name
 from j2py.translate.rules.types import java_default_value
@@ -112,7 +112,11 @@ def _translate_regular_object_creation(
     local_inner = _translate_local_inner_constructor(node, py_base_type, args, ctx)
     if local_inner is not None:
         return local_inner
-    nested = _translate_nested_constructor(node, base_type, py_base_type, args, ctx)
+    nested = (
+        None
+        if has_local_type_before(node, base_type)
+        else _translate_nested_constructor(node, base_type, py_base_type, args, ctx)
+    )
     if nested is not None:
         return nested
 
