@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from j2py.analyze.symbols import FileSymbols
 from j2py.config.loader import TranslationConfig
 from j2py.parse.java_ast import JavaNode, ParsedFile
+from j2py.translate.classes.class_order import superclasses_first, with_moved_types
 from j2py.translate.classes.environment import ClassTranslationEnvironment
 from j2py.translate.classes.facade import collect_file_class_static_methods, translate_class
 from j2py.translate.classes.fields import (
@@ -103,6 +104,7 @@ def translate_skeleton_with_diagnostics(
         wildcard_static_imports=wildcard_static_imports,
         declared_type_method_return_types=module_declared_type_method_return_types,
     )
+    file_name_bindings = with_moved_types(parsed.root, file_name_bindings)
     name_resolver = NameResolver(file_name_bindings)
     file_class_static_methods = collect_file_class_static_methods(parsed.root, cfg)
     file_class_static_instance_aliases = collect_file_class_static_instance_aliases(
@@ -134,6 +136,7 @@ def translate_skeleton_with_diagnostics(
     )
     class_blocks: list[list[str]] = []
     pending_docstring: list[str] | None = None
+    docstrings: dict[int, list[str] | None] = {}
     for class_node in parsed.root.named_children:
         if is_javadoc_comment(class_node):
             pending_docstring = _javadoc_docstring(class_node, cfg, indent="    ")
@@ -142,15 +145,22 @@ def translate_skeleton_with_diagnostics(
             if not is_comment(class_node):
                 pending_docstring = None
             continue
+        docstrings[class_node.node.id] = pending_docstring
+        pending_docstring = None
+    for class_node in superclasses_first(parsed.root, file_name_bindings):
         class_blocks.append(
             translate_class(
                 class_node,
                 cfg,
                 diagnostics,
-                env=class_env.with_overrides(docstring_lines=pending_docstring),
+                env=class_env.with_overrides(docstring_lines=docstrings[class_node.node.id]),
             )
         )
-        pending_docstring = None
+        moved_classes = {moved.path: moved.lines for moved in diagnostics.moved_classes}
+        class_blocks.extend(
+            moved_classes[path] for path in file_name_bindings.moved_types if path in moved_classes
+        )
+        diagnostics.moved_classes.clear()
 
     if sqlalchemy_entity_table_names:
         diagnostics.imports.need_line("from sqlalchemy.orm import DeclarativeBase")

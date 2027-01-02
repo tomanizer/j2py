@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from typing import Protocol
 
 from j2py_runtime import _j2py_utf16_compare
-
-if TYPE_CHECKING:
-    from com.example.Task import Task
 
 
 class Task(Protocol):

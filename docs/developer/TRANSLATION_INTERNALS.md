@@ -21,6 +21,7 @@ into the split modules below it.
 |---------------|------|
 | `classes/__init__.py` | Lazy package facade for class-level imports. |
 | `classes/facade.py` | Class-level facade implementation and routing. |
+| `classes/class_order.py` | Order of the classes in a file and nested classes written after their outermost class. |
 | `classes/members.py` | Class-body member traversal. |
 | `classes/methods.py` | Methods, constructors, parameters, and method body assembly. |
 | `classes/fields.py` | Field declarations, class/static fields, and field annotations. |
