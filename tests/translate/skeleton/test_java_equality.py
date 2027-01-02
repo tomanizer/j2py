@@ -483,3 +483,34 @@ def test_array_brackets_after_a_parameter_name_keep_the_array_type() -> None:
         "class Brackets { int go(int a[], String s[][]) { return a.length; } }"
     )
     assert "def go(self, a: list[int], s: list[list[str]]) -> int:" in result.source
+
+
+def test_inherited_method_called_ordinal_can_return_an_object() -> None:
+    result = translate_source_with_diagnostics(
+        f"""class Sizes {{ {_KEY}
+            static class Base {{ Key key = new Key(1); Key ordinal() {{ return key; }} }}
+            static class Sub extends Base {{
+                boolean same(Object o) {{ return this.ordinal() == o; }}
+                boolean either(boolean f, Sub o) {{
+                    return (f ? this.ordinal() : o.ordinal()) == o.ordinal();
+                }}
+                boolean other(Sub o) {{ return this.ordinal() == o.ordinal(); }}
+            }}
+        }}"""
+    )
+    sizes = assert_module_executes(result.source)["Sizes"]
+    sub = sizes.Sub()
+    assert (sub.same(sizes.Key(1)), sub.same(sub.key)) == (False, True)
+    assert (sub.either(True, sizes.Sub()), sub.either(False, sizes.Sub())) == (False, True)
+    assert (sub.other(sizes.Sub()), sub.other(sub)) == (False, True)
+
+
+@pytest.mark.parametrize(
+    ("before", "inside"), [("", "static class Object { }"), ("import com.acme.Object;", "")]
+)
+def test_project_class_called_object_is_not_java_object(before: str, inside: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"{before} class Shadow {{ {inside}"
+        " static class Item { public boolean equals(Object o) { return true; } } }"
+    )
+    assert "__eq__" not in result.source

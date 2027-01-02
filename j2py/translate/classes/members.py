@@ -650,7 +650,23 @@ def _overrides_object_method(member: JavaNode, name: str, parameters: tuple[str,
     if any(parameter.child_by_field("dimensions") for parameter in declared):
         return False  # equals(Object o[]) takes an array
     types = [parameter.child_by_field("type") for parameter in declared]
-    return tuple(t.text.removeprefix("java.lang.") for t in types if t is not None) == parameters
+    names = tuple(t.text.removeprefix("java.lang.") for t in types if t is not None)
+    if "Object" in names and any(t.text == "Object" for t in types if t is not None):
+        return names == parameters and not _replaces_java_object(member)
+    return names == parameters
+
+
+def _replaces_java_object(member: JavaNode) -> bool:
+    """Does the file declare or import its own class called Object?"""
+    root = member.node
+    while root.parent is not None:
+        root = root.parent
+    source = JavaNode(root, member.source)
+    declared = (node.child_by_field("name") for node in source.find_all(*TYPE_DECLARATION_NODES))
+    if any(name is not None and name.text == "Object" for name in declared):
+        return True
+    imports = (node.text.rstrip("; ") for node in source.find_all("import_declaration"))
+    return any(n.endswith(".Object") and not n.endswith("java.lang.Object") for n in imports)
 
 
 def static_instance_collision_python_names(

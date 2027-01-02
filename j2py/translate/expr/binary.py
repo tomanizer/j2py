@@ -29,7 +29,11 @@ from j2py.translate.java_types import (
     reference_type_name,
     resolved_reference_type,
 )
-from j2py.translate.node_utils import is_get_class_call, unwrap_parens
+from j2py.translate.node_utils import (
+    is_get_class_call,
+    ternary_expression_operands,
+    unwrap_parens,
+)
 from j2py.translate.rules.literals import java_string_literal_value
 from j2py.translate.rules.naming import translate_field_name
 from j2py.translate.rules.types import translate_type
@@ -386,7 +390,6 @@ _CHAR_JAVA_TYPES = {"char", "Character"}
 # Operators that are numeric in Java when applied to char operands.
 _CHAR_NUMERIC_OPERATORS = {"+", "-", "*", "%", "&", "|", "^", "<<", ">>"}
 _COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
-_INT_METHODS = {"charAt", "compareTo", "hashCode", "length", "ordinal", "size"}
 # The simple names of types whose values Python compares by content. See #1012 for collections.
 _VALUE_TYPES = {
     *("boolean", "byte", "char", "double", "float", "int", "long", "short"),
@@ -506,15 +509,12 @@ def _undeclared_operand_kind(side: JavaNode, resolved: str, ctx: TranslationCont
         "class_literal",
     }:
         return "value"
-    name = side.child_by_field("name") if side.type == "method_invocation" else None
-    if name is not None and name.text in _INT_METHODS:
-        return "value"
     declared = resolved or java_expression_type(side, ctx) or ""
     simple = java_type_simple_name(declared)
     if (
         declared.endswith("[]")
         or simple in _VALUE_TYPES
-        or _expression_py_type(side, ctx) in {"int", "float", "bool", "str"}
+        or (not declared and _has_python_value(side, ctx))
     ):
         return "value"
     bindings = ctx.name_resolver.bindings
@@ -529,6 +529,27 @@ def _undeclared_operand_kind(side: JavaNode, resolved: str, ctx: TranslationCont
         or declared in ctx.cfg.type_map
     )
     return "project" if from_project and not can_be_value else "unknown"
+
+
+def _has_python_value(side: JavaNode, ctx: TranslationContext) -> bool:
+    """Is this certainly a number or a string? A method name such as size() is only a guess."""
+    side = unwrap_parens(side)
+    if side.type == "ternary_expression":
+        branches = ternary_expression_operands(side)
+        return branches is not None and all(
+            _undeclared_operand_kind(branch, resolved_reference_type(branch, ctx) or "", ctx)
+            == "value"
+            for branch in map(unwrap_parens, branches[1:])
+        )
+    if side.type == "method_invocation":
+        receiver = side.child_by_field("object")
+        if receiver is None:
+            return False
+        owner = resolved_reference_type(receiver, ctx) or ""
+        known = owner.startswith("java.") or java_type_simple_name(owner) in _VALUE_TYPES
+        if not known and _expression_py_type(receiver, ctx) != "str":
+            return False
+    return _expression_py_type(side, ctx) in {"int", "float", "bool", "str"}
 
 
 def _translate_class_comparison(
