@@ -565,6 +565,11 @@ def _j2py_boxed_equals(target: object, value: object) -> bool:
         if math.isnan(target) or math.isnan(value):
             return math.isnan(target) and math.isnan(value)
         return target == value and math.copysign(1, target) == math.copysign(1, value)
+    if type(target) is list and type(value) is list:
+        return len(target) == len(value) and all(
+            left is right or (left is not None and _j2py_boxed_equals(left, right))
+            for left, right in zip(target, value, strict=True)
+        )
     if hasattr(type(target), "equals"):
         # Python's == would ask a subclass of the target first.
         return _j2py_object_equals(target, value)

@@ -1126,11 +1126,10 @@ def _translate_index_search(
         ctx.diagnostics.warn(
             node, reason="unknown receiver type; verify that it is text and not a list"
         )
-    if owner is not None and owner.rpartition(".")[2] != "String":
-        receiver = f"str({receiver})"
+    is_builder = owner is not None and owner.rpartition(".")[2] != "String"
     target, *start = arg_expressions
     is_code_point = java_expression_type(arg_nodes[0], ctx) in _CODE_POINT_TYPES
-    if is_code_point or (last and (start or owner is not None)):
+    if is_code_point or is_builder or (last and (start or owner is not None)):
         helper = "_j2py_last_index_of" if last else "_j2py_index_of"
         return _checked_read(node, helper, [receiver, target, *start], ctx)
     return f"{receiver}.{'rfind' if last else 'find'}({', '.join([target, *start])})"

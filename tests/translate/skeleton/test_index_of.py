@@ -92,6 +92,10 @@ class D {
     static int last(String s, int c) { return s.lastIndexOf(c); }
     static int before(String s, int c, int at) { return s.lastIndexOf(c, at); }
     static int boxed(String s, Integer c) { return s.indexOf(c) * 10 + s.lastIndexOf(c); }
+    static List<List<Object>> nested() {
+        return new ArrayList<>(Arrays.asList(
+            Arrays.asList(1), Arrays.asList(1, null), Arrays.asList(0.0)));
+    }
     static int[] one = {1};
     static List<int[]> arrays() { return new ArrayList<>(Arrays.asList(new int[] {2}, one)); }
     static int find(int[] a) { return arrays().indexOf(a) * 10 + arrays().lastIndexOf(a); }
@@ -105,6 +109,12 @@ class D {
     [
         ('"\\uD83D\\uDE00a".lastIndexOf("a")', 2),
         ("\"\\uD83D\\uDE00a\".lastIndexOf('a')", 2),
+        ("nested().indexOf(Arrays.asList(true, null))", -1),
+        ("nested().indexOf(Arrays.asList(1, null))", 1),
+        ("nested().lastIndexOf(Arrays.asList(1))", 0),
+        ("nested().indexOf(Arrays.asList(-0.0))", -1),
+        ('new StringBuilder("\\uD83D\\uDE00a").indexOf("a")', 2),
+        ('new StringBuilder("abca").indexOf("a", 1)', 3),
         ("find(one)", 11),
         ("find(new int[] {1})", -11),
         ("arrays().indexOf(new int[] {1})", -1),
@@ -182,3 +192,15 @@ def test_last_index_of_rejects_a_null_start(target: str) -> None:
     assert c.go("abca", 2) == 0
     with pytest.raises(AttributeError):
         c.go("abca", None)
+
+
+@pytest.mark.parametrize("name", ["StringBuilder", "StringBuffer"])
+@pytest.mark.parametrize(
+    "call", ['indexOf("a")', 'indexOf("a", 1)', 'lastIndexOf("a")', 'lastIndexOf("a", 1)']
+)
+def test_index_of_a_null_text_builder_fails_as_in_java(name: str, call: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"class C {{ static int go({name} text) {{ return text.{call}; }} }}"
+    )
+    with pytest.raises(AttributeError):
+        assert_module_executes(result.source)["C"].go(None)
