@@ -91,6 +91,7 @@ class FileNameBindings:
     wildcard_packages: frozenset[str] = frozenset()
     compilation_unit_types: set[str] = field(default_factory=set)
     compared_class_literals: frozenset[str] = frozenset()
+    runtime_helper_conflicts: frozenset[str] = frozenset()
     file_type_paths: dict[str, str] = field(default_factory=dict)
     concrete_type_paths: dict[str, str] = field(default_factory=dict)
     declared_classes: dict[str, ClassSymbol] = field(default_factory=dict)
@@ -419,6 +420,15 @@ def build_file_name_bindings(
     concrete_type_paths, type_parameters, interface_names, literals = _file_declaration_index(
         parsed.root
     )
+    # An assignment anywhere in a Python function makes its name local, even
+    # before the corresponding Java declaration enters scope.
+    helper_conflicts: frozenset[str] = frozenset()
+    if b"_j2py" in parsed.source.lower():
+        helper_conflicts = frozenset(
+            translate_field_name(node.text, snake_case=cfg.snake_case_fields)
+            for node in parsed.root.find_all("identifier")
+            if node.text.lower().startswith("_j2py")
+        )
     java_type_imports: dict[str, str] = {}
     return FileNameBindings(
         package_name=symbols.package,
@@ -435,6 +445,7 @@ def build_file_name_bindings(
         file_type_paths=file_type_paths,
         concrete_type_paths=concrete_type_paths,
         compared_class_literals=literals,
+        runtime_helper_conflicts=helper_conflicts,
         type_parameters=type_parameters,
         interface_names=interface_names,
         declared_classes=declared_classes,

@@ -96,6 +96,7 @@ __all__ = [
     "_j2py_string_from_value",
     "_j2py_string_hash",
     "_j2py_string_join",
+    "_j2py_print",
     "_j2py_string_value",
     "_j2py_to_string",
     "bean",
@@ -876,6 +877,11 @@ def _j2py_to_string(value: object, *, null_error: type[Exception] = AttributeErr
     if isinstance(value, bool):
         return "true" if value else "false"
     return str(value)
+
+
+def _j2py_print(value: object, *, end: str = "\n") -> None:
+    """Print Java null and boolean text without treating every list of strings as char[]."""
+    print("null" if value is None else _j2py_to_string(value), end=end)
 
 
 def _j2py_string_value(value: Any, *, array_as_object: bool = False) -> str:

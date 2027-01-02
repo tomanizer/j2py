@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol
 
-from j2py_runtime import _j2py_utf16_compare
+from j2py_runtime import _j2py_print, _j2py_utf16_compare
 
 if TYPE_CHECKING:
     from com.example.Task import Task
@@ -33,12 +33,12 @@ class OuterThisCapture:
         class _J2pyAnonymous1(Task):
             # @Override
             def run(self) -> None:
-                print(_outer_self.name)
+                _j2py_print(_outer_self.name)
                 _outer_self.process()
         return _J2pyAnonymous1()
 
     def process(self) -> None:
-        print(self.name)
+        _j2py_print(self.name)
 
     def create_inner(self) -> OuterThisCapture.InnerTask:
         return self.InnerTask(self)

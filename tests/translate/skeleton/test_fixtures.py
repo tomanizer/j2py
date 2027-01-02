@@ -20,6 +20,7 @@ from tests.translate.skeleton.helpers import (
     ("fixture_name", "expected_coverage"),
     [
         ("HelloWorld", 1.0),
+        ("PrintValues", 1.0),
         ("StreamFilters", 1.0),
         ("Fields", 1.0),
         ("ValueSemantics", 1.0),
