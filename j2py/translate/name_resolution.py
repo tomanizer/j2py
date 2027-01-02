@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
 from j2py.config.default import EXCEPTION_MAP
@@ -115,25 +115,58 @@ class FileNameBindings:
                 continue
             seen.add(current)
             yield current
-            pending.extend(self.interface_names.get(current, ()))
-            if declaration.superclass:
-                pending.append(declaration.superclass.partition("<")[0])
+            pending.extend(path for path in self._supertype_paths(current) if path)
+
+    def _supertype_paths(self, owner: str) -> list[str | None]:
+        """Find the direct supertypes of a declared type; None stands for another file."""
+        names = list(self.interface_names.get(owner, ()))
+        if superclass := self.declared_classes[owner].superclass:
+            names.append(superclass.partition("<")[0])
+        # The header of a class belongs to the scope around it.
+        scope = owner.rpartition(".")[0]
+        return [self.resolve_type(name, scope) for name in names]
+
+    def resolve_type(self, name: str, scope: str) -> str | None:
+        """Find the class of this file that a Java type name means inside ``scope``.
+
+        ``scope`` is the path of the type around the name. Java looks for the first
+        segment in that type and its supertypes, then in each type further out.
+        """
+        first, *rest = (translate_class_name(part.strip()) for part in name.split("."))
+        path: str | None = None
+        while scope and path is None:
+            path = self._member_type(scope, first)
+            scope = scope.rpartition(".")[0]
+        if path is None and first in self.declared_classes:
+            path = first
+        for segment in rest:
+            path = self._member_type(path, segment) if path else None
+        return path
+
+    def seen_from(self, scope: str) -> FileNameBindings:
+        """Return the bindings with the simple type names as Java sees them in ``scope``.
+
+        Two nested classes can share a name. The file as a whole has no path for that
+        name, but each class that uses it does.
+        """
+        if scope not in self.declared_classes:
+            return self
+        paths = dict(self.file_type_paths)
+        for name in {path.rpartition(".")[2] for path in self.declared_classes if "." in path}:
+            path = self.resolve_type(name, scope)
+            if path is not None and "." in path:
+                paths[name] = path
+            elif path is not None:
+                paths.pop(name, None)  # A top-level class needs no path.
+        return self if paths == self.file_type_paths else replace(self, file_type_paths=paths)
+
+    def _member_type(self, owner: str, name: str) -> str | None:
+        paths = (f"{current}.{name}" for current in self.type_hierarchy(owner))
+        return next((path for path in paths if path in self.declared_classes), None)
 
     def missing_supertype(self, owner: str) -> bool:
         """Is part of this type's hierarchy declared outside the file?"""
-        if self.file_type_paths.get(owner, owner) not in self.declared_classes:
-            return True
-        for current in self.type_hierarchy(owner):
-            declaration = self.declared_classes[current]
-            parents = list(self.interface_names.get(current, ()))
-            if declaration.superclass:
-                parents.append(declaration.superclass.partition("<")[0])
-            if any(
-                self.file_type_paths.get(parent, parent) not in self.declared_classes
-                for parent in parents
-            ):
-                return True
-        return False
+        return any(None in self._supertype_paths(current) for current in self.type_hierarchy(owner))
 
     def lexical_field(self, containing: str, name: str) -> tuple[str, FieldSymbol, bool] | None:
         """Return the declaring type, field and whether it needs an enclosing instance."""
@@ -637,6 +670,16 @@ _TYPE_DECLARATION_NODES = frozenset(
     }
 )
 _NON_CLASS_DECLARATION_NODES = frozenset({"interface_declaration", "annotation_type_declaration"})
+
+
+def file_type_path(node: JavaNode, name: str, bindings: FileNameBindings) -> str | None:
+    """Return the path of the class of this file that a type name means at the node."""
+    if has_local_type_before(node, name.partition(".")[0]):
+        return None
+    scope = enclosing_type_path(node)
+    if node.type in _TYPE_DECLARATION_NODES:
+        scope = scope.rpartition(".")[0]  # The header belongs to the scope around it.
+    return bindings.resolve_type(name, scope)
 
 
 def has_local_type_before(node: JavaNode, name: str) -> bool:

@@ -19,6 +19,7 @@ from j2py.translate.classes.interfaces import interface_type_var_plan
 from j2py.translate.classes.members import (
     collect_file_class_declarations,
     collect_file_class_static_instance_aliases,
+    superclasses_first,
 )
 from j2py.translate.classes.methods import collect_declared_type_method_return_types
 from j2py.translate.classes.model import TYPE_DECLARATION_NODES
@@ -134,6 +135,7 @@ def translate_skeleton_with_diagnostics(
     )
     class_blocks: list[list[str]] = []
     pending_docstring: list[str] | None = None
+    docstrings: dict[int, list[str] | None] = {}
     for class_node in parsed.root.named_children:
         if is_javadoc_comment(class_node):
             pending_docstring = _javadoc_docstring(class_node, cfg, indent="    ")
@@ -142,15 +144,17 @@ def translate_skeleton_with_diagnostics(
             if not is_comment(class_node):
                 pending_docstring = None
             continue
+        docstrings[class_node.node.id] = pending_docstring
+        pending_docstring = None
+    for class_node in superclasses_first(parsed.root, file_name_bindings):
         class_blocks.append(
             translate_class(
                 class_node,
                 cfg,
                 diagnostics,
-                env=class_env.with_overrides(docstring_lines=pending_docstring),
+                env=class_env.with_overrides(docstring_lines=docstrings[class_node.node.id]),
             )
         )
-        pending_docstring = None
 
     if sqlalchemy_entity_table_names:
         diagnostics.imports.need_line("from sqlalchemy.orm import DeclarativeBase")

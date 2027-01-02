@@ -459,10 +459,12 @@ def reference_type_name(
     if element is not None:
         resolved = reference_type_name(element, ctx, scope=scope)
         return f"{resolved}[]" if resolved else None
-    if "." in name:
-        return name
     bindings = ctx.name_resolver.bindings
     owner = scope or ctx.containing_class_name
+    if "." in name:
+        if owner and owner not in bindings.declared_classes:
+            owner = bindings.file_type_paths.get(owner, owner)
+        return bindings.resolve_type(name, owner or "") or name
     if owner:
         if owner not in bindings.declared_classes:
             owner = bindings.file_type_paths.get(owner, owner)

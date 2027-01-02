@@ -24,6 +24,11 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   provider or writing files. Exit 1 flags changes and gaps for review (#932).
 
 ### Fixed
+- Names of classes in the same file follow Java's scoping rules. Before,
+  `extends Other.Base` could silently inherit from a different `Base`, and two
+  nested classes with the same name could raise `NameError`. A superclass is
+  written before its subclass. If Python cannot reach the superclass at that
+  point, j2py reports the class as unhandled (#1008, #1009, #1010).
 - Synthesized methods for enum constants now follow Java declaration order
   consistently across Python hash seeds (#979).
 - `equals` and `hashCode` of a translated class now decide Python's `==`,

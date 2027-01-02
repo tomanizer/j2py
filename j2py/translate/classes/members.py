@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 
 from tree_sitter import Node
 
@@ -18,9 +18,11 @@ from j2py.translate.comments import (
 from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
 from j2py.translate.name_resolution import (
     _TYPE_DECLARATION_NODES,
+    FileNameBindings,
     NameResolver,
     NameScope,
     enclosing_type_path,
+    file_type_path,
 )
 from j2py.translate.node_utils import direct_children_by_type, first_child_by_type
 from j2py.translate.rules.naming import translate_class_name, translate_method_name
@@ -419,7 +421,7 @@ def base_suffix(
     if superclass is not None:
         type_node = _superclass_type_node(superclass)
         if type_node is not None:
-            add_base(_superclass_binding(type_node.text, diagnostics, cfg, resolver, scope))
+            add_base(_superclass_binding(node, type_node.text, diagnostics, cfg, resolver, scope))
     for base in extra_bases or []:
         add_base(base)
     if "abstract" in _modifiers(node):
@@ -430,6 +432,7 @@ def base_suffix(
 
 
 def _superclass_binding(
+    node: JavaNode,
     raw_name: str,
     diagnostics: TranslationDiagnostics | None,
     cfg: TranslationConfig | None,
@@ -459,6 +462,22 @@ def _superclass_binding(
         return configured
     if resolver is None or scope is None:
         return translate_class_name(simple)
+    if path := file_type_path(node, raw_name, resolver.bindings):
+        reference = _header_reference(node, path, resolver.bindings)
+        if reference is None and diagnostics is not None:
+            diagnostics.record(
+                node,
+                supported=False,
+                reason=f"superclass {path} does not exist yet when Python creates this class",
+            )
+        return reference or path
+    head, _, rest = raw_name.partition(".")
+    if rest and head[:1].isupper():
+        owner = resolver.resolve_identifier(head, scope)
+        if owner.is_type_reference:
+            if diagnostics is not None and owner.import_line:
+                diagnostics.imports.need_line(owner.import_line)
+            return ".".join([owner.python_name, *map(translate_class_name, rest.split("."))])
     py_name = translate_class_name(simple)
     # A superclass declared in the same compilation unit shares the Python module, so it
     # needs no import. Check this before the resolver, whose same-package fallback would
@@ -471,6 +490,77 @@ def _superclass_binding(
     if diagnostics is not None and resolved.import_line:
         diagnostics.imports.need_line(resolved.import_line)
     return resolved.python_name
+
+
+def _header_reference(node: JavaNode, path: str, bindings: FileNameBindings) -> str | None:
+    """Return the name that reaches a class of this file in the header of another one.
+
+    Python runs a class body from top to bottom. The header sees the finished classes
+    of the module and of the body directly around it, but no other enclosing class.
+    """
+    outermost = node
+    parent = node.node.parent
+    while parent is not None:
+        if parent.type in {"block", "constructor_body", "switch_block_statement_group"}:
+            return path  # A method runs when all classes of the module exist.
+        if parent.type in TYPE_DECLARATION_NODES:
+            outermost = JavaNode(parent, node.source)
+        parent = parent.parent
+    scope = enclosing_type_path(node).rpartition(".")[0]
+    if scope and path.startswith(f"{scope}."):
+        local = path.removeprefix(f"{scope}.")
+        return local if _written_before(node, local.partition(".")[0], bindings) else None
+    return path if _written_before(outermost, path.partition(".")[0], bindings) else None
+
+
+def _written_before(node: JavaNode, name: str, bindings: FileNameBindings) -> bool:
+    if node.node.parent is None:
+        return False
+    for declaration in superclasses_first(JavaNode(node.node.parent, node.source), bindings):
+        if declaration.node == node.node:
+            return False
+        if _python_type_name(declaration) == name:
+            return True
+    return False
+
+
+def superclasses_first(parent: JavaNode, bindings: FileNameBindings) -> list[JavaNode]:
+    """Return the types of one scope in Java order, but each superclass before its subclass."""
+    declarations = [
+        child for child in parent.named_children if child.type in TYPE_DECLARATION_NODES
+    ]
+    by_name = {_python_type_name(declaration): declaration for declaration in declarations}
+    ordered: list[JavaNode] = []
+    visited: set[str] = set()
+
+    def visit(name: str) -> None:
+        if name in visited:
+            return
+        visited.add(name)
+        for needed in _superclass_scopes(by_name[name], bindings):
+            if needed in by_name:
+                visit(needed)
+        ordered.append(by_name[name])
+
+    for name in by_name:
+        visit(name)
+    return ordered
+
+
+def _superclass_scopes(declaration: JavaNode, bindings: FileNameBindings) -> Iterator[str]:
+    """Name the types of the same scope that hold a superclass used in this declaration."""
+    scope = enclosing_type_path(declaration).rpartition(".")[0]
+    prefix = f"{scope}." if scope else ""
+    for inner in iter_type_declarations(declaration):
+        superclass = inner.child_by_field("superclass")
+        type_node = _superclass_type_node(superclass) if superclass is not None else None
+        path = file_type_path(inner, type_node.text, bindings) if type_node is not None else None
+        if path and path.startswith(prefix):
+            yield path.removeprefix(prefix).partition(".")[0]
+
+
+def _python_type_name(declaration: JavaNode) -> str:
+    return translate_class_name(type_name_of(node=declaration) or "")
 
 
 STATIC_INSTANCE_STATIC_SUFFIX = "_static"
@@ -778,7 +868,9 @@ def collect_file_class_static_methods(
             py_name = translate_class_name(name_node.text)
             body = node.child_by_field("body")
             members = _method_and_constructor_members(body)
-            result[py_name] = member_static_method_names(members, cfg)
+            names = member_static_method_names(members, cfg)
+            result[py_name] = names
+            result[enclosing_type_path(node)] = names
     return result
 
 
@@ -800,6 +892,7 @@ def collect_file_class_static_instance_aliases(
             aliases = static_instance_collision_static_aliases(members, cfg)
             if aliases:
                 result[py_name] = aliases
+                result[enclosing_type_path(node)] = aliases
     return result
 
 
@@ -813,6 +906,7 @@ def collect_file_class_declarations(root: JavaNode) -> dict[str, JavaNode]:
             if name_node is None:
                 continue
             result[translate_class_name(name_node.text)] = node
+            result[enclosing_type_path(node)] = node
     return result
 
 
@@ -851,6 +945,7 @@ def _inherited_from_file_superclasses(
     file_class_static_methods: dict[str, set[str]],
     file_class_static_instance_aliases: dict[str, dict[str, str]],
     file_class_declarations: dict[str, JavaNode],
+    bindings: FileNameBindings,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Collect inherited static dispatch and collision aliases across ``extends``."""
     dispatch: dict[str, str] = {}
@@ -858,11 +953,8 @@ def _inherited_from_file_superclasses(
     current: JavaNode | None = node
     seen: set[str] = set()
     while current is not None:
-        super_simple = superclass_simple_name(current)
-        if super_simple is None:
-            break
-        super_py = translate_class_name(super_simple)
-        if super_py in seen:
+        super_py = _superclass_key(current, bindings if _same_file(current, node) else None)
+        if super_py is None or super_py in seen:
             break
         seen.add(super_py)
         for method in file_class_static_methods.get(super_py, set()):
@@ -874,14 +966,18 @@ def _inherited_from_file_superclasses(
     return dispatch, aliases
 
 
-def superclass_simple_name(node: JavaNode) -> str | None:
+def _superclass_key(node: JavaNode, bindings: FileNameBindings | None) -> str | None:
+    """Return the path of the superclass, or its simple name if another file declares it."""
     superclass = node.child_by_field("superclass")
-    if superclass is None:
-        return None
-    type_node = _superclass_type_node(superclass)
+    type_node = _superclass_type_node(superclass) if superclass is not None else None
     if type_node is None:
         return None
-    return type_node.text.rsplit(".", 1)[-1]
+    path = file_type_path(node, type_node.text, bindings) if bindings is not None else None
+    return path or translate_class_name(type_node.text.rsplit(".", 1)[-1])
+
+
+def _same_file(node: JavaNode, other: JavaNode) -> bool:
+    return node.source is other.source or node.source == other.source
 
 
 def inherited_static_dispatch(
@@ -890,6 +986,7 @@ def inherited_static_dispatch(
     file_class_static_instance_aliases: dict[str, dict[str, str]],
     file_class_declarations: dict[str, JavaNode],
     cfg: TranslationConfig,
+    bindings: FileNameBindings,
 ) -> dict[str, str]:
     del cfg
     dispatch, _ = _inherited_from_file_superclasses(
@@ -897,6 +994,7 @@ def inherited_static_dispatch(
         file_class_static_methods,
         file_class_static_instance_aliases,
         file_class_declarations,
+        bindings,
     )
     return dispatch
 
@@ -906,6 +1004,7 @@ def inherited_static_instance_static_aliases(
     file_class_static_instance_aliases: dict[str, dict[str, str]],
     file_class_declarations: dict[str, JavaNode],
     cfg: TranslationConfig,
+    bindings: FileNameBindings,
 ) -> dict[str, str]:
     del cfg
     _, aliases = _inherited_from_file_superclasses(
@@ -913,6 +1012,7 @@ def inherited_static_instance_static_aliases(
         {},
         file_class_static_instance_aliases,
         file_class_declarations,
+        bindings,
     )
     return aliases
 
@@ -921,6 +1021,7 @@ def inherited_static_instance_zero_arg_names(
     node: JavaNode,
     file_class_declarations: dict[str, JavaNode],
     cfg: TranslationConfig,
+    bindings: FileNameBindings,
 ) -> tuple[frozenset[str], frozenset[str]]:
     """Collect inherited zero-argument collision metadata across ``extends``."""
     instance_zero: set[str] = set()
@@ -928,11 +1029,8 @@ def inherited_static_instance_zero_arg_names(
     current: JavaNode | None = node
     seen: set[str] = set()
     while current is not None:
-        super_simple = superclass_simple_name(current)
-        if super_simple is None:
-            break
-        super_py = translate_class_name(super_simple)
-        if super_py in seen:
+        super_py = _superclass_key(current, bindings if _same_file(current, node) else None)
+        if super_py is None or super_py in seen:
             break
         seen.add(super_py)
         parent_node = file_class_declarations.get(super_py)

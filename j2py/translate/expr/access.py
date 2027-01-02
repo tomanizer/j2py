@@ -29,6 +29,7 @@ from j2py.translate.member_resolution import (
 from j2py.translate.name_resolution import (
     NameScope,
     enclosing_type_path,
+    file_type_path,
     has_local_type_before,
     scope_from_context,
 )
@@ -197,7 +198,12 @@ def _translate_field_access(node: JavaNode, ctx: TranslationContext) -> str:
         children[-1].text,
         snake_case=ctx.cfg.snake_case_fields,
     )
-    if children[-1].text == "length":
+    name = children[-1].text
+    if all(part[:1].isupper() for part in (*children[0].text.split("."), name)) and (
+        not name.isupper()
+    ):
+        field_name = translate_class_name(name)  # Maps.Entry is a class, not a field.
+    if name == "length":
         owner = java_expression_type(children[0], ctx)
         if owner and java_type_strip_one_array_dimension(owner) is not None:
             return _checked_read(node, "_j2py_array_length", [target], ctx)
@@ -471,7 +477,7 @@ def _translate_static_field_access(node: JavaNode, ctx: TranslationContext) -> s
     if receiver == "Math" and field == "E":
         ctx.diagnostics.imports.need_math()
         return "math.e"
-    qualified_owner = ctx.name_resolver.bindings.file_type_paths.get(receiver)
+    qualified_owner = file_type_path(node, children[0].text, ctx.name_resolver.bindings)
     if qualified_owner is not None and ctx.in_method:
         py_field = translate_field_name(field, snake_case=ctx.cfg.snake_case_fields)
         return f"{qualified_owner}.{py_field}"
@@ -584,7 +590,10 @@ def _translate_cast_expression(node: JavaNode, ctx: TranslationContext) -> str:
 
 def _runtime_safe_cast_target(type_node: JavaNode, py_type: str, ctx: TranslationContext) -> str:
     if "[" not in py_type:
-        return py_type
+        path = None
+        if type_node.type in {"type_identifier", "scoped_type_identifier"}:
+            path = file_type_path(type_node, type_node.text, ctx.name_resolver.bindings)
+        return path or py_type
     if py_type.startswith("object["):
         # A generic interface such as Comparable<T> can erase to the unsubscriptable object.
         return "object"

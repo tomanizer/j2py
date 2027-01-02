@@ -29,7 +29,11 @@ from j2py.translate.java_types import (
     reference_type_name,
     resolved_reference_type,
 )
-from j2py.translate.name_resolution import enclosing_type_path, has_local_type_before
+from j2py.translate.name_resolution import (
+    enclosing_type_path,
+    file_type_path,
+    has_local_type_before,
+)
 from j2py.translate.node_utils import first_child_by_type, reindent_helper_lines, unwrap_parens
 from j2py.translate.rules.naming import translate_class_name, translate_method_name
 from j2py.translate.rules.types import java_default_value
@@ -491,7 +495,9 @@ def _translate_anonymous_class(
     helper_id = len(ctx.pending_local_helpers) + 1
     helper_name = f"_J2pyAnonymous{helper_id}"
     base_name = translate_class_name(base_type)
-    bound_base_name = bind_annotation_type_names(base_name, ctx)
+    bound_base_name = file_type_path(
+        node, base_type, ctx.name_resolver.bindings
+    ) or bind_annotation_type_names(base_name, ctx)
     base_clause = "" if bound_base_name in {"Comparator", "Object"} else f"({bound_base_name})"
     declared_base = ctx.name_resolver.bindings.declared_classes.get(bound_base_name)
     if (

@@ -10,7 +10,7 @@ from j2py.analyze.symbols import MethodSymbol, parse_method
 from j2py.config.loader import TranslationConfig
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
-from j2py.translate.name_resolution import enclosing_type_path
+from j2py.translate.name_resolution import FileNameBindings, enclosing_type_path, file_type_path
 from j2py.translate.overload import erase_py_type
 from j2py.translate.rules.naming import translate_class_name, translate_field_name
 from j2py.translate.rules.types import _split_type_params, translate_type
@@ -354,8 +354,8 @@ def inherited_method(
         bodies += [enum_body] if enum_body is not None else []
     declared = [parse_method(method) for group in bodies for method in _declared_methods(group)]
     found = [method for method in declared if method is not None and method.name == member]
-    supertypes = _supertype_names(body)
-    for supertype in supertypes:
+    supertypes = _supertype_paths(body, bindings)
+    for supertype in filter(None, supertypes):
         for owner in bindings.type_hierarchy(supertype):
             found += [
                 method
@@ -368,7 +368,7 @@ def inherited_method(
         member in _FINAL_OBJECT_METHODS
         or member in bindings.static_method_imports
         or ctx.wildcard_static_imports
-        or not any(bindings.missing_supertype(supertype) for supertype in supertypes)
+        or not any(path is None or bindings.missing_supertype(path) for path in supertypes)
         or _outer_type_has_method(body, member, ctx)
     ):
         return None
@@ -414,8 +414,8 @@ def _enclosing_type_body(node: JavaNode) -> JavaNode | None:
     return None
 
 
-def _supertype_names(body: JavaNode) -> list[str]:
-    """Return the direct supertypes of a declaration or an anonymous class."""
+def _supertype_paths(body: JavaNode, bindings: FileNameBindings) -> list[str | None]:
+    """Find the direct supertypes of a type body; None stands for another file."""
     if body.node.parent is None:
         return []
     declaration = JavaNode(body.node.parent, body.source)
@@ -424,9 +424,10 @@ def _supertype_names(body: JavaNode) -> list[str]:
         return [enclosing_type_path(declaration)]
     if declaration.type == "object_creation_expression":
         created = declaration.child_by_field("type")
-        return [created.text.partition("<")[0]] if created is not None else []
+        names = [created.text] if created is not None else []
+        return [file_type_path(body, name.partition("<")[0], bindings) for name in names]
     return [
-        supertype.text.partition("<")[0]
+        file_type_path(declaration, supertype.text.partition("<")[0], bindings)
         for clause in declaration.named_children
         if clause.type in {"superclass", "super_interfaces", "extends_interfaces"}
         for group in ([clause] if clause.type == "superclass" else clause.named_children)
@@ -445,7 +446,7 @@ def _outer_type_has_method(body: JavaNode, member: str, ctx: TranslationContext)
             for method in _declared_methods(outer)
         ) or any(
             symbol.name == member and not symbol.is_private
-            for supertype in _supertype_names(outer)
+            for supertype in filter(None, _supertype_paths(outer, bindings))
             for owner in bindings.type_hierarchy(supertype)
             for symbol in bindings.declared_classes[owner].methods
         ):

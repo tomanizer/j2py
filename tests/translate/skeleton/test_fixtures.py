@@ -21,6 +21,7 @@ from tests.translate.skeleton.helpers import (
     [
         ("HelloWorld", 1.0),
         ("InheritedCalls", 1.0),
+        ("TypeScope", 1.0),
         ("StreamFilters", 1.0),
         ("Fields", 1.0),
         ("ValueSemantics", 1.0),

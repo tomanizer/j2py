@@ -77,7 +77,7 @@ from j2py.translate.framework_dispatch import (
     transactional_annotation_comment_lines,
 )
 from j2py.translate.member_resolution import JavaMemberBinding, JavaOverloadCallTarget
-from j2py.translate.name_resolution import NameResolver, NameScope
+from j2py.translate.name_resolution import NameResolver, NameScope, enclosing_type_path
 from j2py.translate.node_utils import class_body_needs_pass
 from j2py.translate.rules.naming import translate_class_name
 from j2py.translate.stmt.facade import (
@@ -198,6 +198,9 @@ def translate_class(
     **legacy_env_kwargs: object,
 ) -> list[str]:
     env = _translation_env(env, legacy_env_kwargs)
+    bindings = env.name_resolver.bindings.seen_from(enclosing_type_path(node))
+    if bindings is not env.name_resolver.bindings:
+        env = env.with_overrides(name_resolver=NameResolver(bindings))
     resolver = env.name_resolver
     if node.type == "interface_declaration":
         from j2py.translate.classes.interfaces import translate_interface
@@ -657,12 +660,14 @@ def _class_dispatch_context(
         merged_static_instance_aliases,
         merged_class_declarations,
         cfg,
+        env.name_resolver.bindings,
     )
     own_instance_zero, own_static_zero = static_instance_collision_zero_arg_names(members, cfg)
     inherited_instance_zero, inherited_static_zero = inherited_static_instance_zero_arg_names(
         node,
         merged_class_declarations,
         cfg,
+        env.name_resolver.bindings,
     )
     enclosing_dispatch = dict(env.enclosing_static_dispatch)
     enclosing_dispatch.update(
@@ -672,6 +677,7 @@ def _class_dispatch_context(
             merged_static_instance_aliases,
             merged_class_declarations,
             cfg,
+            env.name_resolver.bindings,
         ),
     )
     nested_enclosing_dispatch = enclosing_static_dispatch_for_nested_types(
