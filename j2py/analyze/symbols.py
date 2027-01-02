@@ -28,6 +28,7 @@ class MethodSymbol:
     throws: list[str] = field(default_factory=list)
     line: int = 0
     is_varargs: bool = False
+    is_private: bool = False
 
 
 @dataclass
@@ -150,7 +151,7 @@ def _parse_class(node: JavaNode, package: str) -> ClassSymbol | None:
                     "constructor_declaration",
                     "compact_constructor_declaration",
                 ):
-                    m = _parse_method(child)
+                    m = parse_method(child)
                     if m:
                         methods.append(m)
                 elif child.type in _NESTED_DECLARATION_TYPES:
@@ -162,7 +163,7 @@ def _parse_class(node: JavaNode, package: str) -> ClassSymbol | None:
             if child.type == "field_declaration":
                 fields.extend(_parse_fields(child))
             elif child.type in ("method_declaration", "constructor_declaration"):
-                m = _parse_method(child)
+                m = parse_method(child)
                 if m:
                     methods.append(m)
             elif child.type in _NESTED_DECLARATION_TYPES:
@@ -243,7 +244,7 @@ def _parse_fields(node: JavaNode) -> list[FieldSymbol]:
     return result
 
 
-def _parse_method(node: JavaNode) -> MethodSymbol | None:
+def parse_method(node: JavaNode) -> MethodSymbol | None:
     name_node = node.child_by_field("name")
     if not name_node:
         return None
@@ -251,7 +252,7 @@ def _parse_method(node: JavaNode) -> MethodSymbol | None:
     type_node = node.child_by_field("type")
     return_type = type_node.text if type_node else "void"
 
-    modifiers_text = {c.text for c in node.children_by_type("modifiers")}
+    modifiers_text = {m.type for c in node.children_by_type("modifiers") for m in c.children}
 
     param_types: list[str] = []
     param_names: list[str] = []
@@ -281,4 +282,5 @@ def _parse_method(node: JavaNode) -> MethodSymbol | None:
         throws=throws,
         line=node.location.line,
         is_varargs=bool(params_node and params_node.children_by_type("spread_parameter")),
+        is_private="private" in modifiers_text,
     )

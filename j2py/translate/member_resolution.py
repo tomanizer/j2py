@@ -6,13 +6,16 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from j2py.analyze.symbols import MethodSymbol, parse_method
 from j2py.config.loader import TranslationConfig
+from j2py.parse.java_ast import JavaNode
+from j2py.translate.comments import is_comment
+from j2py.translate.name_resolution import enclosing_type_path
 from j2py.translate.overload import erase_py_type
 from j2py.translate.rules.naming import translate_class_name, translate_field_name
 from j2py.translate.rules.types import _split_type_params, translate_type
 
 if TYPE_CHECKING:
-    from j2py.parse.java_ast import JavaNode
     from j2py.translate.diagnostics import TranslationContext
 
 JavaMemberKind = Literal["method", "field", "unknown"]
@@ -321,6 +324,134 @@ def resolve_unqualified_member(
                 return_type=ctx.class_field_java_types.get(member),
             )
     return None
+
+
+# No supertype can declare these, and translated classes do not have them.
+_FINAL_OBJECT_METHODS = frozenset({"getClass", "notify", "notifyAll", "wait"})
+_TYPE_BODIES = frozenset({"class_body", "enum_body", "interface_body"})
+_TYPE_NODES = frozenset({"type_identifier", "generic_type", "scoped_type_identifier"})
+
+
+def inherited_method(
+    node: JavaNode,
+    member: str,
+    ctx: TranslationContext,
+) -> Literal["instance", "static", "ambiguous", "unknown"] | None:
+    """Find a method that the type around a receiverless call declares or inherits.
+
+    ``ambiguous`` means that a static and an instance method both fit the call.
+    ``unknown`` means that a supertype from another file must declare it, because
+    neither this file nor a static import does.
+    """
+    bindings = ctx.name_resolver.bindings
+    body = _enclosing_type_body(node)
+    if body is None:
+        return None
+    bodies = [body]
+    if body.node.parent is not None and body.node.parent.type == "enum_constant":
+        # The body of a constant is an anonymous subclass of the enum around it.
+        enum_body = _enclosing_type_body(body)
+        bodies += [enum_body] if enum_body is not None else []
+    declared = [parse_method(method) for group in bodies for method in _declared_methods(group)]
+    found = [method for method in declared if method is not None and method.name == member]
+    supertypes = _supertype_names(body)
+    for supertype in supertypes:
+        for owner in bindings.type_hierarchy(supertype):
+            found += [
+                method
+                for method in bindings.declared_classes[owner].methods
+                if method.name == member and not method.is_private
+            ]
+    if found:
+        return _choose_overload(node, found)
+    if (
+        member in _FINAL_OBJECT_METHODS
+        or member in bindings.static_method_imports
+        or ctx.wildcard_static_imports
+        or not any(bindings.missing_supertype(supertype) for supertype in supertypes)
+        or _outer_type_has_method(body, member, ctx)
+    ):
+        return None
+    return "unknown"
+
+
+def _choose_overload(
+    node: JavaNode, found: list[MethodSymbol]
+) -> Literal["instance", "static", "ambiguous"]:
+    """Choose between static and instance overloads, nearest first, by the argument count.
+
+    Java also compares types. That needs full type resolution, so a static and an
+    instance method that take the same number of arguments are left to a reviewer.
+    """
+    arguments = node.child_by_field("arguments")
+    count = sum(not is_comment(arg) for arg in arguments.named_children) if arguments else 0
+    accepted = [
+        method
+        for method in found
+        if count == len(method.param_types)
+        or (method.is_varargs and count >= len(method.param_types) - 1)
+    ] or found[:1]
+    if len({method.is_static for method in accepted}) > 1:
+        return "ambiguous"
+    return "static" if accepted[0].is_static else "instance"
+
+
+def _declared_methods(body: JavaNode) -> list[JavaNode]:
+    """Return the methods of a type body. An enum keeps them after its constants."""
+    return [
+        method
+        for group in [body, *body.children_by_type("enum_body_declarations")]
+        for method in group.children_by_type("method_declaration")
+    ]
+
+
+def _enclosing_type_body(node: JavaNode) -> JavaNode | None:
+    current = node.node.parent
+    while current is not None:
+        if current.type in _TYPE_BODIES:
+            return JavaNode(current, node.source)
+        current = current.parent
+    return None
+
+
+def _supertype_names(body: JavaNode) -> list[str]:
+    """Return the direct supertypes of a declaration or an anonymous class."""
+    if body.node.parent is None:
+        return []
+    declaration = JavaNode(body.node.parent, body.source)
+    if declaration.type == "enum_constant":
+        # The body of a constant is an anonymous subclass of the enum.
+        return [enclosing_type_path(declaration)]
+    if declaration.type == "object_creation_expression":
+        created = declaration.child_by_field("type")
+        return [created.text.partition("<")[0]] if created is not None else []
+    return [
+        supertype.text.partition("<")[0]
+        for clause in declaration.named_children
+        if clause.type in {"superclass", "super_interfaces", "extends_interfaces"}
+        for group in ([clause] if clause.type == "superclass" else clause.named_children)
+        for supertype in group.named_children
+        if supertype.type in _TYPE_NODES
+    ]
+
+
+def _outer_type_has_method(body: JavaNode, member: str, ctx: TranslationContext) -> bool:
+    """Could the call reach a method of an enclosing type instead?"""
+    bindings = ctx.name_resolver.bindings
+    outer = _enclosing_type_body(body)
+    while outer is not None:
+        if any(
+            (name := method.child_by_field("name")) is not None and name.text == member
+            for method in _declared_methods(outer)
+        ) or any(
+            symbol.name == member and not symbol.is_private
+            for supertype in _supertype_names(outer)
+            for owner in bindings.type_hierarchy(supertype)
+            for symbol in bindings.declared_classes[owner].methods
+        ):
+            return True
+        outer = _enclosing_type_body(outer)
+    return False
 
 
 def java_type_shape_of_value(

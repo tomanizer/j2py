@@ -119,6 +119,22 @@ class FileNameBindings:
             if declaration.superclass:
                 pending.append(declaration.superclass.partition("<")[0])
 
+    def missing_supertype(self, owner: str) -> bool:
+        """Is part of this type's hierarchy declared outside the file?"""
+        if self.file_type_paths.get(owner, owner) not in self.declared_classes:
+            return True
+        for current in self.type_hierarchy(owner):
+            declaration = self.declared_classes[current]
+            parents = list(self.interface_names.get(current, ()))
+            if declaration.superclass:
+                parents.append(declaration.superclass.partition("<")[0])
+            if any(
+                self.file_type_paths.get(parent, parent) not in self.declared_classes
+                for parent in parents
+            ):
+                return True
+        return False
+
     def lexical_field(self, containing: str, name: str) -> tuple[str, FieldSymbol, bool] | None:
         """Return the declaring type, field and whether it needs an enclosing instance."""
         owner = self.file_type_paths.get(containing, containing)
