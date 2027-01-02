@@ -404,6 +404,7 @@ _EQUALS_FORMS = [
     "public boolean equals(Object... o) { return false; }",
     "public boolean equals(Object o, int... n) { return false; }",
     "public boolean equals(Object a, Object b) { return false; }",
+    "public boolean equals(Object o[]) { return false; }",
 ]
 _HASH_FORMS = [
     "",
@@ -442,3 +443,43 @@ def test_overloads_in_both_classes_keep_java_equality(in_base: str, in_sub: str)
         assert forms.has(kind(), kind()) is True
         assert forms.count(kind(), kind()) == 1
         assert forms.call(kind(), kind()) is True
+
+
+@pytest.mark.parametrize(
+    "declaration", ["int a = {0}; int b = {0};", "var a = {0}; var b = {0};"], ids=["int", "var"]
+)
+def test_equal_numbers_stay_equal_without_a_known_type(declaration: str) -> None:
+    """Two equal Python integers can be distinct objects, so `is` would be wrong."""
+    values = declaration.replace("{0}", 'Integer.parseInt("1000")')
+    result = translate_source_with_diagnostics(
+        f"class Numbers {{ static boolean go() {{ {values} return a == b; }} }}"
+    )
+    assert assert_module_executes(result.source)["Numbers"].go() is True
+
+
+def test_jdk_interface_operands_keep_their_identity() -> None:
+    result = translate_source_with_diagnostics(
+        f"""class Jdk {{ {_KEY}
+            static class Box<T> {{
+                T value; Box(T value) {{ this.value = value; }}
+                boolean same(Box<T> o) {{ return value == o.value; }}
+            }}
+            static boolean item(Comparable[] xs) {{ return xs[0] == xs[1]; }}
+            static boolean run(Runnable a, Runnable b) {{ return a == b; }}
+            static boolean box(Object a, Object b) {{
+                return new Box<>(a).same(new Box<>(b));
+            }}
+        }}"""
+    )
+    jdk = assert_module_executes(result.source)["Jdk"]
+    one, two = jdk.Key(1), jdk.Key(1)
+    assert (jdk.item([one, two]), jdk.item([one, one])) == (False, True)
+    assert (jdk.run(one, two), jdk.run(one, one)) == (False, True)
+    assert (jdk.box(one, two), jdk.box(int("1000"), int("1000"))) == (False, True)
+
+
+def test_array_brackets_after_a_parameter_name_keep_the_array_type() -> None:
+    result = translate_source_with_diagnostics(
+        "class Brackets { int go(int a[], String s[][]) { return a.length; } }"
+    )
+    assert "def go(self, a: list[int], s: list[list[str]]) -> int:" in result.source

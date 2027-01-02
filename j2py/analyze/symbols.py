@@ -260,7 +260,9 @@ def _parse_method(node: JavaNode) -> MethodSymbol | None:
         for param in params_node.find_all("formal_parameter", "spread_parameter"):
             pt = param.child_by_field("type")
             pn = param.child_by_field("name")
-            param_types.append(pt.text if pt else "Object")
+            dimensions = param.child_by_field("dimensions")
+            suffix = "[]" * dimensions.text.count("[") if dimensions else ""
+            param_types.append((pt.text if pt else "Object") + suffix)
             param_names.append(pn.text if pn else "_")
 
     throws: list[str] = []

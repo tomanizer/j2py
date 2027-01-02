@@ -28,8 +28,9 @@ Write a Java `==` between project objects as `is`. This includes a type that
 the file imports by name. If both operands are `Object`, a type parameter or of
 an unknown type, call `_j2py_same_reference`. It compares strings, numbers and
 booleans by value, and everything else by identity. Unknown operands can also
-be primitives, so `primitive=True` lets an int equal a double. Operands known
-to be primitives, strings or JDK objects keep `==`.
+be primitives, so `primitive=True` lets an int equal a double. `var`, a JDK type
+such as `Comparable` and a mapped type count as unknown. Operands known to be
+primitives, strings, arrays or collections keep `==`.
 
 Name a nested class by its full path in `instanceof`, as ADR 0037 does for
 constructors. Most `equals` methods need this check.

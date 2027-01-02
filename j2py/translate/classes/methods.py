@@ -504,6 +504,9 @@ def parameter_infos(
                 )
         raw_name = name_node.text if name_node is not None else "_"
         java_type = type_node.text if type_node is not None else "Object"
+        dimensions = param.child_by_field("dimensions")
+        if dimensions is not None:
+            java_type += "[]" * dimensions.text.count("[")  # int values[]
         py_type = translate_type(java_type, cfg)
         if raw_name in nullable and not py_type.endswith("| None"):
             py_type = f"{py_type} | None"

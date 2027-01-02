@@ -647,6 +647,8 @@ def _overrides_object_method(member: JavaNode, name: str, parameters: tuple[str,
     if node is not None and direct_children_by_type(node, "spread_parameter"):
         return False
     declared = direct_children_by_type(node, "formal_parameter") if node is not None else []
+    if any(parameter.child_by_field("dimensions") for parameter in declared):
+        return False  # equals(Object o[]) takes an array
     types = [parameter.child_by_field("type") for parameter in declared]
     return tuple(t.text.removeprefix("java.lang.") for t in types if t is not None) == parameters
 

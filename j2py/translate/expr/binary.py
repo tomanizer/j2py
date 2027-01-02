@@ -512,8 +512,7 @@ def _undeclared_operand_kind(side: JavaNode, resolved: str, ctx: TranslationCont
     declared = resolved or java_expression_type(side, ctx) or ""
     simple = java_type_simple_name(declared)
     if (
-        declared.startswith(("java.", "javax."))
-        or declared.endswith("[]")
+        declared.endswith("[]")
         or simple in _VALUE_TYPES
         or _expression_py_type(side, ctx) in {"int", "float", "bool", "str"}
     ):
@@ -521,8 +520,15 @@ def _undeclared_operand_kind(side: JavaNode, resolved: str, ctx: TranslationCont
     bindings = ctx.name_resolver.bindings
     # A wildcard import can supply a JDK type such as Duration, which has a Python value.
     from_project = simple in bindings.java_type_imports or not bindings.wildcard_packages
-    mapped = simple in ctx.cfg.type_map or declared in ctx.cfg.type_map
-    return "project" if simple and from_project and not mapped else "unknown"
+    # These can stand for an int or a string: var, Comparable, a type parameter, a mapped type.
+    can_be_value = (
+        simple in {"", "var", "Comparable"}
+        or declared.startswith(("java.", "javax."))
+        or any(simple in names for names in bindings.type_parameters.values())
+        or simple in ctx.cfg.type_map
+        or declared in ctx.cfg.type_map
+    )
+    return "project" if from_project and not can_be_value else "unknown"
 
 
 def _translate_class_comparison(
