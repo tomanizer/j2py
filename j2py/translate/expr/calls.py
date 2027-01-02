@@ -589,12 +589,20 @@ def _inherited_callable(
             node,
             reason=f"verify that a supertype from another file declares {method_name}",
         )
-    if found in {"instance", "unknown"} and ctx.in_instance_method:
+    if found == "ambiguous":
+        _warn_about_overload_kind(node, method_name, ctx)
+    if found in {"instance", "ambiguous", "unknown"} and ctx.in_instance_method:
         return f"self.{py_method}"
     if found == "unknown" and ctx.containing_class_name:
         owner = ctx.containing_class_name
         return f"{ctx.name_resolver.bindings.file_type_paths.get(owner, owner)}.{py_method}"
     return py_method
+
+
+def _warn_about_overload_kind(node: JavaNode, method_name: str, ctx: TranslationContext) -> None:
+    ctx.diagnostics.warn(
+        node, reason=f"verify the choice between a static and an instance method {method_name}"
+    )
 
 
 def _render_forwarded_varargs_call(
@@ -639,12 +647,12 @@ def _translate_unqualified_dispatch(
         return forwarded or f"{callable_expr}({parts.args})"
 
     enclosing_class = ctx.enclosing_static_dispatch.get(py_method)
-    if (
-        enclosing_class
-        and ctx.in_instance_method
-        and inherited_method(node, parts.method_name, ctx) == "instance"
-    ):
-        return None  # An inherited method hides a method of the enclosing class.
+    if enclosing_class and ctx.in_instance_method:
+        found = inherited_method(node, parts.method_name, ctx)
+        if found == "instance":
+            return None  # An inherited method hides a method of the enclosing class.
+        if found == "ambiguous":
+            _warn_about_overload_kind(node, parts.method_name, ctx)
     if enclosing_class and _route_static_instance_collision_to_static(
         py_method,
         parts.args,

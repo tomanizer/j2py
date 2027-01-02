@@ -335,9 +335,10 @@ def inherited_method(
     node: JavaNode,
     member: str,
     ctx: TranslationContext,
-) -> Literal["instance", "static", "unknown"] | None:
+) -> Literal["instance", "static", "ambiguous", "unknown"] | None:
     """Find a method that the type around a receiverless call declares or inherits.
 
+    ``ambiguous`` means that a static and an instance method both fit the call.
     ``unknown`` means that a supertype from another file must declare it, because
     neither this file nor a static import does.
     """
@@ -350,30 +351,34 @@ def inherited_method(
         # The body of a constant is an anonymous subclass of the enum around it.
         enum_body = _enclosing_type_body(body)
         bodies += [enum_body] if enum_body is not None else []
-    # Each entry tells whether the method is static and whether it takes these arguments.
-    arguments = node.child_by_field("arguments")
-    arity = sum(not is_comment(arg) for arg in arguments.named_children) if arguments else 0
-    found: list[tuple[bool, bool]] = []
+    found: list[_MethodShape] = []
     for method in (method for declaring in bodies for method in _declared_methods(declaring)):
         name = method.child_by_field("name")
         if name is not None and name.text == member:
             parameters = method.child_by_field("parameters")
-            spread = bool(parameters and parameters.children_by_type("spread_parameter"))
-            fixed = len(parameters.children_by_type("formal_parameter")) if parameters else 0
-            accepted = arity >= fixed if spread else arity == fixed
-            found.append((_is_static_declaration(method), accepted))
+            declared = parameters.named_children if parameters else []
+            types = [
+                parameter.child_by_field("type")
+                for parameter in declared
+                if parameter.type in {"formal_parameter", "spread_parameter"}
+            ]
+            found.append(
+                _MethodShape(
+                    _is_static_declaration(method),
+                    [java_type.text if java_type else "" for java_type in types],
+                    any(parameter.type == "spread_parameter" for parameter in declared),
+                )
+            )
     supertypes = _supertype_names(body)
     for supertype in supertypes:
         for owner in bindings.type_hierarchy(supertype):
-            for symbol in bindings.declared_classes[owner].methods:
-                if symbol.name == member and not symbol.is_private:
-                    count = len(symbol.param_types)
-                    accepted = arity >= count - 1 if symbol.is_varargs else arity == count
-                    found.append((symbol.is_static, accepted))
+            found += [
+                _MethodShape(symbol.is_static, symbol.param_types, symbol.is_varargs)
+                for symbol in bindings.declared_classes[owner].methods
+                if symbol.name == member and not symbol.is_private
+            ]
     if found:
-        # The nearest overload that takes the arguments, or else the nearest of that name.
-        is_static = next((static for static, accepted in found if accepted), found[0][0])
-        return "static" if is_static else "instance"
+        return _choose_overload(node, found, ctx)
     if (
         member in _FINAL_OBJECT_METHODS
         or member in bindings.static_method_imports
@@ -383,6 +388,42 @@ def inherited_method(
     ):
         return None
     return "unknown"
+
+
+@dataclass(frozen=True)
+class _MethodShape:
+    is_static: bool
+    param_types: list[str]
+    is_varargs: bool
+
+
+def _choose_overload(
+    node: JavaNode, found: list[_MethodShape], ctx: TranslationContext
+) -> Literal["instance", "static", "ambiguous"]:
+    """Choose between static and instance overloads, nearest first, by the arguments."""
+    from j2py.translate.java_types import java_expression_type, resolved_reference_type
+
+    arguments = node.child_by_field("arguments")
+    nodes = [arg for arg in arguments.named_children if not is_comment(arg)] if arguments else []
+    accepted = [
+        shape
+        for shape in found
+        if len(nodes) == len(shape.param_types)
+        or (shape.is_varargs and len(nodes) >= len(shape.param_types) - 1)
+    ] or found[:1]
+    if len({shape.is_static for shape in accepted}) > 1:
+        given = [
+            java_expression_type(arg, ctx) or resolved_reference_type(arg, ctx) for arg in nodes
+        ]
+        names = [(java_type or "").removeprefix("java.lang.") for java_type in given]
+        accepted = [
+            shape
+            for shape in accepted
+            if names == [param.removeprefix("java.lang.") for param in shape.param_types]
+        ]
+        if len({shape.is_static for shape in accepted}) != 1:
+            return "ambiguous"
+    return "static" if accepted[0].is_static else "instance"
 
 
 def _declared_methods(body: JavaNode) -> list[JavaNode]:

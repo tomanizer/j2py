@@ -198,3 +198,37 @@ def test_inherited_method_with_other_arguments_does_not_hide_a_varargs_method() 
         class Sub extends Base { int go() { return sum(1, 2, 3); } }"""
     )
     assert "return self.sum_(1, 2, 3)" in result.source
+
+
+@pytest.mark.parametrize("swapped", [False, True])
+@pytest.mark.parametrize("static_first", [False, True])
+def test_argument_types_choose_between_static_and_instance(
+    swapped: bool, static_first: bool
+) -> None:
+    for_object, for_text = ("static ", "") if swapped else ("", "static ")
+    methods = [
+        f"{for_object}int n(Object o) {{ return 1; }}",
+        f"{for_text}int n(String s) {{ return 2; }}",
+    ]
+    if static_first:
+        methods.reverse()
+    result = translate_source_with_diagnostics(
+        f"""class Base {{ {" ".join(methods)} }}
+        class Sub extends Base {{
+            int text(String s) {{ return n("x") * 10 + n(s); }}
+            int other(Object o) {{ return n(o); }}
+        }}"""
+    )
+    sub = assert_module_executes(result.source)["Sub"]()
+    assert sub.text("y") == 22, result.source
+    assert sub.other(3) == 1, result.source
+    assert not [item for item in result.diagnostics.warnings if "overload" in item.reason]
+
+
+def test_unclear_choice_between_static_and_instance_asks_for_review() -> None:
+    result = translate_source_with_diagnostics(
+        """class Base { int n(Object o) { return 1; } static int n(String s) { return 2; } }
+        class Sub extends Base { int go(Other o) { return n(o.value()); } }"""
+    )
+    reasons = [item.reason for item in result.diagnostics.warnings]
+    assert sum("static and an instance" in reason for reason in reasons) == 1
