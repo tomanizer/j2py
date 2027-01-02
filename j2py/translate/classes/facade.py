@@ -197,10 +197,7 @@ def translate_class(
     env: ClassTranslationEnvironment | None = None,
     **legacy_env_kwargs: object,
 ) -> list[str]:
-    env = _translation_env(env, legacy_env_kwargs)
-    bindings = env.name_resolver.bindings.seen_from(enclosing_type_path(node))
-    if bindings is not env.name_resolver.bindings:
-        env = env.with_overrides(name_resolver=NameResolver(bindings))
+    env = _env_seen_from(node, _translation_env(env, legacy_env_kwargs))
     resolver = env.name_resolver
     if node.type == "interface_declaration":
         from j2py.translate.classes.interfaces import translate_interface
@@ -1156,6 +1153,14 @@ _LEGACY_ENV_KEYS = frozenset(
         "interface_type_var_maps",
     },
 )
+
+
+def _env_seen_from(node: JavaNode, env: ClassTranslationEnvironment) -> ClassTranslationEnvironment:
+    """Give the class the type names that Java finds from its own scope."""
+    bindings = env.name_resolver.bindings.seen_from(enclosing_type_path(node))
+    if bindings is env.name_resolver.bindings:
+        return env
+    return env.with_overrides(name_resolver=NameResolver(bindings))
 
 
 def _translation_env(

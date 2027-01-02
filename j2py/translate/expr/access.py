@@ -31,6 +31,7 @@ from j2py.translate.name_resolution import (
     enclosing_type_path,
     file_type_path,
     has_local_type_before,
+    nested_type_path,
     scope_from_context,
 )
 from j2py.translate.node_utils import first_child_by_type, unwrap_parens
@@ -477,7 +478,7 @@ def _translate_static_field_access(node: JavaNode, ctx: TranslationContext) -> s
     if receiver == "Math" and field == "E":
         ctx.diagnostics.imports.need_math()
         return "math.e"
-    qualified_owner = file_type_path(node, children[0].text, ctx.name_resolver.bindings)
+    qualified_owner = nested_type_path(node, children[0].text, ctx.name_resolver.bindings)
     if qualified_owner is not None and ctx.in_method:
         py_field = translate_field_name(field, snake_case=ctx.cfg.snake_case_fields)
         return f"{qualified_owner}.{py_field}"

@@ -682,6 +682,12 @@ def file_type_path(node: JavaNode, name: str, bindings: FileNameBindings) -> str
     return bindings.resolve_type(name, scope)
 
 
+def nested_type_path(node: JavaNode, name: str, bindings: FileNameBindings) -> str | None:
+    """Like ``file_type_path``, but None for a top-level class, which needs no path."""
+    path = file_type_path(node, name, bindings)
+    return path if path is not None and "." in path else None
+
+
 def has_local_type_before(node: JavaNode, name: str) -> bool:
     """Check enclosing blocks for a local type visible at this use site."""
     if "." in name:

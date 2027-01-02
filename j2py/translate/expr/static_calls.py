@@ -15,7 +15,7 @@ from j2py.translate.member_resolution import (
     static_import_binding,
     static_import_method_fallback,
 )
-from j2py.translate.name_resolution import file_type_path, scope_from_context
+from j2py.translate.name_resolution import nested_type_path, scope_from_context
 from j2py.translate.node_utils import unwrap_parens
 from j2py.translate.rules.naming import translate_method_name
 
@@ -110,7 +110,7 @@ def translate_static_method_invocation(
                 ctx.cfg,
             )
         owner = raw_receiver.rsplit(".", 1)[-1]
-        qualified_owner = file_type_path(node, raw_receiver, ctx.name_resolver.bindings)
+        qualified_owner = nested_type_path(node, raw_receiver, ctx.name_resolver.bindings)
         if qualified_owner is not None and ctx.in_method:
             # A value can shadow a nested type. Check the full receiver so a
             # local named String does not also hide an explicit Outer.String.
