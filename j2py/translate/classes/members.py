@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 
 from tree_sitter import Node
 
@@ -386,7 +386,7 @@ def _local_names_declared_by_statement(node: JavaNode) -> set[str]:
     return names
 
 
-def _superclass_type_node(superclass: JavaNode) -> JavaNode | None:
+def superclass_type_node(superclass: JavaNode) -> JavaNode | None:
     """Return the type-name node of an ``extends`` clause.
 
     The superclass may be a bare ``type_identifier``/``scoped_type_identifier`` or a
@@ -419,7 +419,7 @@ def base_suffix(
 
     superclass = node.child_by_field("superclass")
     if superclass is not None:
-        type_node = _superclass_type_node(superclass)
+        type_node = superclass_type_node(superclass)
         if type_node is not None:
             add_base(_superclass_binding(node, type_node.text, diagnostics, cfg, resolver, scope))
     for base in extra_bases or []:
@@ -463,7 +463,9 @@ def _superclass_binding(
     if resolver is None or scope is None:
         return translate_class_name(simple)
     if path := file_type_path(node, raw_name, resolver.bindings):
-        reference = _header_reference(node, path, resolver.bindings)
+        from j2py.translate.classes.class_order import header_reference
+
+        reference = header_reference(node, path, resolver.bindings)
         if reference is None and diagnostics is not None:
             diagnostics.record(
                 node,
@@ -490,77 +492,6 @@ def _superclass_binding(
     if diagnostics is not None and resolved.import_line:
         diagnostics.imports.need_line(resolved.import_line)
     return resolved.python_name
-
-
-def _header_reference(node: JavaNode, path: str, bindings: FileNameBindings) -> str | None:
-    """Return the name that reaches a class of this file in the header of another one.
-
-    Python runs a class body from top to bottom. The header sees the finished classes
-    of the module and of the body directly around it, but no other enclosing class.
-    """
-    outermost = node
-    parent = node.node.parent
-    while parent is not None:
-        if parent.type in {"block", "constructor_body", "switch_block_statement_group"}:
-            return path  # A method runs when all classes of the module exist.
-        if parent.type in TYPE_DECLARATION_NODES:
-            outermost = JavaNode(parent, node.source)
-        parent = parent.parent
-    scope = enclosing_type_path(node).rpartition(".")[0]
-    if scope and path.startswith(f"{scope}."):
-        local = path.removeprefix(f"{scope}.")
-        return local if _written_before(node, local.partition(".")[0], bindings) else None
-    return path if _written_before(outermost, path.partition(".")[0], bindings) else None
-
-
-def _written_before(node: JavaNode, name: str, bindings: FileNameBindings) -> bool:
-    if node.node.parent is None:
-        return False
-    for declaration in superclasses_first(JavaNode(node.node.parent, node.source), bindings):
-        if declaration.node == node.node:
-            return False
-        if _python_type_name(declaration) == name:
-            return True
-    return False
-
-
-def superclasses_first(parent: JavaNode, bindings: FileNameBindings) -> list[JavaNode]:
-    """Return the types of one scope in Java order, but each superclass before its subclass."""
-    declarations = [
-        child for child in parent.named_children if child.type in TYPE_DECLARATION_NODES
-    ]
-    by_name = {_python_type_name(declaration): declaration for declaration in declarations}
-    ordered: list[JavaNode] = []
-    visited: set[str] = set()
-
-    def visit(name: str) -> None:
-        if name in visited:
-            return
-        visited.add(name)
-        for needed in _superclass_scopes(by_name[name], bindings):
-            if needed in by_name:
-                visit(needed)
-        ordered.append(by_name[name])
-
-    for name in by_name:
-        visit(name)
-    return ordered
-
-
-def _superclass_scopes(declaration: JavaNode, bindings: FileNameBindings) -> Iterator[str]:
-    """Name the types of the same scope that hold a superclass used in this declaration."""
-    scope = enclosing_type_path(declaration).rpartition(".")[0]
-    prefix = f"{scope}." if scope else ""
-    for inner in iter_type_declarations(declaration):
-        superclass = inner.child_by_field("superclass")
-        type_node = _superclass_type_node(superclass) if superclass is not None else None
-        path = file_type_path(inner, type_node.text, bindings) if type_node is not None else None
-        if path and path.startswith(prefix):
-            yield path.removeprefix(prefix).partition(".")[0]
-
-
-def _python_type_name(declaration: JavaNode) -> str:
-    return translate_class_name(type_name_of(node=declaration) or "")
 
 
 STATIC_INSTANCE_STATIC_SUFFIX = "_static"
@@ -969,7 +900,7 @@ def _inherited_from_file_superclasses(
 def _superclass_key(node: JavaNode, bindings: FileNameBindings | None) -> str | None:
     """Return the path of the superclass, or its simple name if another file declares it."""
     superclass = node.child_by_field("superclass")
-    type_node = _superclass_type_node(superclass) if superclass is not None else None
+    type_node = superclass_type_node(superclass) if superclass is not None else None
     if type_node is None:
         return None
     path = file_type_path(node, type_node.text, bindings) if bindings is not None else None

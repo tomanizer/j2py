@@ -100,6 +100,8 @@ class FileNameBindings:
     wildcard_static_method_owners: dict[str, str] = field(default_factory=dict)
     static_field_aliases: dict[str, str] = field(default_factory=dict)
     static_method_imports: dict[str, str] = field(default_factory=dict)
+    # Nested classes written after their outermost class, in that order (ADR 0043).
+    moved_types: tuple[str, ...] = ()
 
     def type_hierarchy(self, owner: str) -> Iterator[str]:
         """Search declared supertypes before the enclosing lexical scope."""
@@ -372,6 +374,14 @@ class NameResolver:
                     is_type_reference=True,
                     reason="implicit java.lang type binding",
                 )
+            if class_name in self.bindings.compilation_unit_types:
+                return ResolvedName(
+                    raw_name=raw_name,
+                    python_name=class_name,
+                    kind="compilation_unit_type",
+                    is_type_reference=True,
+                    reason="compilation-unit type binding",
+                )
             if self.bindings.package_name:
                 return ResolvedName(
                     raw_name=raw_name,
@@ -382,15 +392,6 @@ class NameResolver:
                     ),
                     is_type_reference=True,
                     reason="same-package type fallback",
-                )
-            if class_name in self.bindings.compilation_unit_types:
-                return ResolvedName(
-                    raw_name=raw_name,
-                    python_name=class_name,
-                    kind="compilation_unit_type",
-                    import_line=f"from {class_name} import {class_name}",
-                    is_type_reference=True,
-                    reason="compilation-unit type fallback",
                 )
 
         if raw_name in scope.class_fields and scope.in_instance_method:

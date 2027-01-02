@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from j2py.config.loader import TranslationConfig
 from j2py.parse.java_ast import JavaNode
+from j2py.translate.classes.class_order import moved_class, superclasses_first
 from j2py.translate.classes.environment import ClassTranslationEnvironment
-from j2py.translate.classes.members import javadoc_docstring, superclasses_first, type_name_of
+from j2py.translate.classes.members import javadoc_docstring, type_name_of
 from j2py.translate.classes.model import TYPE_DECLARATION_NODES
 from j2py.translate.comments import is_comment, is_javadoc_comment
 from j2py.translate.diagnostics import TranslationDiagnostics
+from j2py.translate.name_resolution import enclosing_type_path
 
 
 def nested_type_lines(
@@ -39,7 +41,8 @@ def nested_type_lines(
             continue
         docstrings[child.node.id] = pending_docstring
         pending_docstring = None
-    for child in superclasses_first(body, env.name_resolver.bindings):
+    bindings = env.name_resolver.bindings
+    for child in superclasses_first(body, bindings, bindings.moved_types):
         if lines:
             lines.append("")
         requires_outer = (
@@ -55,5 +58,12 @@ def nested_type_lines(
                 requires_outer_self=requires_outer,
             ),
         )
+        path = enclosing_type_path(child)
+        if path in bindings.moved_types:
+            diagnostics.moved_classes.append(moved_class(path, child_lines))
+            diagnostics.imports.need_typing("ClassVar")
+            outermost, name = path.partition(".")[0], path.rpartition(".")[2]
+            note = f"written after {outermost}, which must exist first"
+            child_lines = [f"{name}: ClassVar[type]  # {note}"]
         lines.extend(f"    {line}" if line else line for line in child_lines)
     return lines

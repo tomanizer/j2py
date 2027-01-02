@@ -86,11 +86,64 @@ public class Main {
         Object value = new Right.Builder();
         System.out.println(value instanceof Left.Builder ? "left" : "right");
         System.out.println(((Right.Builder) value).go());
+        System.out.println(Shape.UNIT.area() + " " + Shape.LIMIT);
+        Shape slab = new Shape.Slab(3);
+        System.out.println(slab.area() + " " + slab.twice());
+        System.out.println(slab.getClass() == Shape.Slab.class ? "same" : "different");
+        System.out.println(slab instanceof Shape.Square ? "square" : "other");
+        System.out.println(new Shape.Square.Dot().area());
+        System.out.println(new Cube().area());
     }
 }
 
 class Late {
     int late() {
         return 40;
+    }
+}
+
+abstract class Shape {
+    static final Shape UNIT = new Square(1);
+    static final int LIMIT = Square.SIDES + 1;
+
+    abstract int area();
+
+    int twice() {
+        return 2 * area();
+    }
+
+    static class Slab extends Square {
+        Slab(int side) {
+            super(side);
+        }
+
+        int area() {
+            return super.area() + 1;
+        }
+    }
+
+    static class Square extends Shape {
+        static final int SIDES = 4;
+        private final int side;
+
+        Square(int side) {
+            this.side = side;
+        }
+
+        int area() {
+            return side * side;
+        }
+
+        static class Dot extends Shape {
+            int area() {
+                return 0;
+            }
+        }
+    }
+}
+
+class Cube extends Shape.Square {
+    Cube() {
+        super(5);
     }
 }

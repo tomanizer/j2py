@@ -1,5 +1,7 @@
 """Direct tests for deterministic Java name binding."""
 
+import pytest
+
 from j2py.analyze.symbols import extract_symbols
 from j2py.parse.java_ast import parse_source
 from j2py.translate.diagnostics import TranslationContext, TranslationDiagnostics
@@ -247,15 +249,16 @@ def test_same_package_type_fallback_requests_peer_import() -> None:
     assert resolved.is_type_reference
 
 
-def test_default_package_compilation_unit_type_requests_absolute_import() -> None:
+@pytest.mark.parametrize("package", ["", "com.example"])
+def test_compilation_unit_type_needs_no_import(package: str) -> None:
     resolved = resolve(
         "Peer",
-        bindings=FileNameBindings(compilation_unit_types={"Peer"}),
+        bindings=FileNameBindings(package_name=package, compilation_unit_types={"Peer"}),
     )
 
     assert resolved.kind == "compilation_unit_type"
     assert resolved.python_name == "Peer"
-    assert resolved.import_line == "from Peer import Peer"
+    assert resolved.import_line is None
     assert resolved.is_type_reference
 
 

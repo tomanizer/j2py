@@ -136,14 +136,75 @@ def test_independent_classes_keep_their_order() -> None:
 @pytest.mark.parametrize(
     "source",
     [
-        "class Main { static class In extends Main { } }",
-        "class Main { static class B { } static class A { static class In extends B { } } }",
+        # A nested class extends the class around it.
+        """class Main { int v() { return 7; } static class In extends Main { }
+            int go() { return new In().v(); } }""",
+        # Static fields of the outer class create the nested class.
+        """abstract class Main { static final Main ONE = new In(7); abstract int v();
+            static class In extends Main { final int n; In(int n) { this.n = n; }
+                int v() { return n; } }
+            static int go() { return ONE.v(); } }""",
+        # A sibling extends the class that had to move.
+        """class Main { int v() { return 6; }
+            static class B extends A { int v() { return super.v() + 1; } }
+            static class A extends Main { }
+            int go() { return new B().v(); } }""",
+        # The superclass belongs to a class further out.
+        """class Main { static class Base { int v() { return 7; } }
+            static class Mid { static class In extends Base { } }
+            int go() { return new Mid.In().v(); } }""",
+        # Both the moved class and a class in it extend the outer class.
+        """class Main { int v() { return 7; }
+            static class In extends Main { static class Deep extends Main { }
+                static class Deeper extends In { } }
+            int go() { return new In.Deep().v() + new In.Deeper().v() - new In().v(); } }""",
+        # A class in the moved class extends one that moves later.
+        """class Main { int v() { return 6; }
+            static class X extends Main { static class Z extends Main { }
+                static class W extends Y { } }
+            static class Y extends X.Z { int v() { return super.v() + 1; } }
+            int go() { return new X.W().v(); } }""",
+        # Another top-level class extends the moved class.
+        """class Main { int v() { return 7; } static class In extends Main { } }
+        class User extends Main.In { static int go() { return new User().v(); } }""",
+        # An interface holds the classes.
+        """interface Main { class Base { int v() { return 7; } }
+            class Mid { static class In extends Base { } } }
+        class User { static int go() { return new Main.Mid.In().v(); } }""",
+        # A non-static inner class keeps its outer object.
+        """class Main { int n = 7; int v() { return n; }
+            class In extends Main { int w() { return Main.this.n; } }
+            int go() { return new In().w(); } }""",
     ],
 )
-def test_superclass_that_python_cannot_reach_is_reported(source: str) -> None:
+def test_class_that_extends_an_enclosing_class_is_written_after_it(source: str) -> None:
     result = translate_source_with_diagnostics(source)
+    namespace = assert_module_executes(result.source)
+    owner = namespace["User"] if "class User" in source else namespace["Main"]
+    receiver = owner if "static int go" in source else owner()
+    assert receiver.go() == 7, result.source
+    assert not result.diagnostics.unhandled
+
+
+def test_moved_class_leaves_a_note_and_keeps_its_name() -> None:
+    result = translate_source_with_diagnostics(
+        "class Main { static class In extends Main { } void after() { } }"
+    )
+    lines = result.source.splitlines()
+    note = next(line for line in lines if line.startswith("    In:"))
+    assert note == "    In: ClassVar[type]  # written after Main, which must exist first"
+    main = assert_module_executes(result.source)["Main"]
+    assert (main.In.__name__, main.In.__qualname__) == ("In", "Main.In")
+    assert issubclass(main.In, main)
+
+
+def test_superclass_that_no_order_can_reach_is_reported() -> None:
+    result = translate_source_with_diagnostics(
+        """class A extends B { static class X { } }
+        class B { static class Y extends A.X { } }"""
+    )
     reasons = [item.reason for item in result.diagnostics.unhandled]
-    assert len(reasons) == 1 and "does not exist yet" in reasons[0], reasons
+    assert reasons == ["superclass A.X does not exist yet when Python creates this class"]
 
 
 def test_superclass_nested_in_a_class_of_another_file_keeps_its_path() -> None:
@@ -167,3 +228,15 @@ def test_nested_class_of_another_file_keeps_its_capital_letter() -> None:
     assert "return Coll.Builder.SIZE" in result.source
     assert "return Coll.Builder.make()" in result.source
     assert "return Coll.LIMIT" in result.source
+
+
+@pytest.mark.parametrize("package", ["", "package com.example;"])
+def test_static_field_of_another_class_in_the_file_needs_no_import(package: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""{package}
+        class Main {{ static int go() {{ return Shape.LIMIT + Shape.UNIT.area(); }} }}
+        class Shape {{ static final int LIMIT = 3; static final Shape UNIT = new Shape();
+            int area() {{ return 4; }} }}"""
+    )
+    assert "import Shape" not in result.source
+    assert assert_module_executes(result.source)["Main"].go() == 7

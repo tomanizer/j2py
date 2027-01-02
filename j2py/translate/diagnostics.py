@@ -161,6 +161,14 @@ class DeferredStaticField:
     initializer: str
 
 
+@dataclass(frozen=True)
+class MovedClass:
+    """A nested class written at module level because its superclass must exist first."""
+
+    path: str
+    lines: list[str]
+
+
 @dataclass
 class TranslationDiagnostics:
     """Tracks rule-layer coverage with source-level reasons."""
@@ -172,6 +180,7 @@ class TranslationDiagnostics:
     # Module-level assignments emitted after all class blocks. Used for static fields
     # whose initializer needs a class that is not bound yet (e.g. a `NULL` singleton).
     deferred_static_fields: list[DeferredStaticField] = field(default_factory=list)
+    moved_classes: list[MovedClass] = field(default_factory=list)
     framework_metadata: list[FrameworkMetadataRecord] = field(default_factory=list)
 
     # Incremental summaries retain counts without copying every handled source fragment.

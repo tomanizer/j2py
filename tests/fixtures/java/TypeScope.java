@@ -19,6 +19,9 @@ public class TypeScope {
     static class FromOther extends Other.Shared {
     }
 
+    static class Inner extends TypeScope {
+    }
+
     int total() {
         class Local extends Shared {
         }

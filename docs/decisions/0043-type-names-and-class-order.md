@@ -25,22 +25,42 @@ Write the types of one scope in Java order, but move a superclass in front of
 the first class that needs it. Unrelated classes keep their order.
 
 A class body in Python cannot see the other names of the classes around it.
-If the superclass is an enclosing class, or belongs to an enclosing class that
-is not the direct one, record the class as unhandled.
+A nested class can extend an enclosing class, or a class that belongs to an
+enclosing class further out. Write such a class at module level, right after
+its outermost class, and attach it under its Java name:
+
+```python
+class Shape:
+    Square: ClassVar[type]  # written after Shape, which must exist first
+
+
+class _Shape_Square(Shape):
+    ...
+
+
+_Shape_Square.__name__, _Shape_Square.__qualname__ = "Square", "Shape.Square"
+Shape.Square = _Shape_Square
+```
+
+Move a nested class that extends a moved class as well, in an order in which
+every superclass exists. All other code keeps using the Java path
+`Shape.Square`. If no order can work, record the class as unhandled.
 
 ## Consequences
 
 A reviewer can find a superclass earlier in the Python file than in the Java
-file. The order of methods and fields does not change.
+file. A moved class leaves a note at its Java position. The order of methods
+and fields does not change.
 
-Classes that extend an enclosing class fail on import, as before, but j2py now
-reports them (#1028). Names of classes from other files keep their existing
-lookup.
+Static blocks still run inside the class body (ADR 0037), so a static block
+that creates a nested class still fails on import. Names of classes from other
+files keep their existing lookup.
 
 ## References
 
 - Issues [#1008](https://github.com/tomanizer/j2py/issues/1008),
-  [#1009](https://github.com/tomanizer/j2py/issues/1009) and
-  [#1010](https://github.com/tomanizer/j2py/issues/1010)
+  [#1009](https://github.com/tomanizer/j2py/issues/1009),
+  [#1010](https://github.com/tomanizer/j2py/issues/1010) and
+  [#1028](https://github.com/tomanizer/j2py/issues/1028)
 - [ADR 0037](0037-static-initialization.md) on classes that are not yet created
 - [JVM comparison fixture](../../tests/fixtures/behavior/oop_type_scope/Main.java)
