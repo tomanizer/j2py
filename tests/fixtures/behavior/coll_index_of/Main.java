@@ -46,5 +46,8 @@ public class Main {
         int[] numbers = {1, 2};
         System.out.println(Arrays.asList(array).indexOf("y") + " " + Arrays.asList(array).size());
         System.out.println(Arrays.asList(numbers).size());
+        System.out.println(text.indexOf(-1) + " " + text.lastIndexOf(0x110000) + " " + text.lastIndexOf(code, 4));
+        List<Double> doubles = new ArrayList<>(Arrays.asList(0.0, Double.parseDouble("NaN")));
+        System.out.println(doubles.indexOf(Double.parseDouble("NaN")) + " " + doubles.indexOf(-0.0));
     }
 }

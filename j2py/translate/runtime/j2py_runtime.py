@@ -505,12 +505,27 @@ def _j2py_index_of(
 
 
 def _j2py_last_index_of(
-    value: str | None, needle: str, start: int, *, null_error: type[Exception] = AttributeError
+    value: str,
+    needle: str | int,
+    start: int | None = None,
+    *,
+    null_error: type[Exception] = AttributeError,
 ) -> int:
-    """Find the last match that begins at ``start`` or before it, as String.lastIndexOf does."""
-    if value is None:
-        raise null_error("null string")
-    return -1 if start < 0 else value.rfind(needle, 0, start + len(needle))
+    """Find the last text or code point that begins at ``start`` or before it."""
+    data = _utf16_bytes(value, null_error)
+    if isinstance(needle, int):
+        if not 0 <= needle <= 0x10FFFF:
+            return -1
+        needle = chr(needle)
+    target = _utf16_bytes(needle, null_error)
+    if start is not None and start < 0:
+        return -1
+    end = len(data) if start is None else min(start * 2 + len(target), len(data))
+    position = data.rfind(target, 0, end)
+    while position >= 0 and position % 2:
+        # A byte match spanning two adjacent code units is not a Java match.
+        position = data.rfind(target, 0, position + len(target) - 1)
+    return position // 2
 
 
 def _j2py_list_index_of(
@@ -528,11 +543,24 @@ def _j2py_list_index_of(
         value = values[position]
         if value is target:
             return position
-        if isinstance(target, (bool, int, float)) and type(value) is not type(target):
-            continue
-        if target is not None and target == value:
+        if target is not None and _j2py_boxed_equals(target, value):
             return position
     return -1
+
+
+def _j2py_boxed_equals(target: object, value: object) -> bool:
+    """Call target.equals(value), where the target can be a boxed Java number."""
+    if isinstance(target, (bool, int, float)) and type(value) is not type(target):
+        return False
+    if isinstance(target, float) and isinstance(value, float):
+        # Double.equals: NaN equals NaN, and 0.0 differs from -0.0.
+        if math.isnan(target) or math.isnan(value):
+            return math.isnan(target) and math.isnan(value)
+        return target == value and math.copysign(1, target) == math.copysign(1, value)
+    if hasattr(type(target), "equals"):
+        # Python's == would ask a subclass of the target first.
+        return _j2py_object_equals(target, value)
+    return bool(target == value)
 
 
 def _j2py_utf16_slice(

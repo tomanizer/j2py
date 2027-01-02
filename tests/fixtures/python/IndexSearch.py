@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from j2py_runtime import _j2py_last_index_of, _j2py_list_index_of
+from j2py_runtime import _j2py_index_of, _j2py_last_index_of, _j2py_list_index_of
 
 
 class IndexSearch:
@@ -18,4 +18,4 @@ class IndexSearch:
         return _j2py_last_index_of(path, ".", end)
 
     def code_point(self, text: str, code: int) -> int:
-        return text.find(chr(code))
+        return _j2py_index_of(text, code)

@@ -1122,11 +1122,13 @@ def _translate_index_search(
     if owner is not None and owner.rpartition(".")[2] != "String":
         receiver = f"str({receiver})"
     target, *start = arg_expressions
-    if java_expression_type(arg_nodes[0], ctx) in {"int", "short", "byte"}:
-        target = f"chr({target})"
-    if last and start:
-        return _checked_read(node, "_j2py_last_index_of", [receiver, target, *start], ctx)
+    if java_expression_type(arg_nodes[0], ctx) in _CODE_POINT_TYPES or (last and start):
+        helper = "_j2py_last_index_of" if last else "_j2py_index_of"
+        return _checked_read(node, helper, [receiver, target, *start], ctx)
     return f"{receiver}.{'rfind' if last else 'find'}({', '.join([target, *start])})"
+
+
+_CODE_POINT_TYPES = {"int", "short", "byte", "Integer", "Short", "Byte"}
 
 
 def _is_list(owner: str, ctx: TranslationContext) -> bool:
