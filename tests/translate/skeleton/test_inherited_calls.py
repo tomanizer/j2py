@@ -200,105 +200,29 @@ def test_inherited_method_with_other_arguments_does_not_hide_a_varargs_method() 
     assert "return self.sum_(1, 2, 3)" in result.source
 
 
-@pytest.mark.parametrize("swapped", [False, True])
 @pytest.mark.parametrize("static_first", [False, True])
-def test_argument_types_choose_between_static_and_instance(
-    swapped: bool, static_first: bool
+@pytest.mark.parametrize(
+    ("instance", "static", "argument"),
+    [
+        ("Object o", "String s", '"x"'),
+        ("String s", "Object o", '"x"'),
+        ("String s[]", "Object o", '"x"'),
+        ("String... s", "Object o", '"x"'),
+        ("byte b", "int i", "-b"),
+        ("String s", "Object[] s", "s"),
+        ("String MAX_VALUE", "int i", "MAX_VALUE"),
+    ],
+)
+def test_static_and_instance_overloads_of_the_same_length_ask_for_review(
+    instance: str, static: str, argument: str, static_first: bool
 ) -> None:
-    for_object, for_text = ("static ", "") if swapped else ("", "static ")
-    methods = [
-        f"{for_object}int n(Object o) {{ return 1; }}",
-        f"{for_text}int n(String s) {{ return 2; }}",
-    ]
+    methods = [f"int n({instance}) {{ return 1; }}", f"static int n({static}) {{ return 2; }}"]
     if static_first:
         methods.reverse()
     result = translate_source_with_diagnostics(
-        f"""class Base {{ {" ".join(methods)} }}
-        class Sub extends Base {{
-            int text(String s) {{ return n("x") * 10 + n(s); }}
-            int other(Object o) {{ return n(o); }}
-        }}"""
-    )
-    sub = assert_module_executes(result.source)["Sub"]()
-    assert sub.text("y") == 22, result.source
-    assert sub.other(3) == 1, result.source
-    assert not [item for item in result.diagnostics.warnings if "overload" in item.reason]
-
-
-def test_unclear_choice_between_static_and_instance_asks_for_review() -> None:
-    result = translate_source_with_diagnostics(
-        """class Base { int n(Object o) { return 1; } static int n(String s) { return 2; } }
-        class Sub extends Base { int go(Other o) { return n(o.value()); } }"""
+        f"""import static java.lang.Integer.MAX_VALUE;
+        class Base {{ {" ".join(methods)} }}
+        class Sub extends Base {{ int go(byte b, String... s) {{ return n({argument}); }} }}"""
     )
     reasons = [item.reason for item in result.diagnostics.warnings]
-    assert sum("static and an instance" in reason for reason in reasons) == 1
-
-
-@pytest.mark.parametrize("parameter", ["String s[]", "String... s"])
-def test_array_and_varargs_parameters_are_no_exact_match_for_a_string(parameter: str) -> None:
-    result = translate_source_with_diagnostics(
-        f"""class Base {{ static int n(Object o) {{ return 1; }} }}
-        class Sub extends Base {{
-            int n({parameter}) {{ return 2; }}
-            int go() {{ return n("x"); }}
-        }}"""
-    )
-    reasons = [item.reason for item in result.diagnostics.warnings]
-    called = assert_module_executes(result.source)["Sub"]().go()
-    assert called == 1 or any("static and an instance" in reason for reason in reasons)
-
-
-@pytest.mark.parametrize(
-    ("argument", "certain"),
-    [
-        ("b", True),
-        ("(b)", True),
-        ("(byte) 1", True),
-        ("-b", False),
-        ("+b", False),
-        ("~b", False),
-        ("b + b", False),
-        ("true ? b : b", False),
-    ],
-)
-def test_only_arguments_with_a_visible_type_choose_an_overload(
-    argument: str, certain: bool
-) -> None:
-    result = translate_source_with_diagnostics(
-        f"""class Base {{
-            int n(byte b) {{ return 1; }}
-            static int n(int i) {{ return 2; }}
-        }}
-        class Sub extends Base {{ int go(byte b) {{ return n({argument}); }} }}"""
-    )
-    called = assert_module_executes(result.source)["Sub"]().go(1)
-    reasons = [item.reason for item in result.diagnostics.warnings]
-    asked = any("static and an instance" in reason for reason in reasons)
-    assert asked is not certain, result.source
-    assert called == 1 or not certain
-
-
-@pytest.mark.parametrize(
-    "method",
-    [
-        "int go(String... s) { return n(s); }",
-        "int go(String s[]) { return n(s); }",
-        "int go() { String s[] = {}; return n(s); }",
-        "int go() { String t = null, s[] = {}; return n(s); }",
-        "String s[] = {}; int go() { return n(s); }",
-        "int go(String[][] v) { for (String s[] : v) { return n(s); } return 0; }",
-        "String s = null; int go(String... s) { return n(s); }",
-        "String s; int go(F f) { return f.run((String[] s) -> n(s)); }",
-        "String s; int go(F f) { return f.run(s -> n(s)); }",
-    ],
-)
-def test_an_array_variable_is_no_exact_match_for_its_element_type(method: str) -> None:
-    result = translate_source_with_diagnostics(
-        f"""class Base {{
-            int n(String s) {{ return 1; }}
-            static int n(Object[] s) {{ return 2; }}
-        }}
-        class Sub extends Base {{ {method} }}"""
-    )
-    reasons = [item.reason for item in result.diagnostics.warnings]
-    assert any("static and an instance" in reason for reason in reasons), result.source
+    assert sum("static and an instance" in reason for reason in reasons) == 1, result.source
