@@ -49,5 +49,8 @@ public class Main {
         System.out.println(text.indexOf(-1) + " " + text.lastIndexOf(0x110000) + " " + text.lastIndexOf(code, 4));
         List<Double> doubles = new ArrayList<>(Arrays.asList(0.0, Double.parseDouble("NaN")));
         System.out.println(doubles.indexOf(Double.parseDouble("NaN")) + " " + doubles.indexOf(-0.0));
+        List<int[]> arrays = new ArrayList<>(Arrays.asList(new int[] {3}, numbers));
+        System.out.println(arrays.indexOf(numbers) + " " + arrays.indexOf(new int[] {1, 2}));
+        System.out.println("\uD83D\uDE00a".lastIndexOf("a") + " " + text.lastIndexOf("a", (char) 2));
     }
 }

@@ -33,8 +33,8 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   the argument, such as `a.equals(f ? x : y)`, keeps its parentheses. A
   parameter written as `int values[]` gets the type `list[int]` (#984).
 - `indexOf` and `lastIndexOf` follow the receiver type. A list is searched for
-  an equal element, `String.lastIndexOf` becomes `rfind`, an `int` code point
-  is converted, and project classes keep their own methods. Before, these
+  an equal element, `String.lastIndexOf` returns the UTF-16 position, an `int`
+  code point is found, and project classes keep their own methods. Before, these
   calls raised `AttributeError` or `TypeError`. An unknown receiver type adds
   a review warning. `Arrays.asList` with one array lists its elements. Before,
   the result was a list that held the array (#988).

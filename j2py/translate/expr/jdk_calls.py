@@ -1113,7 +1113,14 @@ def _translate_index_search(
                 node, supported=False, reason="list search from an index needs a Java adapter"
             )
             return f"__j2py_todo__({node.text!r})"
-        operands = [receiver, *arg_expressions, *(["last=True"] if last else [])]
+        target_type = java_expression_type(arg_nodes[0], ctx)
+        if target_type in {None, "var"}:
+            target_type = resolved_reference_type(arg_nodes[0], ctx)
+        is_array = (target_type or "").endswith("[]") or (
+            arg_nodes[0].type == "identifier" and arg_nodes[0].text in ctx.spread_param_names
+        )
+        options = (["last=True"] if last else []) + (["by_reference=True"] if is_array else [])
+        operands = [receiver, *arg_expressions, *options]
         return _checked_read(node, "_j2py_list_index_of", operands, ctx)
     if owner is None and py_type != "str":
         ctx.diagnostics.warn(
@@ -1122,7 +1129,8 @@ def _translate_index_search(
     if owner is not None and owner.rpartition(".")[2] != "String":
         receiver = f"str({receiver})"
     target, *start = arg_expressions
-    if java_expression_type(arg_nodes[0], ctx) in _CODE_POINT_TYPES or (last and start):
+    is_code_point = java_expression_type(arg_nodes[0], ctx) in _CODE_POINT_TYPES
+    if is_code_point or (last and (start or owner is not None)):
         helper = "_j2py_last_index_of" if last else "_j2py_index_of"
         return _checked_read(node, helper, [receiver, target, *start], ctx)
     return f"{receiver}.{'rfind' if last else 'find'}({', '.join([target, *start])})"

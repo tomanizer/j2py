@@ -92,6 +92,9 @@ class D {
     static int last(String s, int c) { return s.lastIndexOf(c); }
     static int before(String s, int c, int at) { return s.lastIndexOf(c, at); }
     static int boxed(String s, Integer c) { return s.indexOf(c) * 10 + s.lastIndexOf(c); }
+    static int[] one = {1};
+    static List<int[]> arrays() { return new ArrayList<>(Arrays.asList(new int[] {2}, one)); }
+    static int find(int[] a) { return arrays().indexOf(a) * 10 + arrays().lastIndexOf(a); }
     static int go() { return %s; }
 }
 """
@@ -100,6 +103,14 @@ class D {
 @pytest.mark.parametrize(
     ("expression", "expected"),
     [
+        ('"\\uD83D\\uDE00a".lastIndexOf("a")', 2),
+        ("\"\\uD83D\\uDE00a\".lastIndexOf('a')", 2),
+        ("find(one)", 11),
+        ("find(new int[] {1})", -11),
+        ("arrays().indexOf(new int[] {1})", -1),
+        ("arrays().indexOf(one)", 1),
+        ('"abca".lastIndexOf("a", (char) 1)', 0),
+        ("\"abca\".lastIndexOf('a', 'b')", 3),
         ('first("abc", -1)', -1),
         ('from("abc", 0x110000, 1)', -1),
         ('last("abc", -1)', -1),

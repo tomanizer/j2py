@@ -507,11 +507,13 @@ def _j2py_index_of(
 def _j2py_last_index_of(
     value: str,
     needle: str | int,
-    start: int | None = None,
+    start: int | str | None = None,
     *,
     null_error: type[Exception] = AttributeError,
 ) -> int:
     """Find the last text or code point that begins at ``start`` or before it."""
+    if isinstance(start, str):
+        start = ord(start)
     data = _utf16_bytes(value, null_error)
     if isinstance(needle, int):
         if not 0 <= needle <= 0x10FFFF:
@@ -533,9 +535,13 @@ def _j2py_list_index_of(
     target: object,
     *,
     last: bool = False,
+    by_reference: bool = False,
     null_error: type[Exception] = AttributeError,
 ) -> int:
-    """Find an equal element, as List.indexOf does. Java's 1, 1.0 and true all differ."""
+    """Find an equal element, as List.indexOf does. Java's 1, 1.0 and true all differ.
+
+    With ``by_reference``, the target is a Java array, which is only equal to itself.
+    """
     if values is None:
         raise null_error("null list")
     positions = range(len(values))
@@ -543,7 +549,7 @@ def _j2py_list_index_of(
         value = values[position]
         if value is target:
             return position
-        if target is not None and _j2py_boxed_equals(target, value):
+        if target is not None and not by_reference and _j2py_boxed_equals(target, value):
             return position
     return -1
 

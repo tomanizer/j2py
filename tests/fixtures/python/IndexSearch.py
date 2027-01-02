@@ -12,7 +12,7 @@ class IndexSearch:
         return _j2py_list_index_of(names, name, last=True)
 
     def last_dot(self, path: str) -> int:
-        return path.rfind(".")
+        return _j2py_last_index_of(path, ".")
 
     def dot_before(self, path: str, end: int) -> int:
         return _j2py_last_index_of(path, ".", end)
