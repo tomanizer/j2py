@@ -232,3 +232,17 @@ def test_unclear_choice_between_static_and_instance_asks_for_review() -> None:
     )
     reasons = [item.reason for item in result.diagnostics.warnings]
     assert sum("static and an instance" in reason for reason in reasons) == 1
+
+
+@pytest.mark.parametrize("parameter", ["String s[]", "String... s"])
+def test_array_and_varargs_parameters_are_no_exact_match_for_a_string(parameter: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""class Base {{ static int n(Object o) {{ return 1; }} }}
+        class Sub extends Base {{
+            int n({parameter}) {{ return 2; }}
+            int go() {{ return n("x"); }}
+        }}"""
+    )
+    reasons = [item.reason for item in result.diagnostics.warnings]
+    called = assert_module_executes(result.source)["Sub"]().go()
+    assert called == 1 or any("static and an instance" in reason for reason in reasons)

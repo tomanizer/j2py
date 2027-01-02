@@ -151,7 +151,7 @@ def _parse_class(node: JavaNode, package: str) -> ClassSymbol | None:
                     "constructor_declaration",
                     "compact_constructor_declaration",
                 ):
-                    m = _parse_method(child)
+                    m = parse_method(child)
                     if m:
                         methods.append(m)
                 elif child.type in _NESTED_DECLARATION_TYPES:
@@ -163,7 +163,7 @@ def _parse_class(node: JavaNode, package: str) -> ClassSymbol | None:
             if child.type == "field_declaration":
                 fields.extend(_parse_fields(child))
             elif child.type in ("method_declaration", "constructor_declaration"):
-                m = _parse_method(child)
+                m = parse_method(child)
                 if m:
                     methods.append(m)
             elif child.type in _NESTED_DECLARATION_TYPES:
@@ -244,7 +244,7 @@ def _parse_fields(node: JavaNode) -> list[FieldSymbol]:
     return result
 
 
-def _parse_method(node: JavaNode) -> MethodSymbol | None:
+def parse_method(node: JavaNode) -> MethodSymbol | None:
     name_node = node.child_by_field("name")
     if not name_node:
         return None

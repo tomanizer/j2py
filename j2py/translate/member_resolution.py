@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from j2py.analyze.symbols import MethodSymbol, parse_method
 from j2py.config.loader import TranslationConfig
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
@@ -351,31 +352,15 @@ def inherited_method(
         # The body of a constant is an anonymous subclass of the enum around it.
         enum_body = _enclosing_type_body(body)
         bodies += [enum_body] if enum_body is not None else []
-    found: list[_MethodShape] = []
-    for method in (method for declaring in bodies for method in _declared_methods(declaring)):
-        name = method.child_by_field("name")
-        if name is not None and name.text == member:
-            parameters = method.child_by_field("parameters")
-            declared = parameters.named_children if parameters else []
-            types = [
-                parameter.child_by_field("type")
-                for parameter in declared
-                if parameter.type in {"formal_parameter", "spread_parameter"}
-            ]
-            found.append(
-                _MethodShape(
-                    _is_static_declaration(method),
-                    [java_type.text if java_type else "" for java_type in types],
-                    any(parameter.type == "spread_parameter" for parameter in declared),
-                )
-            )
+    declared = [parse_method(method) for group in bodies for method in _declared_methods(group)]
+    found = [method for method in declared if method is not None and method.name == member]
     supertypes = _supertype_names(body)
     for supertype in supertypes:
         for owner in bindings.type_hierarchy(supertype):
             found += [
-                _MethodShape(symbol.is_static, symbol.param_types, symbol.is_varargs)
-                for symbol in bindings.declared_classes[owner].methods
-                if symbol.name == member and not symbol.is_private
+                method
+                for method in bindings.declared_classes[owner].methods
+                if method.name == member and not method.is_private
             ]
     if found:
         return _choose_overload(node, found, ctx)
@@ -390,15 +375,8 @@ def inherited_method(
     return "unknown"
 
 
-@dataclass(frozen=True)
-class _MethodShape:
-    is_static: bool
-    param_types: list[str]
-    is_varargs: bool
-
-
 def _choose_overload(
-    node: JavaNode, found: list[_MethodShape], ctx: TranslationContext
+    node: JavaNode, found: list[MethodSymbol], ctx: TranslationContext
 ) -> Literal["instance", "static", "ambiguous"]:
     """Choose between static and instance overloads, nearest first, by the arguments."""
     from j2py.translate.java_types import java_expression_type, resolved_reference_type
@@ -406,22 +384,23 @@ def _choose_overload(
     arguments = node.child_by_field("arguments")
     nodes = [arg for arg in arguments.named_children if not is_comment(arg)] if arguments else []
     accepted = [
-        shape
-        for shape in found
-        if len(nodes) == len(shape.param_types)
-        or (shape.is_varargs and len(nodes) >= len(shape.param_types) - 1)
+        method
+        for method in found
+        if len(nodes) == len(method.param_types)
+        or (method.is_varargs and len(nodes) >= len(method.param_types) - 1)
     ] or found[:1]
-    if len({shape.is_static for shape in accepted}) > 1:
+    if len({method.is_static for method in accepted}) > 1:
         given = [
             java_expression_type(arg, ctx) or resolved_reference_type(arg, ctx) for arg in nodes
         ]
         names = [(java_type or "").removeprefix("java.lang.") for java_type in given]
         accepted = [
-            shape
-            for shape in accepted
-            if names == [param.removeprefix("java.lang.") for param in shape.param_types]
+            method
+            for method in accepted
+            if not method.is_varargs
+            and names == [param.removeprefix("java.lang.") for param in method.param_types]
         ]
-        if len({shape.is_static for shape in accepted}) != 1:
+        if len({method.is_static for method in accepted}) != 1:
             return "ambiguous"
     return "static" if accepted[0].is_static else "instance"
 
@@ -482,12 +461,6 @@ def _outer_type_has_method(body: JavaNode, member: str, ctx: TranslationContext)
             return True
         outer = _enclosing_type_body(outer)
     return False
-
-
-def _is_static_declaration(method: JavaNode) -> bool:
-    return any(
-        "static" in modifiers.text.split() for modifiers in method.children_by_type("modifiers")
-    )
 
 
 def java_type_shape_of_value(
