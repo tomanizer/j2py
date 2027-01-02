@@ -504,6 +504,37 @@ def _j2py_index_of(
     return position // 2
 
 
+def _j2py_last_index_of(
+    value: str | None, needle: str, start: int, *, null_error: type[Exception] = AttributeError
+) -> int:
+    """Find the last match that begins at ``start`` or before it, as String.lastIndexOf does."""
+    if value is None:
+        raise null_error("null string")
+    return -1 if start < 0 else value.rfind(needle, 0, start + len(needle))
+
+
+def _j2py_list_index_of(
+    values: Sequence[object] | None,
+    target: object,
+    *,
+    last: bool = False,
+    null_error: type[Exception] = AttributeError,
+) -> int:
+    """Find an equal element, as List.indexOf does. Java's 1, 1.0 and true all differ."""
+    if values is None:
+        raise null_error("null list")
+    positions = range(len(values))
+    for position in reversed(positions) if last else positions:
+        value = values[position]
+        if value is target:
+            return position
+        if isinstance(target, (bool, int, float)) and type(value) is not type(target):
+            continue
+        if target is not None and target == value:
+            return position
+    return -1
+
+
 def _j2py_utf16_slice(
     value: str, start: int, end: int | None = None, *, null_error: type[Exception] = AttributeError
 ) -> str:
