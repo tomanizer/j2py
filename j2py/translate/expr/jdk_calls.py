@@ -1105,7 +1105,7 @@ def _translate_index_search(
     owner = container_owner(receiver_nodes[0], ctx)
     py_type = infer_expression_py_type(receiver_nodes[0], ctx) if owner is None else None
     is_list = bool(py_type and is_list_like_type(py_type))
-    if is_list or (owner is not None and owner.rpartition(".")[2] not in _TEXT_TYPES):
+    if is_list or (owner is not None and not _is_text(owner, ctx)):
         if owner is not None and not _is_list(owner, ctx):
             return None
         if len(arg_expressions) == 2:
@@ -1137,6 +1137,16 @@ def _translate_index_search(
 
 
 _CODE_POINT_TYPES = {"int", "short", "byte", "Integer", "Short", "Byte"}
+
+
+def _is_text(owner: str, ctx: TranslationContext) -> bool:
+    """Whether this is a JDK text class, rather than a project class of that name."""
+    bindings = ctx.name_resolver.bindings
+    return (
+        owner.removeprefix("java.lang.") in _TEXT_TYPES
+        and owner not in bindings.declared_classes
+        and owner not in bindings.compilation_unit_types
+    )
 
 
 def _is_list(owner: str, ctx: TranslationContext) -> bool:

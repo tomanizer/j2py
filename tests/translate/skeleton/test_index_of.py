@@ -151,3 +151,34 @@ def test_index_of_a_null_list_fails_as_in_java() -> None:
     )
     with pytest.raises(AttributeError):
         assert_module_executes(result.source)["C"].go(None)
+
+
+@pytest.mark.parametrize("name", ["String", "StringBuilder", "StringBuffer"])
+def test_project_class_named_like_a_text_class_keeps_its_methods(name: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""class Outer {{
+            static class {name} {{
+                int indexOf(int value) {{ return 6; }}
+                int lastIndexOf(int value) {{ return 7; }}
+                int lastIndexOf(int value, int start) {{ return 8; }}
+            }}
+            static int go({name} text) {{
+                return text.indexOf(1) * 100 + text.lastIndexOf(1) * 10 + text.lastIndexOf(1, 2);
+            }}
+        }}"""
+    )
+    outer = assert_module_executes(result.source)["Outer"]
+    assert outer.go(getattr(outer, name)()) == 678, result.source
+
+
+@pytest.mark.parametrize("target", ['"a"', "'a'", "97"])
+def test_last_index_of_rejects_a_null_start(target: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""class C {{
+            static int go(String s, Integer start) {{ return s.lastIndexOf({target}, start); }}
+        }}"""
+    )
+    c = assert_module_executes(result.source)["C"]
+    assert c.go("abca", 2) == 0
+    with pytest.raises(AttributeError):
+        c.go("abca", None)

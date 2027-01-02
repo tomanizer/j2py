@@ -507,11 +507,13 @@ def _j2py_index_of(
 def _j2py_last_index_of(
     value: str,
     needle: str | int,
-    start: int | str | None = None,
+    start: int | str | None = 0x7FFFFFFF,
     *,
     null_error: type[Exception] = AttributeError,
 ) -> int:
     """Find the last text or code point that begins at ``start`` or before it."""
+    if start is None:
+        raise null_error("cannot unbox null")
     if isinstance(start, str):
         start = ord(start)
     data = _utf16_bytes(value, null_error)
@@ -520,9 +522,9 @@ def _j2py_last_index_of(
             return -1
         needle = chr(needle)
     target = _utf16_bytes(needle, null_error)
-    if start is not None and start < 0:
+    if start < 0:
         return -1
-    end = len(data) if start is None else min(start * 2 + len(target), len(data))
+    end = min(start * 2 + len(target), len(data))
     position = data.rfind(target, 0, end)
     while position >= 0 and position % 2:
         # A byte match spanning two adjacent code units is not a Java match.
