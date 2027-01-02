@@ -42,6 +42,14 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   leaves the call out. Before, inherited fields did not exist and reading one
   raised `AttributeError`. Field initializers now run after the superclass
   constructor, also when the source calls `super(...)` itself (#985).
+- A method inherited from a superclass and called without `this.` is called
+  through `self`. Before, the translation left a bare name, which raised
+  `NameError`. It hides a static import of the same name, as in Java. If a
+  supertype from another file must declare the method, the call asks for
+  review. Inherited static methods of nested classes use the full path. An
+  inherited method hides a method of the enclosing class, and the body of an
+  enum constant reaches the methods of the enum. Modifiers such as
+  `public static` are now read one by one (#999).
 - `j2py translate --dry-run` prints the exact source that a normal run writes.
   Before, the console removed type arguments such as `[str, str]`, replaced
   emoji codes inside strings and wrapped long lines. Checker messages, paths

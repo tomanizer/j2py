@@ -23,6 +23,7 @@ from j2py.translate.expr.static_calls import (
 from j2py.translate.framework_dispatch import translate_jdbc_template_method_invocation
 from j2py.translate.java_types import declares_method, is_objects_hash_call
 from j2py.translate.member_resolution import (
+    inherited_method,
     java_type_shape_signature,
     resolve_unqualified_member,
     source_overload_target,
@@ -95,7 +96,7 @@ def _translate_method_invocation(node: JavaNode, ctx: TranslationContext) -> str
     if special_call is not None:
         return special_call
 
-    return _translate_generic_method_invocation(parts, receiver, ctx)
+    return _translate_generic_method_invocation(node, parts, receiver, ctx)
 
 
 def _method_invocation_parts(
@@ -301,8 +302,9 @@ def _translate_static_or_platform_method_invocation(
 
     # A declared method takes precedence over a known import. For an
     # unresolved wildcard, keep the existing call-site review diagnostic.
-    local_method = (
-        not parts.receiver_nodes and resolve_unqualified_member(parts.method_name, ctx) is not None
+    local_method = not parts.receiver_nodes and (
+        resolve_unqualified_member(parts.method_name, ctx) is not None
+        or inherited_method(node, parts.method_name, ctx) == "instance"
     )
     if not parts.receiver_nodes and parts.method_name in ctx.static_method_imports:
         if local_method:
@@ -539,6 +541,7 @@ def _receiver_is_current_overload_owner(
 
 
 def _translate_generic_method_invocation(
+    node: JavaNode,
     parts: _MethodInvocationParts,
     receiver: str,
     ctx: TranslationContext,
@@ -548,7 +551,7 @@ def _translate_generic_method_invocation(
             parts.method_name,
             snake_case=ctx.cfg.snake_case_methods,
         )
-        dispatched = _translate_unqualified_dispatch(parts, receiver, py_method, ctx)
+        dispatched = _translate_unqualified_dispatch(node, parts, receiver, py_method, ctx)
         if dispatched is not None:
             return dispatched
     else:
@@ -564,10 +567,34 @@ def _translate_generic_method_invocation(
         if forwarded is not None:
             return forwarded
         return f"self.{py_method}({parts.args})"
-    forwarded = _render_forwarded_varargs_call(py_method, parts)
+    callable_expr = py_method
+    if not receiver:
+        callable_expr = _inherited_callable(node, parts.method_name, py_method, ctx)
+    forwarded = _render_forwarded_varargs_call(callable_expr, parts)
     if forwarded is not None:
         return forwarded
-    return f"{py_method}({parts.args})"
+    return f"{callable_expr}({parts.args})"
+
+
+def _inherited_callable(
+    node: JavaNode,
+    method_name: str,
+    py_method: str,
+    ctx: TranslationContext,
+) -> str:
+    """Add the receiver that Java leaves out when it calls an inherited method."""
+    found = inherited_method(node, method_name, ctx)
+    if found == "unknown":
+        ctx.diagnostics.warn(
+            node,
+            reason=f"verify that a supertype from another file declares {method_name}",
+        )
+    if found in {"instance", "unknown"} and ctx.in_instance_method:
+        return f"self.{py_method}"
+    if found == "unknown" and ctx.containing_class_name:
+        owner = ctx.containing_class_name
+        return f"{ctx.name_resolver.bindings.file_type_paths.get(owner, owner)}.{py_method}"
+    return py_method
 
 
 def _render_forwarded_varargs_call(
@@ -588,6 +615,7 @@ def _render_forwarded_varargs_call(
 
 
 def _translate_unqualified_dispatch(
+    node: JavaNode,
     parts: _MethodInvocationParts,
     receiver: str,
     py_method: str,
@@ -611,12 +639,19 @@ def _translate_unqualified_dispatch(
         return forwarded or f"{callable_expr}({parts.args})"
 
     enclosing_class = ctx.enclosing_static_dispatch.get(py_method)
+    if (
+        enclosing_class
+        and ctx.in_instance_method
+        and inherited_method(node, parts.method_name, ctx) == "instance"
+    ):
+        return None  # An inherited method hides a method of the enclosing class.
     if enclosing_class and _route_static_instance_collision_to_static(
         py_method,
         parts.args,
         ctx,
     ):
-        return f"{enclosing_class}.{static_py_method}({parts.args})"
+        owner = ctx.name_resolver.bindings.file_type_paths.get(enclosing_class, enclosing_class)
+        return f"{owner}.{static_py_method}({parts.args})"
 
     if parts.method_name in ctx.self_dispatch_methods and ctx.in_instance_method:
         return f"self.{py_method}({parts.args})"
