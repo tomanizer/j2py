@@ -39,7 +39,11 @@ from j2py.translate.java_types import (
     resolved_reference_type,
 )
 from j2py.translate.name_resolution import enclosing_type_path
-from j2py.translate.node_utils import ternary_expression_operands, unwrap_parens
+from j2py.translate.node_utils import (
+    first_child_by_type,
+    ternary_expression_operands,
+    unwrap_parens,
+)
 from j2py.translate.rules.literals import normalize_java_format_literal_expr
 from j2py.translate.rules.naming import _receiver_simple_name
 from j2py.translate.rules.types import is_list_like_type
@@ -606,6 +610,11 @@ def _translate_arrays_static_call(
         ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_array_to_string")
     if method_name == "asList" and len(args) == 1:
         is_array = _is_object_array(arg_nodes[0], ctx)
+        explicit = first_child_by_type(node, "type_arguments")
+        if is_array and explicit is not None:
+            # Arrays.<String[]>asList(names) makes a list with one array.
+            array_type = resolved_reference_type(arg_nodes[0], ctx) or "Object[]"
+            is_array = array_type.count("[]") > explicit.text.count("[]")
         if is_array:
             return _compared(args[0])  # The list is a view of the array, so both share changes.
         if is_array is None:
