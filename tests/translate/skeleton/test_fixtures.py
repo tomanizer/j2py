@@ -42,6 +42,7 @@ from tests.translate.skeleton.helpers import (
         ("BoxedFlagProbe", 1.0),
         ("ImplicitSuper", 1.0),
         ("EqualsHash", 1.0),
+        ("IndexSearch", 1.0),
         ("QualifiedException", 1.0),
         ("Utf16Overload", 1.0),
         ("StringCompare", 1.0),

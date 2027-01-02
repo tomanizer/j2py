@@ -21,6 +21,7 @@ from j2py.translate.expr.types import infer_expression_py_type
 from j2py.translate.java_types import (
     FLOATING_MATH_METHODS,
     INTEGRAL_TEXT_FORMATS,
+    container_owner,
     declares_method,
     equals_of_object_is_hidden,
     equals_overloads,
@@ -30,6 +31,7 @@ from j2py.translate.java_types import (
     java_expression_type,
     java_integral_width,
     java_type_simple_name,
+    java_type_strip_one_array_dimension,
     java_type_width,
     math_round_return_type,
     reaches_equals_of_object,
@@ -37,7 +39,11 @@ from j2py.translate.java_types import (
     resolved_reference_type,
 )
 from j2py.translate.name_resolution import enclosing_type_path
-from j2py.translate.node_utils import ternary_expression_operands, unwrap_parens
+from j2py.translate.node_utils import (
+    first_child_by_type,
+    ternary_expression_operands,
+    unwrap_parens,
+)
 from j2py.translate.rules.literals import normalize_java_format_literal_expr
 from j2py.translate.rules.naming import _receiver_simple_name
 from j2py.translate.rules.types import is_list_like_type
@@ -602,7 +608,52 @@ def _translate_arrays_static_call(
 ) -> str | None:
     if method_name == "toString" and len(args) == 1:
         ctx.diagnostics.imports.need_line("from j2py_runtime import _j2py_array_to_string")
+    if method_name == "asList" and len(args) == 1:
+        is_array = _is_object_array(arg_nodes[0], ctx)
+        explicit = first_child_by_type(node, "type_arguments")
+        if is_array and explicit is not None:
+            # Arrays.<String[]>asList(names) makes a list with one array.
+            array_type = resolved_reference_type(arg_nodes[0], ctx) or "Object[]"
+            is_array = array_type.count("[]") > explicit.text.count("[]")
+        if is_array:
+            return _compared(args[0])  # The list is a view of the array, so both share changes.
+        if is_array is None:
+            ctx.diagnostics.warn(
+                node, reason="unknown argument type in Arrays.asList; verify that it is no array"
+            )
     return _translate_arrays_call(method_name, args)
+
+
+def _is_object_array(node: JavaNode, ctx: TranslationContext) -> bool | None:
+    """Whether Arrays.asList lists the elements of its only argument. None means unknown."""
+    node = unwrap_parens(node)
+    if node.type == "ternary_expression" and (parts := ternary_expression_operands(node)):
+        branches = {_is_object_array(branch, ctx) for branch in parts[1:]}
+        return branches.pop() if len(branches) == 1 else None
+    if node.type in {"object_creation_expression", "binary_expression", "class_literal", "this"}:
+        return False
+    if node.type == "identifier" and node.text in ctx.spread_param_names:
+        java_type: str | None = f"{java_expression_type(node, ctx) or 'Object'}[]"
+    else:
+        java_type = java_expression_type(node, ctx)
+        if java_type in {None, "var"}:
+            java_type = resolved_reference_type(node, ctx)
+    if java_type is not None and java_type != "var":
+        element = java_type_strip_one_array_dimension(java_type)
+        return element is not None and element not in _PRIMITIVE_TYPES
+    name, receiver = node.child_by_field("name"), node.child_by_field("object")
+    if (
+        name is not None
+        and name.text == "split"
+        and receiver is not None
+        and infer_expression_py_type(receiver, ctx) == "str"
+    ):
+        return True
+    py_type = infer_expression_py_type(node, ctx)
+    return False if py_type in {"str", "int", "float", "bool"} else None
+
+
+_PRIMITIVE_TYPES = {"boolean", "byte", "char", "short", "int", "long", "float", "double"}
 
 
 def _translate_objects_static_call(
@@ -1018,9 +1069,102 @@ def _translate_index_of_call(
         and len(arg_expressions) in {1, 2}
     ):
         return _checked_read(node, "_j2py_index_of", [receiver, *arg_expressions], ctx)
-    if args and not raw_receiver.split(".")[-1][:1].isupper():
-        return f"{receiver}.find({args})"
-    return None
+    return _translate_index_search(
+        node, receiver, raw_receiver, receiver_nodes, arg_nodes, arg_expressions, ctx, last=False
+    )
+
+
+def _translate_last_index_of_call(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    args: str,
+    ctx: TranslationContext,
+) -> str | None:
+    return _translate_index_search(
+        node, receiver, raw_receiver, receiver_nodes, arg_nodes, arg_expressions, ctx, last=True
+    )
+
+
+_TEXT_TYPES = {"String", "StringBuilder", "StringBuffer"}
+
+
+def _translate_index_search(
+    node: JavaNode,
+    receiver: str,
+    raw_receiver: str,
+    receiver_nodes: list[JavaNode],
+    arg_nodes: list[JavaNode],
+    arg_expressions: list[str],
+    ctx: TranslationContext,
+    *,
+    last: bool,
+) -> str | None:
+    """Search text or a list for the first or last position of a value."""
+    if (
+        not receiver_nodes
+        or len(arg_expressions) not in {1, 2}
+        or raw_receiver.split(".")[-1][:1].isupper()
+        or unwrap_parens(receiver_nodes[0]).type in {"this", "super"}
+    ):
+        return None
+    owner = container_owner(receiver_nodes[0], ctx)
+    py_type = infer_expression_py_type(receiver_nodes[0], ctx) if owner is None else None
+    is_list = bool(py_type and is_list_like_type(py_type))
+    if is_list or (owner is not None and not _is_text(owner, ctx)):
+        if owner is not None and not _is_list(owner, ctx):
+            return None
+        if len(arg_expressions) == 2:
+            ctx.diagnostics.record(
+                node, supported=False, reason="list search from an index needs a Java adapter"
+            )
+            return f"__j2py_todo__({node.text!r})"
+        target_type = java_expression_type(arg_nodes[0], ctx)
+        if target_type in {None, "var"}:
+            target_type = resolved_reference_type(arg_nodes[0], ctx)
+        is_array = (target_type or "").endswith("[]") or (
+            arg_nodes[0].type == "identifier" and arg_nodes[0].text in ctx.spread_param_names
+        )
+        options = (["last=True"] if last else []) + (["by_reference=True"] if is_array else [])
+        operands = [receiver, *arg_expressions, *options]
+        return _checked_read(node, "_j2py_list_index_of", operands, ctx)
+    if owner is None and py_type != "str":
+        ctx.diagnostics.warn(
+            node, reason="unknown receiver type; verify that it is text and not a list"
+        )
+    is_builder = owner is not None and owner.rpartition(".")[2] != "String"
+    target, *start = arg_expressions
+    is_code_point = java_expression_type(arg_nodes[0], ctx) in _CODE_POINT_TYPES
+    if is_code_point or is_builder or (last and (start or owner is not None)):
+        helper = "_j2py_last_index_of" if last else "_j2py_index_of"
+        return _checked_read(node, helper, [receiver, target, *start], ctx)
+    return f"{receiver}.{'rfind' if last else 'find'}({', '.join([target, *start])})"
+
+
+_CODE_POINT_TYPES = {"int", "short", "byte", "Integer", "Short", "Byte"}
+
+
+def _is_text(owner: str, ctx: TranslationContext) -> bool:
+    """Whether this is a JDK text class, rather than a project class of that name."""
+    bindings = ctx.name_resolver.bindings
+    return (
+        owner.removeprefix("java.lang.") in _TEXT_TYPES
+        and owner not in bindings.declared_classes
+        and owner not in bindings.compilation_unit_types
+    )
+
+
+def _is_list(owner: str, ctx: TranslationContext) -> bool:
+    """Whether this class becomes a plain list, rather than a project type of that name."""
+    bindings = ctx.name_resolver.bindings
+    return (
+        ctx.cfg.collection_map.get(owner.rpartition(".")[2]) == "list"
+        and owner not in bindings.declared_classes
+        and owner not in bindings.compilation_unit_types
+    )
 
 
 # Locales whose casing matches Python's Unicode-default str.lower()/str.upper().
@@ -1448,6 +1592,7 @@ _INSTANCE_CALL_TRANSLATORS: dict[str, InstanceCallTranslator] = {
         arg_count=1,
     ),
     "indexOf": _translate_index_of_call,
+    "lastIndexOf": _translate_last_index_of_call,
     "isEmpty": _translate_is_empty_call,
     "length": _simple_instance_translator("len({receiver})", require_no_args=True),
     "size": _simple_instance_translator("len({receiver})", require_no_args=True),

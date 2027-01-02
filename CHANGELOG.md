@@ -32,6 +32,12 @@ The format follows the repository commit types: `feat`, `fix`, `refactor`, `test
   `instanceof` with a nested class no longer raises `NameError`. A condition as
   the argument, such as `a.equals(f ? x : y)`, keeps its parentheses. A
   parameter written as `int values[]` gets the type `list[int]` (#984).
+- `indexOf` and `lastIndexOf` follow the receiver type. A list is searched for
+  an equal element, `String.lastIndexOf` returns the UTF-16 position, an `int`
+  code point is found, and project classes keep their own methods. Before, these
+  calls raised `AttributeError` or `TypeError`. An unknown receiver type adds
+  a review warning. `Arrays.asList` with one array lists its elements. Before,
+  the result was a list that held the array (#988).
 - A subclass constructor calls the superclass constructor even where Java
   leaves the call out. Before, inherited fields did not exist and reading one
   raised `AttributeError`. Field initializers now run after the superclass
