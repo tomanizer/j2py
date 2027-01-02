@@ -11,6 +11,7 @@ from j2py.config.loader import TranslationConfig
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
 from j2py.translate.name_resolution import enclosing_type_path
+from j2py.translate.node_utils import unwrap_parens
 from j2py.translate.overload import erase_py_type
 from j2py.translate.rules.naming import translate_class_name, translate_field_name
 from j2py.translate.rules.types import _split_type_params, translate_type
@@ -375,6 +376,11 @@ def inherited_method(
     return "unknown"
 
 
+_VISIBLY_TYPED = frozenset(
+    {"identifier", "cast_expression", "object_creation_expression", "true", "false"}
+)
+
+
 def _choose_overload(
     node: JavaNode, found: list[MethodSymbol], ctx: TranslationContext
 ) -> Literal["instance", "static", "ambiguous"]:
@@ -390,8 +396,12 @@ def _choose_overload(
         or (method.is_varargs and len(nodes) >= len(method.param_types) - 1)
     ] or found[:1]
     if len({method.is_static for method in accepted}) > 1:
+        # An operator can promote its operands, so its result type is not certain here.
         given = [
-            java_expression_type(arg, ctx) or resolved_reference_type(arg, ctx) for arg in nodes
+            (java_expression_type(arg, ctx) or resolved_reference_type(arg, ctx))
+            if arg.type in _VISIBLY_TYPED or arg.type.endswith("_literal")
+            else None
+            for arg in map(unwrap_parens, nodes)
         ]
         names = [(java_type or "").removeprefix("java.lang.") for java_type in given]
         accepted = [

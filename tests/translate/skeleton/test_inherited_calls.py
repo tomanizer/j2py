@@ -246,3 +246,33 @@ def test_array_and_varargs_parameters_are_no_exact_match_for_a_string(parameter:
     reasons = [item.reason for item in result.diagnostics.warnings]
     called = assert_module_executes(result.source)["Sub"]().go()
     assert called == 1 or any("static and an instance" in reason for reason in reasons)
+
+
+@pytest.mark.parametrize(
+    ("argument", "certain"),
+    [
+        ("b", True),
+        ("(b)", True),
+        ("(byte) 1", True),
+        ("-b", False),
+        ("+b", False),
+        ("~b", False),
+        ("b + b", False),
+        ("true ? b : b", False),
+    ],
+)
+def test_only_arguments_with_a_visible_type_choose_an_overload(
+    argument: str, certain: bool
+) -> None:
+    result = translate_source_with_diagnostics(
+        f"""class Base {{
+            int n(byte b) {{ return 1; }}
+            static int n(int i) {{ return 2; }}
+        }}
+        class Sub extends Base {{ int go(byte b) {{ return n({argument}); }} }}"""
+    )
+    called = assert_module_executes(result.source)["Sub"]().go(1)
+    reasons = [item.reason for item in result.diagnostics.warnings]
+    asked = any("static and an instance" in reason for reason in reasons)
+    assert asked is not certain, result.source
+    assert called == 1 or not certain
