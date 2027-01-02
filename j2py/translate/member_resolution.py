@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal
 
 from j2py.config.loader import TranslationConfig
 from j2py.parse.java_ast import JavaNode
+from j2py.translate.comments import is_comment
 from j2py.translate.name_resolution import enclosing_type_path
 from j2py.translate.overload import erase_py_type
 from j2py.translate.rules.naming import translate_class_name, translate_field_name
@@ -349,16 +350,30 @@ def inherited_method(
         # The body of a constant is an anonymous subclass of the enum around it.
         enum_body = _enclosing_type_body(body)
         bodies += [enum_body] if enum_body is not None else []
+    # Each entry tells whether the method is static and whether it takes these arguments.
+    arguments = node.child_by_field("arguments")
+    arity = sum(not is_comment(arg) for arg in arguments.named_children) if arguments else 0
+    found: list[tuple[bool, bool]] = []
     for method in (method for declaring in bodies for method in _declared_methods(declaring)):
         name = method.child_by_field("name")
         if name is not None and name.text == member:
-            return "static" if _is_static_declaration(method) else "instance"
+            parameters = method.child_by_field("parameters")
+            spread = bool(parameters and parameters.children_by_type("spread_parameter"))
+            fixed = len(parameters.children_by_type("formal_parameter")) if parameters else 0
+            accepted = arity >= fixed if spread else arity == fixed
+            found.append((_is_static_declaration(method), accepted))
     supertypes = _supertype_names(body)
     for supertype in supertypes:
         for owner in bindings.type_hierarchy(supertype):
             for symbol in bindings.declared_classes[owner].methods:
                 if symbol.name == member and not symbol.is_private:
-                    return "static" if symbol.is_static else "instance"
+                    count = len(symbol.param_types)
+                    accepted = arity >= count - 1 if symbol.is_varargs else arity == count
+                    found.append((symbol.is_static, accepted))
+    if found:
+        # The nearest overload that takes the arguments, or else the nearest of that name.
+        is_static = next((static for static, accepted in found if accepted), found[0][0])
+        return "static" if is_static else "instance"
     if (
         member in _FINAL_OBJECT_METHODS
         or member in bindings.static_method_imports

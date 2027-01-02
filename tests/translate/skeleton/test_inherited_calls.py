@@ -176,3 +176,25 @@ def test_enum_constant_body_calls_a_method_of_the_enum() -> None:
     )
     op = assert_module_executes(result.source)["Op"]
     assert (op.A.go(), op.B.go()) == (61, 120), result.source
+
+
+@pytest.mark.parametrize("swapped", [False, True])
+def test_inherited_overloads_are_told_apart_by_their_arguments(swapped: bool) -> None:
+    none, one = ("static ", "") if swapped else ("", "static ")
+    result = translate_source_with_diagnostics(
+        f"""class Base {{
+            {none}int n() {{ return 1; }}
+            {one}int n(String s) {{ return 2; }}
+        }}
+        class Sub extends Base {{ int go() {{ return n() * 10 + n("x"); }} }}"""
+    )
+    assert assert_module_executes(result.source)["Sub"]().go() == 12, result.source
+
+
+def test_inherited_method_with_other_arguments_does_not_hide_a_varargs_method() -> None:
+    result = translate_source_with_diagnostics(
+        """class Root { int sum(int... v) { return v.length; } }
+        class Base extends Root { static int sum(String s) { return 50; } }
+        class Sub extends Base { int go() { return sum(1, 2, 3); } }"""
+    )
+    assert "return self.sum_(1, 2, 3)" in result.source
