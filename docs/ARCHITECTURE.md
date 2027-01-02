@@ -286,6 +286,7 @@ See [docs/decisions/](decisions/) for full ADR context.
 | Static fields that need a later class | [ADR 0037](decisions/0037-static-initialization.md) |
 | Nullability of final fields | [ADR 0038](decisions/0038-final-field-nullability.md) |
 | Implicit superclass constructor calls | [ADR 0039](decisions/0039-implicit-superclass-constructor.md) |
+| Java equals, hashCode and reference comparison | [ADR 0040](decisions/0040-java-equality-and-identity.md) |
 | Class-reference expression imports | [ADR 0016](decisions/0016-class-reference-expression-imports.md) |
 | LLM harvest for rule-layer backlog | [ADR 0023](decisions/0023-llm-harvest-for-rule-layer-backlog.md), [LLM_HARVEST.md](LLM_HARVEST.md) |
 | Cross-file class hierarchies | [ADR 0018](decisions/0018-cross-file-class-hierarchies.md), [CASE_STUDY_COMMONS_LANG_TUPLE.md](CASE_STUDY_COMMONS_LANG_TUPLE.md) |

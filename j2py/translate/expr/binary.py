@@ -9,6 +9,7 @@ from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.access import (
     _checked_read,
+    _runtime_helper_name,
     _unbox_argument,
     _widen_integral,
     is_boolean_constant,
@@ -28,7 +29,11 @@ from j2py.translate.java_types import (
     reference_type_name,
     resolved_reference_type,
 )
-from j2py.translate.node_utils import is_get_class_call, unwrap_parens
+from j2py.translate.node_utils import (
+    is_get_class_call,
+    ternary_expression_operands,
+    unwrap_parens,
+)
 from j2py.translate.rules.literals import java_string_literal_value
 from j2py.translate.rules.naming import translate_field_name
 from j2py.translate.rules.types import translate_type
@@ -79,6 +84,12 @@ def _translate_binary_expression(
             for side in (left_node, right_node)
         ):
             binary_operator = "is" if binary_operator == "==" else "is not"
+        compares_objects, identity = False, None
+        if binary_operator in {"==", "!="}:
+            identity = _reference_comparison(left_node, right_node, ctx)
+            compares_objects = identity in {"erased", "unknown"}
+            if identity == "project":
+                binary_operator = "is" if binary_operator == "==" else "is not"
         left = _translate_binary_operand(left_node, operator_text, ctx, is_right=False)
         before_right = len(ctx.hoisted_pre_stmts)
         right = _translate_binary_operand(right_node, operator_text, ctx, is_right=True)
@@ -92,6 +103,11 @@ def _translate_binary_expression(
             if operator_text == "||":
                 return _conditional_value(ctx, left, "True", right, before_right, before_right)
             left = _save_before(left, ctx, before_right)
+        if compares_objects:
+            helper = _runtime_helper_name("_j2py_same_reference", ctx)
+            negation = "not " if binary_operator == "!=" else ""
+            widen = ", primitive=True" if identity == "unknown" else ""
+            return f"{negation}{helper}({left}, {right}{widen})"
         expression = f"{left} {binary_operator} {right}"
         if (
             return_indent is not None
@@ -374,6 +390,13 @@ _CHAR_JAVA_TYPES = {"char", "Character"}
 # Operators that are numeric in Java when applied to char operands.
 _CHAR_NUMERIC_OPERATORS = {"+", "-", "*", "%", "&", "|", "^", "<<", ">>"}
 _COMPARISON_OPERATORS = {"==", "!=", "<", "<=", ">", ">="}
+# The simple names of types whose values Python compares by content. See #1012 for collections.
+_VALUE_TYPES = {
+    *("boolean", "byte", "char", "double", "float", "int", "long", "short"),
+    *("Boolean", "Byte", "Character", "Double", "Float", "Integer", "Long", "Short"),
+    *("CharSequence", "Class", "Number", "String"),
+    *("Collection", "List", "Map", "Set"),
+}
 
 
 def _promote_comparison_operand(
@@ -451,6 +474,82 @@ def _translate_char_arithmetic(
             ),
         )
     return f"{left} {operator} {right}"
+
+
+def _reference_comparison(left: JavaNode, right: JavaNode, ctx: TranslationContext) -> str | None:
+    """Tell a comparison of project objects from one whose operands may be boxed values."""
+    declared = ctx.name_resolver.bindings.declared_classes
+    kinds: set[str] = set()
+    for side in (left, right):
+        side = unwrap_parens(side)
+        name = (resolved_reference_type(side, ctx) or "").partition("<")[0]
+        if name in {"Object", "java.lang.Object"} or (name and is_type_parameter(side, name)):
+            kinds.add("erased")
+        elif name in declared:
+            # Enum constants are single objects, so their == needs no change.
+            kinds.add("enum" if declared[name].is_enum else "project")
+        else:
+            kinds.add(_undeclared_operand_kind(side, name, ctx))
+    if "enum" in kinds or "value" in kinds:
+        return None
+    if "project" in kinds:
+        return "project"
+    return "erased" if "erased" in kinds else "unknown"
+
+
+def _undeclared_operand_kind(side: JavaNode, resolved: str, ctx: TranslationContext) -> str:
+    """Classify an operand whose type is not declared in this file."""
+    if side.type.endswith("_literal") or side.type in {
+        "true",
+        "false",
+        "binary_expression",
+        "unary_expression",
+        "update_expression",
+        "instanceof_expression",
+        "class_literal",
+    }:
+        return "value"
+    declared = resolved or java_expression_type(side, ctx) or ""
+    simple = java_type_simple_name(declared)
+    if (
+        declared.endswith("[]")
+        or simple in _VALUE_TYPES
+        or (not declared and _has_python_value(side, ctx))
+    ):
+        return "value"
+    bindings = ctx.name_resolver.bindings
+    # A wildcard import can supply a JDK type such as Duration, which has a Python value.
+    from_project = simple in bindings.java_type_imports or not bindings.wildcard_packages
+    # These can stand for an int or a string: var, Comparable, a type parameter, a mapped type.
+    can_be_value = (
+        simple in {"", "var", "Comparable"}
+        or declared.startswith(("java.", "javax."))
+        or any(simple in names for names in bindings.type_parameters.values())
+        or simple in ctx.cfg.type_map
+        or declared in ctx.cfg.type_map
+    )
+    return "project" if from_project and not can_be_value else "unknown"
+
+
+def _has_python_value(side: JavaNode, ctx: TranslationContext) -> bool:
+    """Is this certainly a number or a string? A method name such as size() is only a guess."""
+    side = unwrap_parens(side)
+    if side.type == "ternary_expression":
+        branches = ternary_expression_operands(side)
+        return branches is not None and all(
+            _undeclared_operand_kind(branch, resolved_reference_type(branch, ctx) or "", ctx)
+            == "value"
+            for branch in map(unwrap_parens, branches[1:])
+        )
+    if side.type == "method_invocation":
+        receiver = side.child_by_field("object")
+        if receiver is None:
+            return False
+        owner = resolved_reference_type(receiver, ctx) or ""
+        known = owner.startswith("java.") or java_type_simple_name(owner) in _VALUE_TYPES
+        if not known and _expression_py_type(receiver, ctx) != "str":
+            return False
+    return _expression_py_type(side, ctx) in {"int", "float", "bool", "str"}
 
 
 def _translate_class_comparison(

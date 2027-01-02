@@ -5,6 +5,7 @@ from __future__ import annotations
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.comments import is_comment
 from j2py.translate.diagnostics import TranslationContext
+from j2py.translate.name_resolution import has_local_type_before
 from j2py.translate.node_utils import (
     ternary_expression_operands,
     type_parameter_names,
@@ -234,10 +235,16 @@ def _static_field_owner(node: JavaNode, ctx: TranslationContext) -> str | None:
     return None
 
 
-def declares_hash_code(
-    owner: str | None, arity: int, ctx: TranslationContext, *, start_at_super: bool = False
+def declares_method(
+    name: str,
+    owner: str | None,
+    arity: int,
+    ctx: TranslationContext,
+    *,
+    start_at_super: bool = False,
+    varargs: bool = True,
 ) -> bool | None:
-    """Find a project method, distinguishing an unknown base from Object's identity hash."""
+    """Find a project method, distinguishing an unknown base from the method of Object."""
     bindings = ctx.name_resolver.bindings
     seen: set[str] = set()
     while owner and owner not in seen:
@@ -246,13 +253,73 @@ def declares_hash_code(
         if symbol is None:
             return False if owner in {"Object", "java.lang.Object"} else None
         if not start_at_super and any(
-            m.name == "hashCode" and len(m.param_types) == arity for m in symbol.methods
+            m.name == name and len(m.param_types) == arity and (varargs or not m.is_varargs)
+            for m in symbol.methods
         ):
             return True
         start_at_super = False
         if not symbol.superclass:
             return False
         owner = reference_type_name(symbol.superclass.partition("<")[0], ctx, scope=owner)
+    return None
+
+
+def equals_overloads(
+    owner: str | None, ctx: TranslationContext, *, start_at_super: bool = False
+) -> set[str]:
+    """Return the parameter types of equals(Key) and the like in this type and its supertypes."""
+    if owner is None:
+        return set()
+    bindings = ctx.name_resolver.bindings
+    path = owner.partition("<")[0]
+    return {
+        reference_type_name(method.param_types[0], ctx, scope=current) or method.param_types[0]
+        for current in bindings.type_hierarchy(path)
+        if not (start_at_super and current == path)
+        for method in bindings.declared_classes[current].methods
+        if method.name == "equals"
+        and len(method.param_types) == 1
+        and not method.is_varargs
+        and method.param_types[0] not in {"Object", "java.lang.Object"}
+    }
+
+
+def equals_of_object_is_hidden(owner: str | None, ctx: TranslationContext) -> bool:
+    """Can an object of this type have another equals method in the place of equals(Object)?"""
+    bindings = ctx.name_resolver.bindings
+    path = (owner or "").partition("<")[0]
+    related = set(bindings.type_hierarchy(path)) | {
+        name for name in bindings.declared_classes if path in bindings.type_hierarchy(name)
+    }
+    for name in related:
+        methods = [m for m in bindings.declared_classes[name].methods if m.name == "equals"]
+        of_object = [
+            m
+            for m in methods
+            if m.param_types in (["Object"], ["java.lang.Object"]) and not m.is_varargs
+        ]
+        if len(methods) > len(of_object) and (not of_object or equals_overloads(name, ctx)):
+            return True
+    return False
+
+
+def reaches_equals_of_object(
+    argument: JavaNode, overloads: set[str], ctx: TranslationContext
+) -> bool | None:
+    """Does Java pass this argument to equals(Object) and not to an overload? None if unknown."""
+    name = resolved_reference_type(argument, ctx) or java_expression_type(argument, ctx)
+    if name is None:
+        return None
+    if name in {"Object", "java.lang.Object"}:
+        return True
+    declared = ctx.name_resolver.bindings.declared_classes
+    name = name.partition("<")[0]
+    accepted = {overload.partition("<")[0] for overload in overloads}
+    if name in accepted or accepted & set(ctx.name_resolver.bindings.type_hierarchy(name)):
+        return False
+    # Only a type from this file has known supertypes, and no JDK type extends a project type.
+    if accepted <= declared.keys() and (name in declared or name.startswith("java.")):
+        return True
     return None
 
 
@@ -279,7 +346,7 @@ def is_objects_hash_call(node: JavaNode, ctx: TranslationContext) -> bool:
         # A local or inherited varargs method may accept a single value.
         if resolve_unqualified_member("hashCode", ctx) is not None:
             return False
-        if declares_hash_code(ctx.containing_class_name, 1, ctx) is not False:
+        if declares_method("hashCode", ctx.containing_class_name, 1, ctx) is not False:
             return False
         imported = ctx.static_method_imports.get("hashCode")
         if imported:
@@ -485,6 +552,8 @@ def _reference_in_declaration_scope(
             return reference_type_name(java_type, ctx, scope=scope.partition("<")[0])
     if is_type_parameter(node, java_type):
         return java_type
+    if has_local_type_before(node, java_type.partition("<")[0]):
+        return None  # A class declared in this method hides a member class.
     return reference_type_name(java_type, ctx)
 
 

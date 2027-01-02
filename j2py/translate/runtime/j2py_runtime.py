@@ -538,6 +538,18 @@ def _j2py_unbox(value: _T | None, *, null_error: type[Exception] = AttributeErro
     return value
 
 
+def _j2py_same_reference(left: object, right: object, *, primitive: bool = False) -> bool:
+    """Compare two Java references that can hold an object or a boxed value.
+
+    An object is only the same as itself, even if its class defines equals. Python does
+    not keep the identity of equal strings and numbers, so those compare by value.
+    With ``primitive``, the operands can also be an int and a double, which Java widens.
+    """
+    if isinstance(left, (str, int, float)):
+        return (primitive or type(left) is type(right)) and left == right
+    return left is right
+
+
 def _j2py_int_to_float(value: int) -> float:
     """Widen an integral Java argument to binary32, rounding once to nearest even."""
     shift = value.bit_length() - 24
@@ -1186,3 +1198,56 @@ class overloaded:  # noqa: N801 - decorator is intentionally lowercase
                 f"({received}); runtime types cannot distinguish the Java signatures",
             )
         return best[0].func(*args, **kwargs)
+
+
+def _accepts_object(parameter: inspect.Parameter) -> bool:
+    """Two methods with the same body are merged into one method for ``object | Key``."""
+    annotation = parameter.annotation
+    if parameter.kind is parameter.VAR_POSITIONAL:
+        return False
+    return annotation is object or "object" in str(annotation).split(" | ")
+
+
+def _j2py_object_equals(
+    this: object, other: object, *, null_error: type[Exception] = AttributeError
+) -> bool:
+    """Call equals(Object), as Java does if the argument is an Object, and not an overload."""
+    if this is None:
+        raise null_error("null receiver")
+    for cls in type(this).__mro__:
+        declared = cls.__dict__.get("equals")
+        if isinstance(declared, overloaded):
+            for candidate in declared._overloads:
+                parameters = list(inspect.signature(candidate.func).parameters.values())
+                if len(parameters) == 2 and _accepts_object(parameters[1]):
+                    return bool(candidate.func(this, other))
+        elif inspect.isfunction(declared):
+            parameters = list(inspect.signature(declared).parameters.values())
+            if (
+                len(parameters) >= 2
+                and _accepts_object(parameters[1])
+                and all(extra.default is not extra.empty for extra in parameters[2:])
+            ):
+                return bool(declared(this, other))
+        elif "__module__" not in cls.__dict__ and cls is not object:
+            # A Java collection superclass is a Python list or dict, which compares contents.
+            return cls.__eq__(this, other) is True  # type: ignore[call-arg]  # unbound method
+    return this is other
+
+
+def _j2py_object_hash(this: object) -> int:
+    """Call hashCode(), as Java does, and not an overload such as hashCode(int)."""
+    for cls in type(this).__mro__:
+        declared = cls.__dict__.get("hash_code", cls.__dict__.get("hashCode"))
+        functions = (
+            [candidate.func for candidate in declared._overloads]
+            if isinstance(declared, overloaded)
+            else [declared]
+            if inspect.isfunction(declared)
+            else []
+        )
+        for function in functions:
+            extra = list(inspect.signature(function).parameters.values())[1:]
+            if all(p.default is not p.empty for p in extra):
+                return int(function(this))
+    return object.__hash__(this)

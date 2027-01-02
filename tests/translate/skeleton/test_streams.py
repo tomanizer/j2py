@@ -3814,8 +3814,7 @@ def test_nested_stream_generated_name_does_not_hide_the_outer_value() -> None:
         }
         """,
     )
-    namespace: dict[str, object] = {}
-    exec(compile(result.source, "<translated>", "exec"), namespace)
+    namespace = assert_module_executes(result.source)
     first, second = _Node("first"), _Node("second")
     nodes = [_Node("a", first)]
     others = [_Node("b", first), _Node("c", second)]

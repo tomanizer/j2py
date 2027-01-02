@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import TypeAlias
 
 from j2py.parse.java_ast import JavaNode
+from j2py.translate.classes.model import TYPE_DECLARATION_NODES
 from j2py.translate.diagnostics import TranslationContext
 from j2py.translate.expr.access import (
     _checked_read,
@@ -20,7 +21,9 @@ from j2py.translate.expr.types import infer_expression_py_type
 from j2py.translate.java_types import (
     FLOATING_MATH_METHODS,
     INTEGRAL_TEXT_FORMATS,
-    declares_hash_code,
+    declares_method,
+    equals_of_object_is_hidden,
+    equals_overloads,
     is_integral_java_type,
     is_objects_hash_call,
     is_type_parameter,
@@ -29,9 +32,11 @@ from j2py.translate.java_types import (
     java_type_simple_name,
     java_type_width,
     math_round_return_type,
+    reaches_equals_of_object,
     reference_type_name,
     resolved_reference_type,
 )
+from j2py.translate.name_resolution import enclosing_type_path
 from j2py.translate.node_utils import ternary_expression_operands, unwrap_parens
 from j2py.translate.rules.literals import normalize_java_format_literal_expr
 from j2py.translate.rules.naming import _receiver_simple_name
@@ -191,7 +196,7 @@ def _translate_value_hash(
 
     if value.type in {"this", "super"}:
         java_type = ctx.containing_class_name
-    declared = declares_hash_code(java_type, 0, ctx, start_at_super=value.type == "super")
+    declared = declares_method("hashCode", java_type, 0, ctx, start_at_super=value.type == "super")
     if declared and not nullable:
         return None
     if (
@@ -804,6 +809,15 @@ def _is_list_like_passthrough_call(node: JavaNode, ctx: TranslationContext) -> b
     return inferred_type is not None and is_list_like_type(inferred_type)
 
 
+def _in_anonymous_class(node: JavaNode) -> bool:
+    current = node.node.parent
+    while current is not None and current.type not in TYPE_DECLARATION_NODES:
+        if current.type == "object_creation_expression":
+            return True
+        current = current.parent
+    return False
+
+
 def _translate_equals_call(
     node: JavaNode,
     receiver: str,
@@ -816,7 +830,7 @@ def _translate_equals_call(
 ) -> str | None:
     if args:
         if len(arg_nodes) == 2 and raw_receiver.split(".")[-1][:1].isupper():
-            return f"{arg_expressions[0]} == {arg_expressions[1]}"
+            return " == ".join(map(_compared, arg_expressions))
         if len(arg_nodes) != 1:
             ctx.diagnostics.record(
                 node,
@@ -824,6 +838,46 @@ def _translate_equals_call(
                 reason="equals invocation with unexpected argument count",
             )
             return f"__j2py_todo__({node.text!r})"
+        target = unwrap_parens(receiver_nodes[0]) if receiver_nodes else None
+        if target is not None:
+            is_super = target.type == "super"
+            owner = (
+                enclosing_type_path(node)
+                if target.type in {"this", "super"}
+                else resolved_reference_type(target, ctx)
+            )
+            declared = declares_method(
+                "equals", owner, 1, ctx, start_at_super=is_super, varargs=False
+            )
+            record = ctx.name_resolver.bindings.declared_classes.get(
+                (owner or "").partition("<")[0]
+            )
+            if declared and record is not None and record.is_record:
+                # A dataclass compares its fields. j2py does not write the methods of a record.
+                ctx.diagnostics.warn(
+                    node, reason="equals of a record is not translated; verify the comparison"
+                )
+                return f"{_compared(receiver)} == {_compared(args)}"
+            if is_super and declared is False and not _in_anonymous_class(node):
+                return f"self is {_compared(args)}"
+            # Java asks the receiver. Python's == can ask a subclass on the right first.
+            overloads = equals_overloads(owner, ctx, start_at_super=is_super)
+            if declared and overloads and arg_nodes[0].type != "null_literal":
+                reaches_object = reaches_equals_of_object(arg_nodes[0], overloads, ctx)
+                if reaches_object and not is_super:
+                    return _checked_read(node, "_j2py_object_equals", [receiver, args], ctx)
+                if reaches_object is not False:
+                    ctx.diagnostics.record(
+                        node,
+                        supported=False,
+                        reason="the argument type decides which equals overload Java calls",
+                    )
+                    return f"__j2py_todo__({node.text!r})"
+            is_hidden = not (overloads or is_super) and equals_of_object_is_hidden(owner, ctx)
+            if declared and is_hidden:
+                return _checked_read(node, "_j2py_object_equals", [receiver, args], ctx)
+            if is_super or declared:
+                return f"{receiver}.equals({args})"
         if arg_nodes[0].type == "null_literal":
             return f"{receiver} is None"
         # Python has True == 1. A Boolean constant equals only the same boolean.
@@ -831,8 +885,21 @@ def _translate_equals_call(
             return f"{_operand(args)} is {receiver}"
         if is_boolean_constant(arg_nodes[0], ctx):
             return f"{_operand(receiver)} is {args}"
-        return f"{receiver} == {args}"
+        return f"{_compared(receiver)} == {_compared(args)}"
     return None
+
+
+def _compared(expression: str) -> str:
+    """Parenthesize an operand that Python would otherwise split or chain at a comparison."""
+    try:
+        parsed = ast.parse(expression, mode="eval").body
+    except SyntaxError:
+        return f"({expression})"
+    loose = (ast.IfExp, ast.BoolOp, ast.Compare, ast.Lambda, ast.NamedExpr)
+    negated = isinstance(parsed, ast.UnaryOp) and isinstance(parsed.op, ast.Not)
+    # Inside its own parentheses, the expression starts after the first column.
+    needs = (isinstance(parsed, loose) or negated) and parsed.col_offset == 0
+    return f"({expression})" if needs else expression
 
 
 def _operand(expression: str) -> str:
@@ -1151,7 +1218,7 @@ def _translate_arrays_call(method_name: str, args: list[str]) -> str | None:
     if method_name == "stream" and len(args) == 1:
         return f"iter({args[0]})"
     if method_name == "equals" and len(args) == 2:
-        return f"{args[0]} == {args[1]}"
+        return f"{_compared(args[0])} == {_compared(args[1])}"
     if method_name == "copyOfRange" and len(args) == 3:
         return _translate_arrays_copy_of_range(args)
     if method_name == "copyOf" and len(args) == 2:
@@ -1211,7 +1278,7 @@ def _translate_objects_call(
     if method_name == "requireNonNull" and arg_nodes:
         return args[0]
     if method_name == "equals" and len(args) == 2:
-        return f"{args[0]} == {args[1]}"
+        return f"{_compared(args[0])} == {_compared(args[1])}"
     if method_name == "isNull" and len(args) == 1:
         return f"{args[0]} is None"
     if method_name == "nonNull" and len(args) == 1:

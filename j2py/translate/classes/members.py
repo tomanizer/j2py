@@ -510,6 +510,165 @@ def to_string_dunder_wrapper(cfg: TranslationConfig) -> list[str]:
     ]
 
 
+def equality_dunder_wrappers(
+    group: list[JavaNode],
+    members: list[JavaNode],
+    cfg: TranslationConfig,
+    diagnostics: TranslationDiagnostics,
+) -> list[str]:
+    """Let Python's ==, sets and dictionaries use equals and hashCode of a Java class."""
+    lines: list[str] = []
+    writes_hash = any(
+        _overrides_object_method(member, "hashCode", ()) for member in members
+    ) or _hides_inherited(members, "hashCode", ())
+    if any(_overrides_object_method(member, "equals", ("Object",)) for member in group):
+        name = translate_method_name("equals", snake_case=cfg.snake_case_methods)
+        call = f"self.{name}(other)"
+        if overloads_equals_of_object(group):
+            # The overload dispatcher would choose equals(Key) for a Key at run time.
+            call = _object_equals_call(group[0], cfg, diagnostics) or call
+        lines += [
+            "",
+            _dunder_signature("__eq__", "other: object", "bool", cfg),
+            f"        return {call}",
+        ]
+        if not writes_hash:
+            # Python removes the inherited hash from a class that defines __eq__.
+            lines += [
+                "",
+                _dunder_signature("__hash__", "", "int", cfg),
+                "        return super().__hash__()",
+            ]
+    elif _hides_inherited(group, "equals", ("Object",)) and (
+        object_equals := _object_equals_call(group[0], cfg, diagnostics)
+    ):
+        lines += [
+            "",
+            _dunder_signature("__eq__", "other: object", "bool", cfg),
+            f"        return {object_equals}",
+        ]
+        if not writes_hash:
+            lines += [
+                "",
+                _dunder_signature("__hash__", "", "int", cfg),
+                "        return super().__hash__()",
+            ]
+    if any(_overrides_object_method(member, "hashCode", ()) for member in group):
+        name = translate_method_name("hashCode", snake_case=cfg.snake_case_methods)
+        lines += [
+            "",
+            _dunder_signature("__hash__", "", "int", cfg),
+            f"        return self.{name}()",
+        ]
+    elif _hides_inherited(group, "hashCode", ()):
+        diagnostics.imports.need_line("from j2py_runtime import _j2py_object_hash")
+        lines += [
+            "",
+            _dunder_signature("__hash__", "", "int", cfg),
+            "        return _j2py_object_hash(self)",
+        ]
+    return lines
+
+
+def overloads_equals_of_object(group: list[JavaNode]) -> bool:
+    """Does this group hold equals(Object) and another equals with one parameter?"""
+    return (
+        any(_overrides_object_method(member, "equals", ("Object",)) for member in group)
+        and sum(_has_one_parameter(member) for member in group) > 1
+    )
+
+
+def overloads_object_method(group: list[JavaNode]) -> bool:
+    """Does this group hold equals(Object) or hashCode() and another method of that name?"""
+    return len(group) > 1 and any(
+        _overrides_object_method(member, "equals", ("Object",))
+        or _overrides_object_method(member, "hashCode", ())
+        for member in group
+    )
+
+
+def _hides_inherited(group: list[JavaNode], name: str, parameters: tuple[str, ...]) -> bool:
+    """In Python, equals(Sub) in a subclass replaces the inherited equals(Object)."""
+    if any(_overrides_object_method(member, name, parameters) for member in group):
+        return False
+    member = next(
+        (
+            member
+            for member in group
+            if member.type == "method_declaration" and raw_member_name(member) == name
+        ),
+        None,
+    )
+    body = member.node.parent if member is not None else None
+    owner = body.parent if body is not None else None
+    if member is None or owner is None:
+        return False
+    return owner.type == "object_creation_expression" or (
+        owner.child_by_field_name("superclass") is not None
+    )
+
+
+def _object_equals_call(
+    member: JavaNode, cfg: TranslationConfig, diagnostics: TranslationDiagnostics
+) -> str | None:
+    if not cfg.emit_type_hints:
+        diagnostics.warn(
+            member, reason="without type hints, == can call an equals overload; verify equality"
+        )
+        return None
+    diagnostics.imports.need_line("from j2py_runtime import _j2py_object_equals")
+    return "_j2py_object_equals(self, other)"
+
+
+def _dunder_signature(name: str, parameter: str, result: str, cfg: TranslationConfig) -> str:
+    if not cfg.emit_type_hints:
+        parameter, result = parameter.partition(":")[0], ""
+    arguments = f"self, {parameter}" if parameter else "self"
+    return f"    def {name}({arguments}){f' -> {result}' if result else ''}:"
+
+
+def _has_one_parameter(member: JavaNode) -> bool:
+    node = member.child_by_field("parameters")
+    return (
+        node is not None
+        and len(direct_children_by_type(node, "formal_parameter")) == 1
+        and not direct_children_by_type(node, "spread_parameter")
+    )
+
+
+def _overrides_object_method(member: JavaNode, name: str, parameters: tuple[str, ...]) -> bool:
+    if (
+        member.type != "method_declaration"
+        or raw_member_name(member) != name
+        or "static" in _modifiers(member)
+    ):
+        return False
+    node = member.child_by_field("parameters")
+    if node is not None and direct_children_by_type(node, "spread_parameter"):
+        return False
+    declared = direct_children_by_type(node, "formal_parameter") if node is not None else []
+    if any(parameter.child_by_field("dimensions") for parameter in declared):
+        return False  # equals(Object o[]) takes an array
+    types = [parameter.child_by_field("type") for parameter in declared]
+    names = tuple(t.text.removeprefix("java.lang.") for t in types if t is not None)
+    if "Object" in names and any(t.text == "Object" for t in types if t is not None):
+        return names == parameters and not _replaces_java_object(member)
+    return names == parameters
+
+
+def _replaces_java_object(member: JavaNode) -> bool:
+    """Does the file declare or import its own class called Object?"""
+    root = member.node
+    while root.parent is not None:
+        root = root.parent
+    source = JavaNode(root, member.source)
+    declared = (node.child_by_field("name") for node in source.find_all(*TYPE_DECLARATION_NODES))
+    if any(name is not None and name.text == "Object" for name in declared):
+        return True
+    imports = (node.text.rstrip("; ") for node in source.find_all("import_declaration"))
+    return any(n.endswith(".Object") and not n.endswith("java.lang.Object") for n in imports)
+
+
 def static_instance_collision_python_names(
     members: Iterable[JavaNode],
     cfg: TranslationConfig,

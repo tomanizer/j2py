@@ -7,7 +7,11 @@ from dataclasses import dataclass
 
 from j2py.parse.java_ast import JavaNode
 from j2py.translate.annotation_types import bind_annotation_type_names
-from j2py.translate.classes.members import references_enclosing_instance_fields, uses_qualified_this
+from j2py.translate.classes.members import (
+    equality_dunder_wrappers,
+    references_enclosing_instance_fields,
+    uses_qualified_this,
+)
 from j2py.translate.classes.model import FieldInfo, ParameterInfo
 from j2py.translate.comments import is_comment, translate_comment
 from j2py.translate.diagnostics import TranslationContext
@@ -25,7 +29,7 @@ from j2py.translate.java_types import (
     reference_type_name,
     resolved_reference_type,
 )
-from j2py.translate.name_resolution import enclosing_type_path
+from j2py.translate.name_resolution import enclosing_type_path, has_local_type_before
 from j2py.translate.node_utils import first_child_by_type, reindent_helper_lines, unwrap_parens
 from j2py.translate.rules.naming import translate_class_name, translate_method_name
 from j2py.translate.rules.types import java_default_value
@@ -108,7 +112,11 @@ def _translate_regular_object_creation(
     local_inner = _translate_local_inner_constructor(node, py_base_type, args, ctx)
     if local_inner is not None:
         return local_inner
-    nested = _translate_nested_constructor(node, base_type, py_base_type, args, ctx)
+    nested = (
+        None
+        if has_local_type_before(node, base_type)
+        else _translate_nested_constructor(node, base_type, py_base_type, args, ctx)
+    )
     if nested is not None:
         return nested
 
@@ -752,6 +760,8 @@ def _append_anonymous_methods(
             ),
         )
         wrote_member = True
+    for line in equality_dunder_wrappers(methods, methods, ctx.cfg, ctx.diagnostics):
+        helper_lines.append(f"        {line}" if line else "")
     return wrote_member
 
 

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from j2py.config.loader import TranslationConfig
 from j2py.parse.java_ast import JavaNode
-from j2py.translate.classes.members import member_python_name
+from j2py.translate.classes.members import member_python_name, overloads_object_method
 from j2py.translate.classes.methods import (
     method_body,
     parameter_infos,
@@ -462,6 +462,9 @@ def _value_dispatch_preconditions(
     if len(members) < 2:
         return None
     if any(member.type != "method_declaration" for member in members):
+        return None
+    if overloads_object_method(members):
+        # One dispatcher would hide the method that __eq__ or __hash__ has to call.
         return None
     name = python_name_override or member_python_name(members[0])
     if python_name_override is None and any(

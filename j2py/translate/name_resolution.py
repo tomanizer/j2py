@@ -630,7 +630,7 @@ def has_local_type_before(node: JavaNode, name: str) -> bool:
     current = node.node
     while (parent := current.parent) is not None:
         if parent.type in {"block", "constructor_body", "switch_block_statement_group"}:
-            sibling = current.prev_named_sibling
+            sibling: Node | None = current  # A local class can also name itself.
             while sibling is not None:
                 if sibling.type in _TYPE_DECLARATION_NODES:
                     declared = sibling.child_by_field_name("name")
