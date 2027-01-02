@@ -97,6 +97,9 @@ def translate_known_static_method_invocation(
             return _checked_read(node, "_j2py_unbox", args, ctx)
         # An unresolved valueOf argument can be a boolean expression or a string.
         if method_name == "valueOf" and argument_type is None:
+            ctx.diagnostics.warn(
+                node, reason="verify Boolean.valueOf for a null argument of unknown type"
+            )
             return (
                 "(lambda v: v if isinstance(v, bool) else v is not None and v.lower() == 'true')"
                 f"({args[0]})"

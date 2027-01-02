@@ -8370,6 +8370,9 @@ def test_boolean_value_of_and_parse_boolean() -> None:
         }
         """
     )
+    assert "verify Boolean.valueOf for a null argument of unknown type" in [
+        warning.reason for warning in result.diagnostics.warnings
+    ]
     subject = assert_module_executes(result.source)["BooleanCalls"]()
     assert subject.primitive(True) is True
     assert subject.primitive(False) is False
