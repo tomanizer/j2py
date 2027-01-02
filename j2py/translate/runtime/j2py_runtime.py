@@ -1203,6 +1203,8 @@ class overloaded:  # noqa: N801 - decorator is intentionally lowercase
 def _accepts_object(parameter: inspect.Parameter) -> bool:
     """Two methods with the same body are merged into one method for ``object | Key``."""
     annotation = parameter.annotation
+    if parameter.kind is parameter.VAR_POSITIONAL:
+        return False
     return annotation is object or "object" in str(annotation).split(" | ")
 
 
@@ -1246,6 +1248,6 @@ def _j2py_object_hash(this: object) -> int:
         )
         for function in functions:
             extra = list(inspect.signature(function).parameters.values())[1:]
-            if all(p.default is not p.empty or p.kind is p.VAR_POSITIONAL for p in extra):
+            if all(p.default is not p.empty for p in extra):
                 return int(function(this))
     return object.__hash__(this)

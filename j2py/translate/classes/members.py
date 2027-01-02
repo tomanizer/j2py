@@ -578,6 +578,15 @@ def overloads_equals_of_object(group: list[JavaNode]) -> bool:
     )
 
 
+def overloads_object_method(group: list[JavaNode]) -> bool:
+    """Does this group hold equals(Object) or hashCode() and another method of that name?"""
+    return len(group) > 1 and any(
+        _overrides_object_method(member, "equals", ("Object",))
+        or _overrides_object_method(member, "hashCode", ())
+        for member in group
+    )
+
+
 def _hides_inherited(group: list[JavaNode], name: str, parameters: tuple[str, ...]) -> bool:
     """In Python, equals(Sub) in a subclass replaces the inherited equals(Object)."""
     if any(_overrides_object_method(member, name, parameters) for member in group):

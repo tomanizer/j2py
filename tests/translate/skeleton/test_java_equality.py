@@ -395,3 +395,50 @@ def test_other_signatures_do_not_replace_equals_and_hash_code() -> None:
         assert kinds.count(kind(), kind()) == 1
     assert kinds.spread() is False
     assert kinds.two_args() is True
+
+
+_EQUALS_FORMS = [
+    "",
+    "public boolean equals(Self o) { return false; }",
+    "public boolean equals(String o) { return false; }",
+    "public boolean equals(Object... o) { return false; }",
+    "public boolean equals(Object o, int... n) { return false; }",
+    "public boolean equals(Object a, Object b) { return false; }",
+]
+_HASH_FORMS = [
+    "",
+    "public int hashCode(int n) { return 9; }",
+    "public int hashCode(int... n) { return 9; }",
+]
+
+
+@pytest.mark.parametrize(
+    ("in_base", "in_sub"),
+    [*itertools.product(_EQUALS_FORMS, repeat=2), *itertools.product(_HASH_FORMS, repeat=2)],
+)
+def test_overloads_in_both_classes_keep_java_equality(in_base: str, in_sub: str) -> None:
+    """No overload, in the class or below it, decides how Java collections compare."""
+    name = f"Forms{next(_CASES)}"
+    result = translate_source_with_diagnostics(
+        f"""import java.util.*;
+        class {name} {{
+            static class Base {{
+                @Override public boolean equals(Object o) {{ return o instanceof Base; }}
+                @Override public int hashCode() {{ return 7; }}
+                {in_base.replace("Self", "Base")}
+            }}
+            static class Sub extends Base {{ {in_sub.replace("Self", "Sub")} }}
+            static boolean has(Object a, Object b) {{
+                List<Object> l = new ArrayList<>(); l.add(a); return l.contains(b);
+            }}
+            static int count(Object a, Object b) {{
+                Set<Object> s = new HashSet<>(); s.add(a); s.add(b); return s.size();
+            }}
+            static boolean call(Object a, Object b) {{ return a.equals(b); }}
+        }}"""
+    )
+    forms = assert_module_executes(result.source)[name]
+    for kind in (forms.Base, forms.Sub):
+        assert forms.has(kind(), kind()) is True
+        assert forms.count(kind(), kind()) == 1
+        assert forms.call(kind(), kind()) is True
