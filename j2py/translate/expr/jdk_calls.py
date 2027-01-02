@@ -95,6 +95,12 @@ def translate_known_static_method_invocation(
             and (argument_type or "").removeprefix("java.lang.") == "Boolean"
         ):
             return _checked_read(node, "_j2py_unbox", args, ctx)
+        # An unresolved valueOf argument can be a boolean expression or a string.
+        if method_name == "valueOf" and argument_type is None:
+            return (
+                "(lambda v: v if isinstance(v, bool) else v is not None and v.lower() == 'true')"
+                f"({args[0]})"
+            )
         # Java accepts only the case-insensitive string "true"; null is false.
         return f"(lambda v: v is not None and v.lower() == 'true')({args[0]})"
     if receiver == "String" and method_name == "valueOf" and len(args) == 1:

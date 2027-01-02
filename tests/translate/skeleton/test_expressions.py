@@ -8363,6 +8363,10 @@ def test_boolean_value_of_and_parse_boolean() -> None:
             public boolean text(String value) { return Boolean.valueOf(value); }
             public boolean parse(String value) { return Boolean.parseBoolean(value); }
             public boolean missing() { return Boolean.valueOf((String) null); }
+            public boolean flag() { return true; }
+            public boolean call() { return Boolean.valueOf(flag()); }
+            public boolean comparison() { return Boolean.valueOf(1 < 2); }
+            public boolean negate(Boolean value) { return Boolean.valueOf(!value); }
         }
         """
     )
@@ -8382,3 +8386,7 @@ def test_boolean_value_of_and_parse_boolean() -> None:
         assert subject.text(value) is expected
         assert subject.parse(value) is expected
     assert subject.missing() is False
+    assert subject.call() is True
+    assert subject.comparison() is True
+    assert subject.negate(False) is True
+    assert subject.negate(True) is False

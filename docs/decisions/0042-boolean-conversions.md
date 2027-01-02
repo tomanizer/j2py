@@ -1,4 +1,6 @@
-# ADR 0041 — Java Boolean conversions
+# ADR 0042 - Java Boolean conversions
+
+**Date:** 2027-01-02
 
 **Status:** Proposed
 
@@ -12,8 +14,9 @@ name in translated code.
 
 Lower primitive boolean values directly and unbox boxed values with the existing
 runtime helper. For strings, compare case-insensitively with "true" and return
-false for null. Evaluate the argument once and preserve project-defined types
-named Boolean.
+false for null. For unknown valueOf arguments, check for a Python bool before
+applying string conversion. Evaluate the argument once and preserve project-defined
+types named Boolean.
 
 ## Consequences
 
