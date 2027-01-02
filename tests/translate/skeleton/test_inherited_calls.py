@@ -276,3 +276,29 @@ def test_only_arguments_with_a_visible_type_choose_an_overload(
     asked = any("static and an instance" in reason for reason in reasons)
     assert asked is not certain, result.source
     assert called == 1 or not certain
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        "int go(String... s) { return n(s); }",
+        "int go(String s[]) { return n(s); }",
+        "int go() { String s[] = {}; return n(s); }",
+        "int go() { String t = null, s[] = {}; return n(s); }",
+        "String s[] = {}; int go() { return n(s); }",
+        "int go(String[][] v) { for (String s[] : v) { return n(s); } return 0; }",
+        "String s = null; int go(String... s) { return n(s); }",
+        "String s; int go(F f) { return f.run((String[] s) -> n(s)); }",
+        "String s; int go(F f) { return f.run(s -> n(s)); }",
+    ],
+)
+def test_an_array_variable_is_no_exact_match_for_its_element_type(method: str) -> None:
+    result = translate_source_with_diagnostics(
+        f"""class Base {{
+            int n(String s) {{ return 1; }}
+            static int n(Object[] s) {{ return 2; }}
+        }}
+        class Sub extends Base {{ {method} }}"""
+    )
+    reasons = [item.reason for item in result.diagnostics.warnings]
+    assert any("static and an instance" in reason for reason in reasons), result.source

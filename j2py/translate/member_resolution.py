@@ -376,17 +376,73 @@ def inherited_method(
     return "unknown"
 
 
-_VISIBLY_TYPED = frozenset(
-    {"identifier", "cast_expression", "object_creation_expression", "true", "false"}
+_UNTYPED_DECLARATIONS = frozenset(
+    {
+        "catch_formal_parameter",
+        "inferred_parameters",
+        "instanceof_expression",
+        "record_pattern_component",
+        "resource",
+        "type_pattern",
+    }
 )
+
+
+def _visible_type(node: JavaNode, ctx: TranslationContext) -> str | None:
+    """Return the type of an argument only if the source shows it directly.
+
+    Other expressions have no certain type here: an operator can promote its operands.
+    """
+    from j2py.translate.java_types import java_expression_type
+
+    if node.type == "identifier":
+        types = _declared_variable_types(node)
+        return types.pop() if len(types) == 1 else None
+    if node.type in {"cast_expression", "object_creation_expression", "true", "false"} or (
+        node.type.endswith("_literal")
+    ):
+        return java_expression_type(node, ctx)
+    return None
+
+
+def _declared_variable_types(use: JavaNode) -> set[str | None]:
+    """Return the type of each variable in the file that has the name of this one."""
+    root = use.node
+    while root.parent is not None:
+        root = root.parent
+    types: set[str | None] = set()
+    for identifier in JavaNode(root, use.source).find_all("identifier"):
+        parent = identifier.node.parent
+        if identifier.text != use.text or parent is None:
+            continue
+        declaration = JavaNode(parent, use.source)
+        name = declaration.child_by_field("name")
+        is_name = name is not None and name.node == identifier.node
+        if declaration.type == "lambda_expression":
+            parameter = declaration.child_by_field("parameters")
+            if parameter is not None and parameter.node == identifier.node:
+                types.add(None)
+        elif declaration.type in _UNTYPED_DECLARATIONS:
+            # A tested value in instanceof is a use, but asking for review is harmless.
+            types.add(None)
+        elif is_name and declaration.type in {
+            "formal_parameter",
+            "enhanced_for_statement",
+            "variable_declarator",
+        }:
+            owner = declaration
+            if declaration.type == "variable_declarator" and parent.parent is not None:
+                owner = JavaNode(parent.parent, use.source)
+            java_type = owner.child_by_field("type")
+            uncertain = owner.type == "spread_parameter" or declaration.child_by_field("dimensions")
+            types.add(None if uncertain or java_type is None else java_type.text)
+    return types
 
 
 def _choose_overload(
     node: JavaNode, found: list[MethodSymbol], ctx: TranslationContext
 ) -> Literal["instance", "static", "ambiguous"]:
     """Choose between static and instance overloads, nearest first, by the arguments."""
-    from j2py.translate.java_types import java_expression_type, resolved_reference_type
-
     arguments = node.child_by_field("arguments")
     nodes = [arg for arg in arguments.named_children if not is_comment(arg)] if arguments else []
     accepted = [
@@ -396,13 +452,7 @@ def _choose_overload(
         or (method.is_varargs and len(nodes) >= len(method.param_types) - 1)
     ] or found[:1]
     if len({method.is_static for method in accepted}) > 1:
-        # An operator can promote its operands, so its result type is not certain here.
-        given = [
-            (java_expression_type(arg, ctx) or resolved_reference_type(arg, ctx))
-            if arg.type in _VISIBLY_TYPED or arg.type.endswith("_literal")
-            else None
-            for arg in map(unwrap_parens, nodes)
-        ]
+        given = [_visible_type(unwrap_parens(arg), ctx) for arg in nodes]
         names = [(java_type or "").removeprefix("java.lang.") for java_type in given]
         accepted = [
             method
