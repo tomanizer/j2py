@@ -40,7 +40,8 @@ an overload, `_j2py_object_equals` calls the method for `Object`. A subclass
 that only adds an overload gets its own `__eq__` for this reason. j2py does not
 combine these methods into one value dispatcher. If the type of the argument is
 unknown, j2py records the call as unhandled. Without type hints, it adds a
-review warning.
+review warning. In the same way, `_j2py_object_hash` calls `hashCode()` if a
+subclass adds an overload such as `hashCode(int)`.
 
 ## Consequences
 

@@ -241,6 +241,7 @@ def declares_method(
     ctx: TranslationContext,
     *,
     start_at_super: bool = False,
+    varargs: bool = True,
 ) -> bool | None:
     """Find a project method, distinguishing an unknown base from the method of Object."""
     bindings = ctx.name_resolver.bindings
@@ -251,7 +252,8 @@ def declares_method(
         if symbol is None:
             return False if owner in {"Object", "java.lang.Object"} else None
         if not start_at_super and any(
-            m.name == name and len(m.param_types) == arity for m in symbol.methods
+            m.name == name and len(m.param_types) == arity and (varargs or not m.is_varargs)
+            for m in symbol.methods
         ):
             return True
         start_at_super = False
@@ -276,19 +278,28 @@ def equals_overloads(
         for method in bindings.declared_classes[current].methods
         if method.name == "equals"
         and len(method.param_types) == 1
+        and not method.is_varargs
         and method.param_types[0] not in {"Object", "java.lang.Object"}
     }
 
 
-def subclass_overloads_equals(owner: str | None, ctx: TranslationContext) -> bool:
-    """Does a subclass in this file add equals(Sub), which hides equals(Object) in Python?"""
-    declared = ctx.name_resolver.bindings.declared_classes
+def equals_of_object_is_hidden(owner: str | None, ctx: TranslationContext) -> bool:
+    """Can an object of this type have another equals method in the place of equals(Object)?"""
+    bindings = ctx.name_resolver.bindings
     path = (owner or "").partition("<")[0]
-    return path in declared and any(
-        path in ctx.name_resolver.bindings.type_hierarchy(name) and equals_overloads(name, ctx)
-        for name in declared
-        if name != path
-    )
+    related = set(bindings.type_hierarchy(path)) | {
+        name for name in bindings.declared_classes if path in bindings.type_hierarchy(name)
+    }
+    for name in related:
+        methods = [m for m in bindings.declared_classes[name].methods if m.name == "equals"]
+        of_object = [
+            m
+            for m in methods
+            if m.param_types in (["Object"], ["java.lang.Object"]) and not m.is_varargs
+        ]
+        if len(methods) > len(of_object) and (not of_object or equals_overloads(name, ctx)):
+            return True
+    return False
 
 
 def reaches_equals_of_object(

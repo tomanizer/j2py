@@ -518,6 +518,9 @@ def equality_dunder_wrappers(
 ) -> list[str]:
     """Let Python's ==, sets and dictionaries use equals and hashCode of a Java class."""
     lines: list[str] = []
+    writes_hash = any(
+        _overrides_object_method(member, "hashCode", ()) for member in members
+    ) or _hides_inherited(members, "hashCode", ())
     if any(_overrides_object_method(member, "equals", ("Object",)) for member in group):
         name = translate_method_name("equals", snake_case=cfg.snake_case_methods)
         call = f"self.{name}(other)"
@@ -529,14 +532,14 @@ def equality_dunder_wrappers(
             _dunder_signature("__eq__", "other: object", "bool", cfg),
             f"        return {call}",
         ]
-        if not any(_overrides_object_method(member, "hashCode", ()) for member in members):
+        if not writes_hash:
             # Python removes the inherited hash from a class that defines __eq__.
             lines += [
                 "",
                 _dunder_signature("__hash__", "", "int", cfg),
                 "        return super().__hash__()",
             ]
-    elif _hides_inherited_equals(group) and (
+    elif _hides_inherited(group, "equals", ("Object",)) and (
         object_equals := _object_equals_call(group[0], cfg, diagnostics)
     ):
         lines += [
@@ -544,7 +547,7 @@ def equality_dunder_wrappers(
             _dunder_signature("__eq__", "other: object", "bool", cfg),
             f"        return {object_equals}",
         ]
-        if not any(_overrides_object_method(member, "hashCode", ()) for member in members):
+        if not writes_hash:
             lines += [
                 "",
                 _dunder_signature("__hash__", "", "int", cfg),
@@ -557,6 +560,13 @@ def equality_dunder_wrappers(
             _dunder_signature("__hash__", "", "int", cfg),
             f"        return self.{name}()",
         ]
+    elif _hides_inherited(group, "hashCode", ()):
+        diagnostics.imports.need_line("from j2py_runtime import _j2py_object_hash")
+        lines += [
+            "",
+            _dunder_signature("__hash__", "", "int", cfg),
+            "        return _j2py_object_hash(self)",
+        ]
     return lines
 
 
@@ -568,16 +578,15 @@ def overloads_equals_of_object(group: list[JavaNode]) -> bool:
     )
 
 
-def _hides_inherited_equals(group: list[JavaNode]) -> bool:
+def _hides_inherited(group: list[JavaNode], name: str, parameters: tuple[str, ...]) -> bool:
     """In Python, equals(Sub) in a subclass replaces the inherited equals(Object)."""
+    if any(_overrides_object_method(member, name, parameters) for member in group):
+        return False
     member = next(
         (
             member
             for member in group
-            if member.type == "method_declaration"
-            and raw_member_name(member) == "equals"
-            and "static" not in _modifiers(member)
-            and _has_one_parameter(member)
+            if member.type == "method_declaration" and raw_member_name(member) == name
         ),
         None,
     )
@@ -611,7 +620,11 @@ def _dunder_signature(name: str, parameter: str, result: str, cfg: TranslationCo
 
 def _has_one_parameter(member: JavaNode) -> bool:
     node = member.child_by_field("parameters")
-    return node is not None and len(direct_children_by_type(node, "formal_parameter")) == 1
+    return (
+        node is not None
+        and len(direct_children_by_type(node, "formal_parameter")) == 1
+        and not direct_children_by_type(node, "spread_parameter")
+    )
 
 
 def _overrides_object_method(member: JavaNode, name: str, parameters: tuple[str, ...]) -> bool:
@@ -622,6 +635,8 @@ def _overrides_object_method(member: JavaNode, name: str, parameters: tuple[str,
     ):
         return False
     node = member.child_by_field("parameters")
+    if node is not None and direct_children_by_type(node, "spread_parameter"):
+        return False
     declared = direct_children_by_type(node, "formal_parameter") if node is not None else []
     types = [parameter.child_by_field("type") for parameter in declared]
     return tuple(t.text.removeprefix("java.lang.") for t in types if t is not None) == parameters

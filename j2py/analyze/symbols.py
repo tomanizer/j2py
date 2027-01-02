@@ -27,6 +27,7 @@ class MethodSymbol:
     is_abstract: bool = False
     throws: list[str] = field(default_factory=list)
     line: int = 0
+    is_varargs: bool = False
 
 
 @dataclass
@@ -277,4 +278,5 @@ def _parse_method(node: JavaNode) -> MethodSymbol | None:
         is_abstract="abstract" in modifiers_text,
         throws=throws,
         line=node.location.line,
+        is_varargs=bool(params_node and params_node.children_by_type("spread_parameter")),
     )

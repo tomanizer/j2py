@@ -22,6 +22,7 @@ from j2py.translate.java_types import (
     FLOATING_MATH_METHODS,
     INTEGRAL_TEXT_FORMATS,
     declares_method,
+    equals_of_object_is_hidden,
     equals_overloads,
     is_integral_java_type,
     is_objects_hash_call,
@@ -34,7 +35,6 @@ from j2py.translate.java_types import (
     reaches_equals_of_object,
     reference_type_name,
     resolved_reference_type,
-    subclass_overloads_equals,
 )
 from j2py.translate.name_resolution import enclosing_type_path
 from j2py.translate.node_utils import ternary_expression_operands, unwrap_parens
@@ -846,7 +846,9 @@ def _translate_equals_call(
                 if target.type in {"this", "super"}
                 else resolved_reference_type(target, ctx)
             )
-            declared = declares_method("equals", owner, 1, ctx, start_at_super=is_super)
+            declared = declares_method(
+                "equals", owner, 1, ctx, start_at_super=is_super, varargs=False
+            )
             if is_super and declared is False and not _in_anonymous_class(node):
                 return f"self is {_compared(args)}"
             # Java asks the receiver. Python's == can ask a subclass on the right first.
@@ -862,8 +864,8 @@ def _translate_equals_call(
                         reason="the argument type decides which equals overload Java calls",
                     )
                     return f"__j2py_todo__({node.text!r})"
-            subclass_answers = not (overloads or is_super) and subclass_overloads_equals(owner, ctx)
-            if declared and subclass_answers:
+            is_hidden = not (overloads or is_super) and equals_of_object_is_hidden(owner, ctx)
+            if declared and is_hidden:
                 return _checked_read(node, "_j2py_object_equals", [receiver, args], ctx)
             if is_super or declared:
                 return f"{receiver}.equals({args})"

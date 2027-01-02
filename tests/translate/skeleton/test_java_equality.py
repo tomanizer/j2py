@@ -353,3 +353,45 @@ def test_object_equals_compares_a_collection_superclass_by_content() -> None:
 
     assert j2py_runtime._j2py_object_equals(Items([1]), [1]) is True
     assert j2py_runtime._j2py_object_equals(Items([1]), [2]) is False
+
+
+def test_other_signatures_do_not_replace_equals_and_hash_code() -> None:
+    """Only equals(Object) and hashCode() decide how Java collections compare."""
+    result = translate_source_with_diagnostics(
+        """import java.util.*;
+        class Signatures {
+            static class Extra { public boolean equals(Object o, int... x) { return true; } }
+            static class Spread { public boolean equals(Object... o) { return true; } }
+            static class Base {
+                @Override public boolean equals(Object o) { return o instanceof Base; }
+                @Override public int hashCode() { return 7; }
+            }
+            static class IntHash extends Base { public int hashCode(int n) { return n; } }
+            static class SpreadHash extends Base { public int hashCode(int... n) { return 9; } }
+            static class Below extends IntHash { }
+            static class TwoArgs extends Base {
+                public boolean equals(Object a, Object b) { return false; }
+            }
+            static class Both extends Base {
+                public boolean equals(Both o) { return false; }
+                public int hashCode(int n) { return n; }
+            }
+            static boolean has(Object a, Object b) {
+                List<Object> l = new ArrayList<>(); l.add(a); return l.contains(b);
+            }
+            static int count(Object a, Object b) {
+                Set<Object> s = new HashSet<>(); s.add(a); s.add(b); return s.size();
+            }
+            static boolean spread() { return new Spread().equals(new Spread()); }
+            static boolean twoArgs() { return new TwoArgs().equals(new TwoArgs()); }
+        }"""
+    )
+    kinds = assert_module_executes(result.source)["Signatures"]
+    for kind in (kinds.Extra, kinds.Spread):
+        assert kinds.has(kind(), kind()) is False
+        assert kinds.count(kind(), kind()) == 2
+    for kind in (kinds.IntHash, kinds.SpreadHash, kinds.Below, kinds.TwoArgs, kinds.Both):
+        assert kinds.has(kind(), kind()) is True
+        assert kinds.count(kind(), kind()) == 1
+    assert kinds.spread() is False
+    assert kinds.two_args() is True

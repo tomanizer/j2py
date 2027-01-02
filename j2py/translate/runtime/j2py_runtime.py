@@ -1221,9 +1221,31 @@ def _j2py_object_equals(
                     return bool(candidate.func(this, other))
         elif inspect.isfunction(declared):
             parameters = list(inspect.signature(declared).parameters.values())
-            if len(parameters) >= 2 and _accepts_object(parameters[1]):
+            if (
+                len(parameters) >= 2
+                and _accepts_object(parameters[1])
+                and all(extra.default is not extra.empty for extra in parameters[2:])
+            ):
                 return bool(declared(this, other))
         elif "__module__" not in cls.__dict__ and cls is not object:
             # A Java collection superclass is a Python list or dict, which compares contents.
             return cls.__eq__(this, other) is True  # type: ignore[call-arg]  # unbound method
     return this is other
+
+
+def _j2py_object_hash(this: object) -> int:
+    """Call hashCode(), as Java does, and not an overload such as hashCode(int)."""
+    for cls in type(this).__mro__:
+        declared = cls.__dict__.get("hash_code", cls.__dict__.get("hashCode"))
+        functions = (
+            [candidate.func for candidate in declared._overloads]
+            if isinstance(declared, overloaded)
+            else [declared]
+            if inspect.isfunction(declared)
+            else []
+        )
+        for function in functions:
+            extra = list(inspect.signature(function).parameters.values())[1:]
+            if all(p.default is not p.empty or p.kind is p.VAR_POSITIONAL for p in extra):
+                return int(function(this))
+    return object.__hash__(this)
